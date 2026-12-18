@@ -105,6 +105,16 @@ ydodesk read '1234:fedcba9876543210:/editor' --offset 0 --limit 80
 
 `--offset` counts characters from zero. `--limit` requests 1 to 4096 characters, default 512. `characters` is the total length. If `truncated` is `true`, request another page. Numeric elements report `value` along with potentially null `min`, `max` and `step`. When both interfaces exist, the response contains both sets of fields. Password fields are excluded. Read-only MCP and batch sessions support this command without `--control`.
 
+### Verify against real KCalc
+
+On a host with KCalc, KWin, AT-SPI, `busctl` and `dbus-daemon`, run this from the repository root
+
+```sh
+cargo test --locked --test kcalc -- --ignored --nocapture
+```
+
+This opt-in test creates temporary HOME and XDG_RUNTIME_DIR directories, a private D-Bus and a virtual Wayland session. It starts KCalc with English labels, finds the display and visible buttons by PID, invokes `Press` on Two, Add, Three and Equals, and checks `ydodesk read` against `2`, `2+`, `2+3` and `5`. Only observations are retried. The test never uses your graphical session. It fails if the lock check does not pass.
+
 ## 3. Monitors and portal input
 
 ```sh

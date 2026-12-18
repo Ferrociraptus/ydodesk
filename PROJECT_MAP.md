@@ -14,6 +14,7 @@
 | Permission and input | [src/input.rs](src/input.rs) — `status`, `locked`, `request`, `Session`, `send` | Subscribe before portal requests. Require an unlocked desktop, verify grants, release in reverse order |
 | Help and agent prompt | [SKILL.md](SKILL.md), `Cli` | Embedded at build time. Keep CLI flags and MCP JSON aligned |
 | Integration fixtures | [tests/desktop.rs](tests/desktop.rs), [tests/common](tests/common), [tests/desktop](tests/desktop) | A private D-Bus daemon without service activation, fake AT-SPI and portal objects, temporary Wayland socket |
+| Real Qt verification | [tests/kcalc.rs](tests/kcalc.rs) | Opt-in private KWin and KCalc. Drop inherited session variables. Assert each intermediate display value via ydodesk |
 | Build and gates | [Cargo.toml](Cargo.toml), [rust-toolchain.toml](rust-toolchain.toml), [.cargo/config.toml](.cargo/config.toml) | `cargo coverage` checks the whole binary and each source file |
 | Usage and protocol references | [README.md](README.md), [Русский](docs/ru/GUIDE.md), [English](docs/en/GUIDE.md) | Keep both language trees in sync |
 

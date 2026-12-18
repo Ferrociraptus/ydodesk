@@ -1,0 +1,195 @@
+//! Opt-in smoke test. Never inherit a display, a bus or an application profile.
+use serde_json::Value;
+use std::fs::Permissions;
+use std::io::{BufRead, BufReader};
+use std::os::unix::fs::PermissionsExt;
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+struct Children(Vec<Child>);
+
+impl Drop for Children {
+    fn drop(&mut self) {
+        for child in self.0.iter_mut().rev() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+fn wait_for(what: &str, mut ready: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(12);
+    while !ready() {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+#[test]
+#[ignore = "requires KCalc, KWin, busctl, dbus-daemon and AT-SPI helpers"]
+fn two_plus_three() {
+    let runtime = tempfile::Builder::new()
+        .permissions(Permissions::from_mode(0o700))
+        .tempdir()
+        .unwrap();
+    let isolated = |program: &str| {
+        let mut cmd = Command::new(program);
+        cmd.env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", runtime.path())
+            .env("XDG_RUNTIME_DIR", runtime.path())
+            .env("XDG_SESSION_TYPE", "wayland")
+            .env("LC_ALL", "C.UTF-8")
+            .env("QT_LINUX_ACCESSIBILITY_ALWAYS_ON", "1")
+            .stdin(Stdio::null());
+        cmd
+    };
+    let mut processes = Children(vec![
+        isolated("dbus-daemon")
+            .args(["--session", "--nofork", "--print-address=1"])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    ]);
+    let mut bus = String::new();
+    BufReader::new(processes.0[0].stdout.take().unwrap())
+        .read_line(&mut bus)
+        .unwrap();
+    assert!(bus.starts_with("unix:"));
+    let private = |program: &str| {
+        let mut cmd = isolated(program);
+        cmd.env("DBUS_SESSION_BUS_ADDRESS", bus.trim());
+        cmd
+    };
+    let mut start = |cmd: &mut Command| {
+        let child = cmd.spawn().unwrap();
+        let pid = child.id();
+        processes.0.push(child);
+        pid
+    };
+    let helper = |name: &str| {
+        [
+            "/usr/libexec",
+            "/usr/lib/at-spi2-core",
+            "/usr/lib/at-spi2",
+            "/usr/bin",
+        ]
+        .iter()
+        .map(|dir| format!("{dir}/{name}"))
+        .find(|path| std::path::Path::new(path).is_file())
+        .unwrap_or_else(|| panic!("missing AT-SPI helper {name}"))
+    };
+    start(private(&helper("at-spi-bus-launcher")).args(["--launch-immediately", "--a11y=1"]));
+    wait_for("private accessibility bus", || {
+        let output = private("busctl")
+            .args([
+                "--user",
+                "call",
+                "org.freedesktop.DBus",
+                "/org/freedesktop/DBus",
+                "org.freedesktop.DBus",
+                "NameHasOwner",
+                "s",
+                "org.a11y.Bus",
+            ])
+            .output()
+            .unwrap();
+        output.stdout == b"b true\n"
+    });
+    start(&mut private(&helper("at-spi2-registryd")));
+    let socket = "wayland-ydodesk";
+    start(private("kwin_wayland").args([
+        "--virtual",
+        "--no-global-shortcuts",
+        "--no-kactivities",
+        "--socket",
+        socket,
+    ]));
+    wait_for("virtual compositor", || {
+        runtime.path().join(socket).exists()
+    });
+    let desktop = |program: &str| {
+        let mut cmd = private(program);
+        cmd.env("WAYLAND_DISPLAY", socket)
+            .env("QT_QPA_PLATFORM", "wayland");
+        cmd
+    };
+    let app = start(&mut desktop("kcalc"));
+    let pid = app.to_string();
+    let run = |args: &[&str]| {
+        let out = desktop(env!("CARGO_BIN_EXE_ydodesk"))
+            .args(args)
+            .output()
+            .unwrap();
+        let reply: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert!(out.status.success(), "{args:?} failed: {reply}");
+        reply
+    };
+    wait_for("KCalc registration", || {
+        run(&["apps"])["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["pid"] == app)
+    });
+    let field = run(&["find", &pid, "--role", "text", "--state", "editable"]);
+    let fields = field["items"].as_array().unwrap();
+    assert_eq!(fields.len(), 1);
+    let id = fields[0]["id"].as_str().unwrap();
+    assert_eq!(run(&["read", id])["text"], "");
+    let buttons = run(&[
+        "find", &pid, "--role", "button", "--state", "showing", "--limit", "50",
+    ]);
+    assert_eq!(buttons["truncated"], false);
+    for (name, expected) in [
+        ("Two", "2"),
+        ("Add", "2+"),
+        ("Three", "2+3"),
+        ("Equals", "5"),
+    ] {
+        let matches: Vec<_> = buttons["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item["name"] == name)
+            .collect();
+        assert_eq!(matches.len(), 1, "{name}");
+        let button = matches[0]["id"].as_str().unwrap();
+        assert_eq!(run(&["act", button, "Press"])["accepted"], true);
+        // Only retry observations. Repeating a press changes the expression.
+        wait_for(expected, || {
+            let result = run(&["read", id]);
+            if result["text"] != expected {
+                return false;
+            }
+            assert_eq!(result["truncated"], false);
+            println!("{name} -> {result}");
+            true
+        });
+    }
+
+    if std::env::var_os("YDODESK_MEASURE").is_some() {
+        for args in [
+            &["apps"][..],
+            &[
+                "find", &pid, "--role", "button", "--state", "showing", "--limit", "50",
+            ],
+            &["find", &pid, "--role", "text", "--state", "editable"],
+            &["read", id],
+        ] {
+            let mut micros = Vec::new();
+            let mut bytes = 0;
+            for _ in 0..21 {
+                let before = Instant::now();
+                let result = run(args);
+                micros.push(before.elapsed().as_micros());
+                bytes = result.to_string().len();
+            }
+            micros.sort_unstable();
+            println!(
+                "{args:?}: {} bytes, median {} us, p95 {} us",
+                bytes, micros[10], micros[19]
+            );
+        }
+    }
+}
