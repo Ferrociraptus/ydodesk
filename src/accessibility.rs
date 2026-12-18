@@ -1,0 +1,349 @@
+use crate::{Command, Result};
+use atspi::{
+    ObjectRef, ObjectRefOwned as Object, Role, State, StateSet,
+    proxy::{accessible::ObjectRefExt, proxy_ext::ProxyExt},
+};
+use atspi_connection::AccessibilityConnection;
+use futures_util::{StreamExt, stream};
+use serde_json::{Value, json};
+use std::collections::{HashSet, VecDeque};
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::time::Duration;
+use tokio::time::timeout;
+use zbus::{Connection, fdo::DBusProxy, zvariant::ObjectPath};
+
+const FANOUT: usize = 8;
+const BUDGET: usize = 512;
+
+struct Node {
+    object: Object,
+    role: Role,
+    name: String,
+    states: StateSet,
+}
+
+impl Node {
+    // A cross-process freshness check, never an authorization credential.
+    fn id(&self, pid: u32) -> String {
+        let mut hash = DefaultHasher::new();
+        (&self.object, self.role, &self.name).hash(&mut hash);
+        format!("{pid}:{:016x}:{}", hash.finish(), self.object.path_as_str())
+    }
+
+    fn matches(
+        &self,
+        name: &Option<String>,
+        role: &Option<String>,
+        state: &Option<String>,
+    ) -> bool {
+        name.as_ref()
+            .is_none_or(|n| self.name.to_lowercase().contains(&n.to_lowercase()))
+            && role
+                .as_ref()
+                .is_none_or(|r| self.role.name().eq_ignore_ascii_case(r))
+            && state.as_ref().is_none_or(|s| {
+                self.states
+                    .iter()
+                    .any(|v| v.to_static_str().eq_ignore_ascii_case(s))
+            })
+    }
+
+    fn summary(&self, pid: u32, names: bool) -> Value {
+        let states: Vec<_> = self.states.iter().map(|s| s.to_static_str()).collect();
+        let mut data = json!({"pid":pid,"id":self.id(pid),"role":self.role.name(),"states":states});
+        if names {
+            data["name"] = json!(self.name.chars().take(120).collect::<String>());
+        }
+        data
+    }
+}
+
+async fn inspect(bus: &Connection, object: Object, descend: bool) -> Result<(Node, Vec<Object>)> {
+    let a = object
+        .as_accessible_proxy(bus)
+        .await
+        .map_err(|_| "stale_id")?;
+    let (role, states) = tokio::try_join!(a.get_role(), a.get_state()).map_err(|_| "stale_id")?;
+    if role == Role::PasswordText || states.intersects(State::Defunct | State::Stale) {
+        return Err("unavailable_element");
+    }
+    let (name, children) = tokio::join!(a.name(), async {
+        if descend {
+            a.get_children().await
+        } else {
+            Ok(Vec::new())
+        }
+    });
+    let name = name.map_err(|_| "stale_id")?;
+    drop(a);
+    Ok((
+        Node {
+            object,
+            role,
+            name,
+            states,
+        },
+        children.map_err(|_| "children_unavailable")?,
+    ))
+}
+
+async fn app_roots(
+    access: &AccessibilityConnection,
+    pid: Option<u32>,
+) -> Result<Vec<(u32, Object)>> {
+    let root = access
+        .root_accessible_on_registry()
+        .await
+        .map_err(|_| "registry_unavailable")?;
+    let apps = root
+        .get_children()
+        .await
+        .map_err(|_| "registry_unavailable")?;
+    let dbus = DBusProxy::new(access.connection())
+        .await
+        .map_err(|_| "registry_unavailable")?;
+    let rows = stream::iter(apps)
+        .map(|app| {
+            let dbus = &dbus;
+            async move {
+                let owner = dbus
+                    .get_connection_unix_process_id(app.name()?.clone().into())
+                    .await
+                    .ok()?;
+                pid.is_none_or(|p| owner == p).then_some((owner, app))
+            }
+        })
+        .buffered(FANOUT)
+        .filter_map(std::future::ready)
+        .collect::<Vec<_>>()
+        .await;
+    if rows.is_empty() && pid.is_some() {
+        return Err("app_not_found");
+    }
+    Ok(rows)
+}
+
+async fn list(access: &AccessibilityConnection, cmd: &Command) -> Result<Value> {
+    let bus = access.connection();
+    let (pid, titles) = match cmd {
+        Command::Windows { pid, titles } => (*pid, *titles),
+        _ => (None, false),
+    };
+    let roots = app_roots(access, pid).await?;
+    let total = roots.len();
+    let results = stream::iter(roots)
+        .map(|(pid, app)| async move {
+            timeout(Duration::from_millis(450), async {
+                let proxy = app.as_accessible_proxy(bus).await.ok()?;
+                if matches!(cmd, Command::Apps {}) {
+                    let name: String = proxy.name().await.ok()?.chars().take(100).collect();
+                    return Some(vec![json!({"pid":pid, "name":name})]);
+                }
+                let mut windows = Vec::new();
+                for child in proxy.get_children().await.ok()?.into_iter().take(64) {
+                    if child.name() == app.name()
+                        && let Ok((node, _)) = inspect(bus, child, false).await
+                    {
+                        windows.push(node.summary(pid, titles));
+                    }
+                }
+                Some(windows)
+            })
+            .await
+            .ok()
+            .flatten()
+        })
+        .buffered(FANOUT)
+        .filter_map(std::future::ready)
+        .collect::<Vec<_>>()
+        .await;
+    let skipped = total - results.len();
+    let items = results.into_iter().flatten().collect::<Vec<_>>();
+    Ok(json!({"items":items, "skipped_apps":skipped}))
+}
+
+fn parse_id(id: &str) -> Result<(u32, ObjectPath<'_>)> {
+    let mut parts = id.splitn(3, ':');
+    let pid = parts
+        .next()
+        .and_then(|v| v.parse().ok())
+        .ok_or("invalid_id")?;
+    let digest = parts.next().ok_or("invalid_id")?;
+    if digest.len() != 16 || u64::from_str_radix(digest, 16).is_err() {
+        return Err("invalid_id");
+    }
+    let path = ObjectPath::try_from(parts.next().ok_or("invalid_id")?).map_err(|_| "invalid_id")?;
+    Ok((pid, path))
+}
+
+async fn resolve(access: &AccessibilityConnection, id: &str) -> Result<Node> {
+    let (pid, path) = parse_id(id)?;
+    for (_, app) in app_roots(access, Some(pid)).await? {
+        let owner = app.name().ok_or("stale_id")?.clone();
+        let object = ObjectRef::new(owner, path.clone()).into();
+        if let Ok((node, _)) = inspect(access.connection(), object, false).await
+            && node.id(pid) == id
+        {
+            return Ok(node);
+        }
+    }
+    Err("stale_id")
+}
+
+async fn describe(bus: &Connection, node: &Node, pid: u32) -> Result<Value> {
+    let mut out = node.summary(pid, true);
+    let proxy = node
+        .object
+        .as_accessible_proxy(bus)
+        .await
+        .map_err(|_| "stale_id")?;
+    let interfaces = proxy
+        .proxies()
+        .await
+        .map_err(|_| "interfaces_unavailable")?;
+    if let Ok(action) = interfaces.action().await {
+        let names = action.get_actions().await.map_err(|_| "stale_id")?;
+        out["actions"] = json!(
+            names
+                .into_iter()
+                .map(|a| a.name)
+                .take(16)
+                .collect::<Vec<_>>()
+        );
+    }
+    if node.states.contains(State::Editable) && interfaces.editable_text().await.is_ok() {
+        out["editable"] = json!(true);
+    }
+    Ok(out)
+}
+
+async fn find(access: &AccessibilityConnection, cmd: Command) -> Result<Value> {
+    let Command::Find {
+        pid,
+        name,
+        role,
+        state,
+        within,
+        limit,
+    } = cmd
+    else {
+        return Err("invalid_command");
+    };
+    let limit = limit.unwrap_or(12);
+    if !(1..=50).contains(&limit) {
+        return Err("invalid_limit");
+    }
+    let bus = access.connection();
+    let mut queue = VecDeque::new();
+    if let Some(id) = within {
+        if parse_id(&id)?.0 != pid {
+            return Err("wrong_app");
+        }
+        queue.push_back(resolve(access, &id).await?.object);
+    } else {
+        for (_, root) in app_roots(access, Some(pid)).await? {
+            queue.push_back(root);
+        }
+    }
+    let mut seen = HashSet::new();
+    let mut items = Vec::new();
+    let mut skipped = 0;
+    let mut truncated = false;
+    while !queue.is_empty() && seen.len() < BUDGET {
+        let count = queue.len().min(FANOUT).min(BUDGET - seen.len());
+        let batch: Vec<_> = queue
+            .drain(..count)
+            .filter(|x| seen.insert(x.clone()))
+            .collect();
+        let mut nodes = stream::iter(batch)
+            .map(|o| timeout(Duration::from_millis(450), inspect(bus, o, true)))
+            .buffered(FANOUT);
+        while let Some(result) = nodes.next().await {
+            let Ok(Ok((node, children))) = result else {
+                skipped += 1;
+                continue;
+            };
+            for child in children {
+                if queue.len() >= BUDGET {
+                    truncated = true;
+                    break;
+                }
+                if child.name() == node.object.name() && !seen.contains(&child) {
+                    queue.push_back(child);
+                }
+            }
+            if node.matches(&name, &role, &state) {
+                if items.len() == limit {
+                    truncated = true;
+                    break;
+                }
+                items.push(
+                    describe(bus, &node, pid)
+                        .await
+                        .unwrap_or_else(|_| node.summary(pid, true)),
+                );
+            }
+        }
+        if truncated && items.len() == limit {
+            break;
+        }
+    }
+    Ok(
+        json!({"items":items, "visited":seen.len(), "skipped":skipped,
+              "truncated":truncated || !queue.is_empty()}),
+    )
+}
+
+pub async fn execute(access: &AccessibilityConnection, cmd: Command) -> Result<Value> {
+    let id = match &cmd {
+        Command::Apps {} | Command::Windows { .. } => return list(access, &cmd).await,
+        Command::Find { .. } => return find(access, cmd).await,
+        Command::Act { id, .. } | Command::Focus { id } | Command::Text { id, .. } => id,
+        _ => return Err("invalid_command"),
+    };
+    let node = resolve(access, id).await?;
+    if !node.states.contains(State::Enabled) {
+        return Err("disabled");
+    }
+    let proxy = node
+        .object
+        .as_accessible_proxy(access.connection())
+        .await
+        .map_err(|_| "stale_id")?;
+    let interfaces = proxy.proxies().await.map_err(|_| "stale_id")?;
+    let accepted = match cmd {
+        Command::Act { action, .. } => {
+            let a = interfaces
+                .action()
+                .await
+                .map_err(|_| "unsupported_action")?;
+            let actions = a.get_actions().await.map_err(|_| "stale_id")?;
+            let mut matching = actions
+                .iter()
+                .enumerate()
+                .filter(|(_, item)| item.name == action);
+            let (index, _) = matching.next().ok_or("unsupported_action")?;
+            if matching.next().is_some() {
+                return Err("ambiguous_action");
+            }
+            a.do_action(index as i32).await
+        }
+        Command::Focus { .. } => {
+            let component = interfaces.component().await.map_err(|_| "not_focusable")?;
+            component.grab_focus().await
+        }
+        Command::Text { value, .. } if node.states.contains(State::Editable) => {
+            let editor = interfaces
+                .editable_text()
+                .await
+                .map_err(|_| "not_editable")?;
+            editor.set_text_contents(&value).await
+        }
+        _ => return Err("not_editable"),
+    };
+    match accepted {
+        Ok(true) => Ok(json!({"accepted":true})),
+        Ok(false) => Err("action_rejected"),
+        Err(_) => Err("outcome_unknown"),
+    }
+}

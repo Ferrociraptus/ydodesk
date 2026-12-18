@@ -5,7 +5,8 @@ edition = "2024"
 publish = false
 
 [dependencies]
-atspi = { version = "0.30", default-features = false, features = ["connection", "proxies", "tokio"] }
+atspi = { version = "0.30", default-features = false, features = ["proxies", "tokio"] }
+atspi-connection = { version = "0.14", default-features = false }
 clap = { version = "4.5", features = ["derive"] }
 futures-util = "0.3"
 rmcp = { version = "3.16", default-features = false, features = ["server", "macros", "transport-io"] }
