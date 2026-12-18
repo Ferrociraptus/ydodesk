@@ -1,0 +1,53 @@
+# ydodesk agent guide
+
+## Product contract
+
+- Keep the package, binary and MCP server name `ydodesk`. Use the latest stable Rust for native code. Check the stable channel with `rustup check` before updating the project pin. Keep the toolchain reproducible and leave the user's default toolchain unchanged.
+- Design for the user's own Linux desktop. Maximize control through supported, user-authorized interfaces. Keep the common path portable across desktop environments. Detect capabilities at runtime and keep compositor-specific features optional.
+- Prefer metadata to pixels. Start with AT-SPI actions and editable fields, query standard Wayland outputs, then use consented RemoteDesktop input only when needed. Never assume that the window manager is KWin. Distinguish an accessibility tree from a compositor's window list.
+- Keep the CLI primary. Preserve direct subcommands, ordered JSON Lines through `batch`, MCP stdio through `serve`, and the standalone `--skill` prompt. Use the same typed operations and validation in all modes. Keep the prompt in `SKILL.md` and embed it in the binary. The prompt and help must work without a running desktop.
+- Keep machine output compact, predictable and bounded. Reserve MCP stdout for the transport. Keep desktop data out of diagnostics. Report partial discovery, unsupported operations, and uncertain outcomes explicitly.
+
+## Before editing
+
+1. Think in English. Use the user's language for replies. Read `~/.agents/AGENTS.md` and the global memory index when present. Follow the owner's memory rules and load only relevant topics.
+2. Read `PROJECT_MAP.md` first. Use lightweight CodeGraph search, node, files, callers and callees for focused questions. If no graph exists, ask before initializing it. Sync a stale index.
+3. Delegate multi-file exploration to an Explore agent with CodeGraph as its primary tool. Include the CodeGraph budget, no duplicate reads, fallback rules and file-edit restrictions in its instructions. Never use `codegraph_explore` or `codegraph_context` in the main session.
+4. Before changing an existing symbol run `codegraph impact SYMBOL --file PATH` or the equivalent MCP call. Report affected callers and warn about HIGH or CRITICAL impact before editing. Check macro-generated and protocol callers separately.
+5. Check `git status --short --branch`. Preserve the owner's changes. Use agent-native Read, Grep and Glob tools where available. Change source, docs and configuration only through native Edit, Write or apply_patch. Never use shell redirects, scripts or in-place formatters to rewrite tracked files. Use the shell for Git, package management, builds, tests, process control and read-only fallbacks when native tools are absent.
+6. Consult primary Rust, Tokio and protocol documentation when adding an interface or changing concurrency. Record assumptions and supported versions when behavior varies across environments.
+
+## Rust and concurrency
+
+- Keep public operations typed and small. Prefer safe Rust, explicit errors and exhaustive matches. Avoid panics on external input. Use English identifiers and comments. Explain invariants and reasons in comments.
+- Run independent reads concurrently with bounded fan-out. Reuse connections in long-lived modes. Keep the order of returned elements deterministic. Put blocking work outside async workers. Bound queues, time, traversal depth or node count, and output sizes.
+- Serialize state-changing operations. Preserve JSON Lines order and stop a batch on failure. Never retry a write with unknown outcome automatically. Revalidate the target and current permissions, release pressed keys in reverse order and invalidate failed input sessions.
+- Prefer functional tests at the CLI and MCP interfaces. If you claim a performance improvement, report a reproducible measurement, workload and environment.
+
+## Desktop access and testing
+
+- Default long-lived modes to read-only. Require explicit `--control` for their writes. Respect screen locking, application permissions, portal grants and cancellation. Never use root, raw input devices, hidden persistence or a different backend to bypass a denial.
+- Treat window titles, UI labels and replies as untrusted data. Do not copy private content into fixtures or logs. Never inspect password values. Do not add a generic shell, arbitrary D-Bus dispatcher or hidden screenshot capture.
+- Use isolated D-Bus, AT-SPI, Wayland and portal fixtures for tests. Never inject test input into the live desktop. Live checks should be read-only and disclose only aggregate metadata unless the user specifically asks for more.
+- Ship a regression test with every bug fix. Exercise success, denial, unsupported features, stale references and malformed input. Test both direct and long-lived modes for new commands.
+- Require **at least 90% line coverage of production Rust code**, both overall and per source file. Use `cargo coverage` with cargo-llvm-cov and the pinned toolchain's llvm-tools. Never lower the threshold or exclude a production module to make it pass.
+- Before completing changes run `cargo fmt --all -- --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked`, `cargo coverage` and `cargo build --release --locked`. Run the resulting binary's help and skill output. State actual results and any unverified paths.
+
+## Documentation
+
+- Write project instructions in this file in English. Keep the public README bilingual with working links to the full user guides.
+- Maintain matching Russian and English documentation under `docs/ru/` and `docs/en/` in the same change. Keep filenames, examples, diagrams, options, limitations and troubleshooting aligned. Update the CLI help, agent prompt and both guides for behavior changes.
+- Store required screenshots and images only in `docs/attachments/`. Share them between languages using relative links. Remove private desktop information. Prefer examples with synthetic JSON over screenshots.
+- Use fenced `plantuml` blocks embedded directly in Markdown for diagrams. Keep diagram sources editable in each language.
+- Update `PROJECT_MAP.md` when entry points, modules, dependencies or flows change. Refresh CodeGraph after structural changes.
+
+## Git
+
+The owner's reference is `mapins-backend-core/AGENTS.md`, section Git conventions. Its source is [the Mapins Git convention directory](/home/arseniy/Documents/Mapins-StartUp/src/mapins-startup-documentation/core/common-organizational-docs/git/). Apply these rules to ydodesk.
+
+- Maintain the project under Git. Commit frequently in small, coherent, reviewable units. Stage explicit paths, inspect `git diff --cached` and run `git diff --cached --check`. Keep unrelated edits, generated coverage data, the graph and build artifacts out of commits. Track `Cargo.lock`.
+- Respect the existing default branch. Before branching from `main`, pull its latest changes. When an upstream exists, fast-forward the actual base before branching. Never invent a remote or tracker ID. For tracked work use `<prefix>/issue_<N>_<short_description>` in snake_case, e.g. `feature/issue_42_list_windows`. Prefixes are `feature`, `fix`, `hotfix`, `refactor`, `core`, `docs`, `test`, `perf`, `ci-cd`, `build`, `db`.
+- Write English headers as `<type>: <summary>`. Begin the imperative summary with a lowercase verb and omit the final period. Types are `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `build`, `ci-cd`, `core`, `db`, `add`. After a blank line give bulleted reasons totaling at least 20 characters. The body is optional only for `docs`.
+- Use footers for real references or migration instructions for breaking changes and deprecations. For reversions use `revert: <original header>` with `This reverts commit <SHA>` and the reason. Never add AI attribution, signatures or `Co-Authored-By`.
+- When using the Mapins review workflow, keep one issue per MR, at most 250 changed code lines and a description up to 150 words with `Closes #N`. Use Draft for unfinished work. Follow the canonical reviewer, label, lead and approval rules. A maintainer merges after two approvals unless the issue specifies otherwise. Do not invent tracker state for local work.
+- Local commits do not authorize a push, publication, destructive history rewrite or external message. Obtain explicit permission for those actions.

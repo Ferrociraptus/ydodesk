@@ -1,0 +1,23 @@
+# ydodesk project map
+
+## Navigation
+
+| Task | Entry point | Invariant |
+|---|---|---|
+| CLI, JSON Lines, MCP schema | [src/main.rs](src/main.rs) — `Cli`, `Command`, `Request`, `run`, `Server::desktop` | One typed command vocabulary. Only CLI starts a transport |
+| Concurrency, access policy | [src/main.rs](src/main.rs) — `Desktop::execute` | Four concurrent reads per instance, one serialized writer. Reuse AT-SPI through OnceCell |
+| Applications and windows | [src/accessibility.rs](src/accessibility.rs) — `app_roots`, `list` | PID from the accessibility bus. A top-level accessible object need not be a compositor window |
+| Search and identity | [src/accessibility.rs](src/accessibility.rs) — `find`, `inspect`, `Node::id`, `resolve` | Breadth first, eight in flight, 512 unique nodes, same owner only. Revalidate before changes |
+| Semantic control | [src/accessibility.rs](src/accessibility.rs) — `execute` | Resolve action by exact name. Skip password subtrees. Never automatically repeat a mutation |
+| Display capabilities | [src/display.rs](src/display.rs) — `outputs`, `Display` | Two registry round trips on a blocking worker, current mode only |
+| Permission and input | [src/input.rs](src/input.rs) — `status`, `locked`, `request`, `Session`, `send` | Subscribe before portal requests. Require an unlocked desktop, verify grants, release in reverse order |
+| Help and agent prompt | [SKILL.md](SKILL.md), `Cli` | Embedded at build time. Keep CLI flags and MCP JSON aligned |
+| Integration fixtures | [tests/desktop.rs](tests/desktop.rs), [tests/common](tests/common), [tests/desktop](tests/desktop) | A private D-Bus daemon without service activation, fake AT-SPI and portal objects, temporary Wayland socket |
+| Build and gates | [Cargo.toml](Cargo.toml), [rust-toolchain.toml](rust-toolchain.toml), [.cargo/config.toml](.cargo/config.toml) | `cargo coverage` checks the whole binary and each source file |
+| Usage and protocol references | [README.md](README.md), [Русский](docs/ru/GUIDE.md), [English](docs/en/GUIDE.md) | Keep both language trees in sync |
+
+## Where to start
+
+Run `codegraph sync`, then `codegraph files` or `codegraph query SYMBOL`. Before edits use `codegraph impact execute --file src/main.rs` or narrow to the actual definition. The graph cannot infer typed JSON clients, external D-Bus peers or every macro-generated call. Check the command schema, integration fixtures and both guides for those dependencies.
+
+The three entry paths converge on `Desktop::execute`. Direct CLI commands permit explicitly requested changes. Batch and MCP need `--control`. A CLI process owns one session. There is no daemon, background capture, event archive or persisted portal token.
