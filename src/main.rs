@@ -89,6 +89,19 @@ enum Command {
     },
     /// Inspect one element's interfaces, child count and window-relative bounds.
     Inspect { id: String },
+    /// Wait for one exact text, numeric value or present state without repeating an action.
+    Wait {
+        id: String,
+        #[arg(long)]
+        text: Option<String>,
+        #[arg(long, allow_negative_numbers = true)]
+        value: Option<f64>,
+        #[arg(long)]
+        state: Option<String>,
+        /// Local observation deadline in milliseconds (default 1500, maximum 4000).
+        #[arg(long)]
+        timeout_ms: Option<u64>,
+    },
     /// Read the selected element's AT-SPI text and numeric value.
     Read {
         id: String,
@@ -174,6 +187,7 @@ impl Desktop {
                 | Windows { .. }
                 | Find { .. }
                 | Inspect { .. }
+                | Wait { .. }
                 | Read { .. }
         );
         if write && !control {
@@ -211,7 +225,7 @@ impl Desktop {
                     input::send(writer.as_deref_mut().ok_or("read_only")?, cmd).await
                 }
                 _ => {
-                    if write || matches!(cmd, Read { .. } | Inspect { .. }) {
+                    if write || matches!(cmd, Read { .. } | Inspect { .. } | Wait { .. }) {
                         input::check_unlocked().await?;
                     }
                     let access = self

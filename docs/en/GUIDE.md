@@ -21,7 +21,7 @@ Cargo normally installs the executable in `~/.cargo/bin/ydodesk`. Use the absolu
 | Capability | Requirements |
 |---|---|
 | `apps`, `windows`, `find` | User D-Bus, the AT-SPI service and an application exposing an accessibility tree |
-| `inspect`, `read`, `act`, `text`, `focus`, `caret`, `select-text`, `set-value` | A supported element interface and confirmation through ScreenSaver that the session is unlocked |
+| `inspect`, `read`, `wait`, `act`, `text`, `focus`, `caret`, `select-text`, `set-value` | A supported element interface and confirmation through ScreenSaver that the session is unlocked |
 | `outputs` | A Wayland connection. WAYLAND_DISPLAY and XDG_RUNTIME_DIR usually locate the socket |
 | `key`, `move`, `click`, `scroll` | A confirmed unlocked session, an XDG Desktop Portal implementation with RemoteDesktop and user consent |
 
@@ -37,7 +37,7 @@ Sample `status` response without inspecting windows
 - `null` indicates an unknown state. `wayland_display` reports the presence of the environment variable. Use `outputs` to test connectivity.
 - Device bits are 1 for keyboard, 2 for pointer and 4 for touchscreen. The mask reports portal capabilities. Input requires a separate grant. Version 0.1 uses keyboard and pointer.
 - `atspi_enabled` reflects a bus setting. Check `apps` to see which applications are actually available.
-- The lock check discovers running freedesktop, GNOME, Xfce, MATE and Cinnamon ScreenSaver interfaces on the session bus. Any active report blocks access to `inspect`, `read` and all writes. An unknown lock state also blocks those commands. A registered service may implement only idle inhibition. Check `status` for the actual result.
+- The lock check discovers running freedesktop, GNOME, Xfce, MATE and Cinnamon ScreenSaver interfaces on the session bus. Any active report blocks access to `inspect`, `read`, `wait` and all writes. An unknown lock state also blocks those commands. A registered service may implement only idle inhibition. Check `status` for the actual result.
 
 ### Quick overview and direct operations
 
@@ -150,6 +150,22 @@ All four operations require a confirmed unlocked session. Only `inspect` is avai
 {"cmd":"select-text","id":"1234:fedcba9876543210:/editor","start":1,"end":3}
 {"cmd":"set-value","id":"1234:abababababababab:/slider","value":2.5}
 ```
+
+### Wait for a result in one call
+
+Use the ID of the element that should change. Supply exactly one condition. These examples apply to different controls.
+
+```sh
+ydodesk wait ID --text '5' --timeout-ms 2000
+ydodesk wait ID --value 2.5
+ydodesk wait ID --state focused
+```
+
+```json
+{"cmd":"wait","id":"1234:fedcba9876543210:/editor","text":"5","timeout_ms":2000}
+```
+
+In an unlocked session `wait` returns only `{"matched":true}` on success. It checks full text (up to 4096 characters), an exact finite numeric value or the presence of a state. For rounded values, inspect `set-value` or use `read`. The deadline is 1–4000 ms, default 1500. Invalid arguments produce `invalid_condition` or `invalid_timeout`. Local checks back off from 50 to 250 ms and can miss transient changes. On `condition_timeout`, inspect the result before deciding what to do. On `stale_id`, find the element again. A match establishes the observed state only. The command never repeats a write.
 
 ### Verify against real KCalc
 

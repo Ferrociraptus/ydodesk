@@ -68,6 +68,7 @@ async fn locks_and_fail_fast() {
     screen(&conn, true).await;
     assert_eq!(bus.run(&["click", "left"])["error"], "locked");
     assert_eq!(bus.run(&["read", "id"])["error"], "locked");
+    assert_eq!(bus.run(&["wait", "id", "--text", "5"])["error"], "locked");
 }
 
 #[test]
@@ -140,6 +141,17 @@ fn check_mcp(target: Option<(&Bus, &str)>) {
         )
         .unwrap();
         assert_eq!(next()["result"]["structuredContent"]["value"], 2.5);
+        writeln!(
+            stdin,
+            "{}",
+            json!({"jsonrpc":"2.0","id":6,"method":"tools/call",
+            "params":{"name":"desktop","arguments":{"command":{"cmd":"wait","id":id,"value":2.5}}}})
+        )
+        .unwrap();
+        assert_eq!(
+            next()["result"]["structuredContent"],
+            json!({"matched":true})
+        );
     }
     drop(stdin);
     assert!(child.wait().unwrap().success());

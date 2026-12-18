@@ -157,15 +157,11 @@ fn two_plus_three() {
         let button = matches[0]["id"].as_str().unwrap();
         assert_eq!(run(&["act", button, "Press"])["accepted"], true);
         // Only retry observations. Repeating a press changes the expression.
-        wait_for(expected, || {
-            let result = run(&["read", id]);
-            if result["text"] != expected {
-                return false;
-            }
-            assert_eq!(result["truncated"], false);
-            println!("{name} -> {result}");
-            true
-        });
+        assert_eq!(run(&["wait", id, "--text", expected])["matched"], true);
+        let result = run(&["read", id]);
+        assert_eq!(result["text"], expected);
+        assert_eq!(result["truncated"], false);
+        println!("{name} -> {result}");
     }
 
     if std::env::var_os("YDODESK_MEASURE").is_some() {
@@ -176,6 +172,7 @@ fn two_plus_three() {
             ],
             &["find", &pid, "--role", "text", "--state", "editable"],
             &["read", id],
+            &["wait", id, "--text", "5"],
         ] {
             let mut micros = Vec::new();
             let mut bytes = 0;

@@ -259,6 +259,35 @@ async fn read_content_across_transports() {
     assert_eq!(item("/editor")["readable"], serde_json::json!(["text"]));
     assert_eq!(item("/label")["readable"], serde_json::json!(["value"]));
     assert_eq!(
+        bus.run(&["wait", editor, "--state", "focused"])["matched"],
+        true
+    );
+    assert_eq!(
+        bus.run(&["wait", editor, "--text", "Я🌍五!"]),
+        serde_json::json!({"matched":true})
+    );
+    assert_eq!(
+        bus.run(&["wait", editor, "--text", "Я🌍", "--timeout-ms", "80"])["error"],
+        "condition_timeout"
+    );
+    assert_eq!(bus.run(&["wait", label, "--value", "2.5"])["matched"], true);
+    assert_eq!(
+        bus.run(&["wait", label, "--text", "2.5"])["error"],
+        "not_readable"
+    );
+    assert_eq!(
+        bus.run(&["wait", editor, "--value", "NaN"])["error"],
+        "invalid_condition"
+    );
+    assert_eq!(
+        bus.run(&["wait", editor, "--text", "", "--state", "enabled"])["error"],
+        "invalid_condition"
+    );
+    assert_eq!(
+        bus.run(&["wait", editor, "--state", "focused", "--timeout-ms", "5000"])["error"],
+        "invalid_timeout"
+    );
+    assert_eq!(
         bus.run(&["read", editor, "--offset", "1", "--limit", "2"]),
         serde_json::json!({"text":"🌍五","offset":1,"characters":4,"truncated":true})
     );
@@ -302,6 +331,14 @@ async fn read_content_across_transports() {
     assert_eq!(page["truncated"], true);
     contents.lock().unwrap().clear();
     assert_eq!(bus.run(&["read", editor])["text"], "");
+    let update = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(95));
+        *contents.lock().unwrap() = "ready".to_owned();
+    });
+    let condition = serde_json::json!({"cmd":"wait","id":editor,"text":"ready"});
+    let observed = bus.pipe(&["batch"], &condition.to_string());
+    update.join().unwrap();
+    assert_eq!(observed[0], serde_json::json!({"matched":true}));
     super::check_mcp(Some((&bus, label)));
 }
 

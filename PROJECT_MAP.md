@@ -11,6 +11,7 @@
 | Search and identity | [src/accessibility.rs](src/accessibility.rs) — `find`, `inspect`, `Node::id`, `resolve` | Breadth first, eight in flight, 512 unique nodes, same owner only. Revalidate before changes |
 | Semantic control | [src/accessibility.rs](src/accessibility.rs) — `execute` | Resolve action by exact name. Skip password subtrees. Never automatically repeat a mutation |
 | Targeted content | [src/accessibility.rs](src/accessibility.rs) — `describe`, `detail`, `read_content` | Inspect only selected objects. Resolve the ID and check unlock before reading Text or Value. Bound text in characters. Respect numeric and selection bounds |
+| Outcome verification | [src/accessibility.rs](src/accessibility.rs) — `Condition::observed`, `wait_for` | Check one exact condition locally with bounded backoff. Revalidate the same owner, ID and lock on each retry. Never repeat an action |
 | Display capabilities | [src/display.rs](src/display.rs) — `outputs`, `Display` | Two registry round trips on a blocking worker, current mode only |
 | Permission and input | [src/input.rs](src/input.rs) — `SCREEN_SAVERS`, `status`, `locked`, `request`, `Session`, `send` | Probe running lock providers. Subscribe before portal requests. Require an unlocked desktop, verify grants, release in reverse order |
 | Help and agent prompt | [SKILL.md](SKILL.md), `Cli` | Embedded at build time. Keep CLI flags and MCP JSON aligned |

@@ -411,7 +411,102 @@ async fn detail(proxies: &Proxies<'_>, out: &mut Value) {
     }
 }
 
+enum Condition {
+    Text(String),
+    Value(f64),
+    State(String),
+}
+
+impl Condition {
+    async fn observed(&self, bus: &Connection, node: &Node) -> Result<bool> {
+        if let Self::State(state) = self {
+            return Ok(node
+                .states
+                .iter()
+                .any(|s| s.to_static_str().eq_ignore_ascii_case(state)));
+        }
+        let proxy = node
+            .object
+            .as_accessible_proxy(bus)
+            .await
+            .map_err(|_| "stale_id")?;
+        let interfaces = proxy
+            .proxies()
+            .await
+            .map_err(|_| "interfaces_unavailable")?;
+        if let Self::Text(expected) = self {
+            let text = interfaces.text().await.map_err(|_| "not_readable")?;
+            let count = text
+                .character_count()
+                .await
+                .map_err(|_| "text_unavailable")?;
+            if count != expected.chars().count() as i32 {
+                return Ok(false);
+            }
+            return Ok(count == 0
+                || text
+                    .get_text(0, count)
+                    .await
+                    .map_err(|_| "text_unavailable")?
+                    == *expected);
+        }
+        let value = interfaces.value().await.map_err(|_| "not_readable")?;
+        let actual = value
+            .current_value()
+            .await
+            .map_err(|_| "value_unavailable")?;
+        Ok(matches!(self, Self::Value(expected) if *expected == actual))
+    }
+}
+
+async fn wait_for(
+    access: &AccessibilityConnection,
+    id: &str,
+    condition: Condition,
+    ms: u64,
+) -> Result<Value> {
+    if !(1..=4000).contains(&ms) {
+        return Err("invalid_timeout");
+    }
+    let (pid, _) = parse_id(id)?;
+    timeout(Duration::from_millis(ms), async {
+        let mut node = resolve(access, id).await?;
+        let mut delay = 50;
+        loop {
+            if condition.observed(access.connection(), &node).await? {
+                return Ok(json!({"matched":true}));
+            }
+            tokio::time::sleep(Duration::from_millis(delay)).await;
+            delay = (delay * 2).min(250);
+            crate::input::check_unlocked().await?;
+            // Revalidate the original object on its pinned owner without traversing the tree.
+            node = inspect(access.connection(), node.object, false).await?.0;
+            if node.id(pid) != id {
+                return Err("stale_id");
+            }
+        }
+    })
+    .await
+    .map_err(|_| "condition_timeout")?
+}
+
 pub async fn execute(access: &AccessibilityConnection, cmd: Command) -> Result<Value> {
+    if let Command::Wait {
+        id,
+        text,
+        value,
+        state,
+        timeout_ms,
+    } = cmd
+    {
+        let condition = match (text, value, state) {
+            (Some(t), None, None) if t.chars().count() <= 4096 => Condition::Text(t),
+            (None, Some(v), None) if v.is_finite() => Condition::Value(v),
+            (None, None, Some(s)) if !s.is_empty() => Condition::State(s),
+            _ => return Err("invalid_condition"),
+        };
+        return wait_for(access, &id, condition, timeout_ms.unwrap_or(1500)).await;
+    }
     let id = match &cmd {
         Command::Apps {} | Command::Windows { .. } | Command::Snapshot {} => {
             return list(access, &cmd).await;
