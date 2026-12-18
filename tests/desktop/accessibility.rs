@@ -1,0 +1,204 @@
+use super::{Bus, screen};
+use atspi::{ObjectRef, ObjectRefOwned, Role, State, StateSet};
+use std::sync::{Arc, Mutex};
+use zbus::{Connection, zvariant::ObjectPath};
+
+struct Address(String);
+
+#[zbus::interface(name = "org.a11y.Bus")]
+impl Address {
+    fn get_address(&self) -> String {
+        self.0.clone()
+    }
+}
+
+struct Status;
+
+#[zbus::interface(name = "org.a11y.Status")]
+impl Status {
+    #[zbus(property)]
+    fn is_enabled(&self) -> bool {
+        true
+    }
+}
+
+struct Widget(Role, &'static str, Vec<&'static str>);
+
+#[zbus::interface(name = "org.a11y.atspi.Accessible")]
+impl Widget {
+    #[zbus(property)]
+    fn name(&self) -> &str {
+        assert_ne!(self.0, Role::PasswordText);
+        self.1
+    }
+    fn get_role(&self) -> Role {
+        self.0
+    }
+    fn get_state(&self) -> StateSet {
+        match self.0 {
+            Role::Entry => StateSet::new(State::Enabled | State::Focused | State::Editable),
+            Role::Label => StateSet::empty(),
+            _ => StateSet::new(State::Enabled),
+        }
+    }
+    fn get_children(&self, #[zbus(connection)] conn: &Connection) -> Vec<ObjectRefOwned> {
+        self.2
+            .iter()
+            .map(|path| {
+                ObjectRef::new_owned(
+                    conn.unique_name().unwrap().to_owned().into_inner(),
+                    ObjectPath::try_from(*path).unwrap(),
+                )
+            })
+            .collect()
+    }
+    fn get_interfaces(&self) -> Vec<&str> {
+        match self.0 {
+            Role::Button => vec!["org.a11y.atspi.Action"],
+            Role::Entry => vec!["org.a11y.atspi.Component", "org.a11y.atspi.EditableText"],
+            _ => vec!["org.a11y.atspi.Accessible"],
+        }
+    }
+}
+
+#[derive(Clone, Default)]
+struct Recorder(Arc<Mutex<Vec<String>>>);
+
+#[zbus::interface(name = "org.a11y.atspi.Action")]
+impl Recorder {
+    fn get_actions(&self) -> Vec<(&str, &str, &str)> {
+        vec![
+            ("press", "", ""),
+            ("open", "", ""),
+            ("open", "", ""),
+            ("reject", "", ""),
+        ]
+    }
+    fn do_action(&self, index: i32) -> bool {
+        if index == 3 {
+            return false;
+        }
+        self.0.lock().unwrap().push(format!("press:{index}"));
+        true
+    }
+}
+
+struct Editor(Recorder);
+
+#[zbus::interface(name = "org.a11y.atspi.EditableText")]
+impl Editor {
+    fn set_text_contents(&self, value: &str) -> bool {
+        self.0.0.lock().unwrap().push(value.to_owned());
+        true
+    }
+}
+
+struct Focus(Recorder);
+
+#[zbus::interface(name = "org.a11y.atspi.Component")]
+impl Focus {
+    fn grab_focus(&self) -> bool {
+        self.0.0.lock().unwrap().push("focus".into());
+        true
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn search_and_act_across_processes() {
+    let bus = Bus::new();
+    let conn = bus.connect().await;
+    screen(&conn, false).await;
+    for name in ["org.a11y.Bus", "org.a11y.atspi.Registry"] {
+        conn.request_name(name).await.unwrap();
+    }
+    let s = conn.object_server();
+    s.at("/org/a11y/bus", Address(bus.address.clone()))
+        .await
+        .unwrap();
+    s.at("/org/a11y/bus", Status).await.unwrap();
+    for (path, role, name, children) in [
+        (
+            "/org/a11y/atspi/accessible/root",
+            Role::DesktopFrame,
+            "registry",
+            vec!["/app"],
+        ),
+        ("/app", Role::Application, "Fixture", vec!["/window"]),
+        (
+            "/window",
+            Role::Window,
+            "Private title",
+            vec!["/button", "/editor", "/password", "/label", "/app"],
+        ),
+        ("/button", Role::Button, "Сохранить", vec![]),
+        ("/editor", Role::Entry, "Message", vec![]),
+        ("/password", Role::PasswordText, "Never read", vec![]),
+        ("/label", Role::Label, "Disabled", vec![]),
+    ] {
+        s.at(path, Widget(role, name, children)).await.unwrap();
+    }
+    let log = Recorder::default();
+    s.at("/button", log.clone()).await.unwrap();
+    s.at("/editor", Editor(log.clone())).await.unwrap();
+    s.at("/editor", Focus(log.clone())).await.unwrap();
+    let pid = std::process::id().to_string();
+    assert_eq!(bus.run(&["status"])["atspi_enabled"], true);
+    let apps = bus.run(&["apps"]);
+    assert_eq!(apps["items"][0]["name"], "Fixture", "{apps}");
+    let windows = bus.run(&["windows"]);
+    assert!(!windows.to_string().contains("Private title"));
+    assert_eq!(
+        bus.run(&["windows", "--pid", &pid, "--titles"])["items"][0]["name"],
+        "Private title"
+    );
+    let all = bus.run(&["find", &pid]);
+    assert_eq!(all["items"].as_array().unwrap().len(), 5, "{all}");
+    assert_eq!(all["skipped"], 1);
+    assert_eq!(bus.run(&["find", &pid, "--limit", "1"])["truncated"], true);
+    assert_eq!(
+        bus.run(&["find", &pid, "--limit", "0"])["error"],
+        "invalid_limit"
+    );
+    assert_eq!(bus.run(&["find", "0"])["error"], "app_not_found");
+    let root = windows["items"][0]["id"].as_str().unwrap();
+    let found = bus.run(&["find", &pid, "--name", "СОХР", "--within", root]);
+    let button = found["items"][0]["id"].as_str().unwrap();
+    assert_eq!(found["items"][0]["actions"][0], "press");
+    let editors = bus.run(&["find", &pid, "--role", "entry", "--state", "focused"]);
+    assert_eq!(editors["items"][0]["editable"], true, "{editors}");
+    let editor = editors["items"][0]["id"].as_str().unwrap();
+    assert_eq!(bus.run(&["act", button, "press"])["accepted"], true);
+    assert_eq!(bus.run(&["focus", editor])["accepted"], true);
+    assert_eq!(bus.run(&["text", editor, "Привет"])["accepted"], true);
+    assert_eq!(
+        bus.run(&["act", button, "other"])["error"],
+        "unsupported_action"
+    );
+    assert_eq!(
+        bus.run(&["act", button, "open"])["error"],
+        "ambiguous_action"
+    );
+    let lines = format!(
+        "{}\n{}",
+        serde_json::json!({"cmd":"act","id":button,"action":"reject"}),
+        serde_json::json!({"cmd":"focus","id":editor})
+    );
+    let rows = bus.pipe(&["batch", "--control"], &lines);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["error"], "action_rejected");
+    assert_eq!(bus.run(&["focus", button])["error"], "not_focusable");
+    assert_eq!(bus.run(&["focus", "1:bad:/path"])["error"], "invalid_id");
+    assert_eq!(bus.run(&["text", button, "x"])["error"], "not_editable");
+    assert_eq!(bus.run(&["focus", "bad"])["error"], "invalid_id");
+    assert_eq!(
+        bus.run(&["focus", &button.replace("/button", "/editor")])["error"],
+        "stale_id"
+    );
+    assert_eq!(
+        bus.run(&["find", "1", "--within", root])["error"],
+        "wrong_app"
+    );
+    let label = all["items"][4]["id"].as_str().unwrap();
+    assert_eq!(bus.run(&["focus", label])["error"], "disabled");
+    assert_eq!(*log.0.lock().unwrap(), ["press:0", "focus", "Привет"]);
+}

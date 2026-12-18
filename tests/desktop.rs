@@ -1,0 +1,123 @@
+#[path = "desktop/accessibility.rs"]
+mod accessibility;
+mod common;
+#[path = "desktop/display.rs"]
+mod display;
+#[path = "desktop/input.rs"]
+mod input;
+
+use common::{Bus, binary, screen};
+use serde_json::{Value, json};
+use std::io::{BufRead, BufReader, Write};
+use std::process::Stdio;
+
+#[test]
+fn cli_offline_and_skill() {
+    let output = binary().arg("--skill").output().unwrap();
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        include_str!("../SKILL.md")
+    );
+    for (command, expected) in [
+        ("status", json!({"session_bus":false})),
+        ("apps", json!({"error":"atspi_unavailable"})),
+        ("outputs", json!({"error":"wayland_unavailable"})),
+    ] {
+        let out = binary().arg(command).output().unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&out.stdout).unwrap(),
+            expected
+        );
+    }
+    assert!(
+        !binary()
+            .arg("unsupported")
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn locks_and_fail_fast() {
+    let bus = Bus::new();
+    let rows = bus.pipe(
+        &["batch"],
+        "{\"cmd\":\"status\"}\n{\"cmd\":\"click\",\"button\":\"left\"}\n{\"cmd\":\"apps\"}\n",
+    );
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[1]["error"], "read_only");
+    for invalid in [
+        r#"{"cmd":"serve"}"#,
+        r#"{"cmd":"status","extra":1}"#,
+        "not json",
+    ] {
+        assert_eq!(bus.pipe(&["batch"], invalid)[0]["error"], "invalid_command");
+    }
+    assert_eq!(
+        bus.run(&["focus", "invalid"])["error"],
+        "lock_state_unknown"
+    );
+    let conn = bus.connect().await;
+    screen(&conn, true).await;
+    assert_eq!(bus.run(&["click", "left"])["error"], "locked");
+}
+
+#[test]
+fn mcp_stdio_read_only() {
+    let mut child = binary()
+        .arg("serve")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut next = || -> Value { serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap() };
+    writeln!(stdin,"{}",json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
+        "protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}})).unwrap();
+    let hello = next();
+    assert_eq!(hello["result"]["serverInfo"]["name"], "ydodesk", "{hello}");
+    writeln!(
+        stdin,
+        "{}",
+        json!({"jsonrpc":"2.0","method":"notifications/initialized"})
+    )
+    .unwrap();
+    writeln!(
+        stdin,
+        "{}",
+        json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}})
+    )
+    .unwrap();
+    let list = next();
+    assert_eq!(list["result"]["tools"][0]["name"], "desktop");
+    assert!(list["result"]["tools"][0]["inputSchema"]["properties"]["command"].is_object());
+    for (id, command) in [
+        (3, json!({"cmd":"status"})),
+        (4, json!({"cmd":"key","chord":"a"})),
+    ] {
+        writeln!(
+            stdin,
+            "{}",
+            json!({"jsonrpc":"2.0","id":id,"method":"tools/call",
+            "params":{"name":"desktop","arguments":{"command":command}}})
+        )
+        .unwrap();
+    }
+    let mut responses = [next(), next()];
+    responses.sort_by_key(|r| r["id"].as_i64());
+    assert_eq!(
+        responses[0]["result"]["structuredContent"]["session_bus"],
+        false
+    );
+    assert_eq!(responses[1]["result"]["isError"], true);
+    assert_eq!(
+        responses[1]["result"]["structuredContent"]["error"],
+        "read_only"
+    );
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+}

@@ -1,0 +1,226 @@
+use super::{Bus, screen};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use zbus::{
+    Connection,
+    message::Header,
+    zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value},
+};
+
+type Options = HashMap<String, OwnedValue>;
+const SESSION: &str = "/org/freedesktop/portal/desktop/session/test";
+
+#[derive(Clone, Default)]
+struct Portal {
+    log: Arc<Mutex<Vec<String>>>,
+    denied: bool,
+}
+
+impl Portal {
+    async fn respond(
+        &self,
+        bus: &Connection,
+        header: Header<'_>,
+        options: Options,
+        data: HashMap<&str, Value<'_>>,
+    ) -> OwnedObjectPath {
+        let sender = header.sender().unwrap().as_str();
+        let token = <&str>::try_from(&options["handle_token"]).unwrap();
+        let path = OwnedObjectPath::try_from(format!(
+            "/org/freedesktop/portal/desktop/request/{}/{}",
+            sender[1..].replace('.', "_"),
+            token
+        ))
+        .unwrap();
+        bus.emit_signal(
+            Some(sender),
+            &path,
+            "org.freedesktop.portal.Request",
+            "Response",
+            &(u32::from(self.denied), data),
+        )
+        .await
+        .unwrap();
+        path
+    }
+    fn record(&self, line: String) {
+        self.log.lock().unwrap().push(line);
+    }
+}
+
+#[zbus::interface(name = "org.freedesktop.portal.RemoteDesktop")]
+impl Portal {
+    #[zbus(property)]
+    fn available_device_types(&self) -> u32 {
+        3
+    }
+    async fn create_session(
+        &self,
+        options: Options,
+        #[zbus(connection)] bus: &Connection,
+        #[zbus(header)] header: Header<'_>,
+    ) -> OwnedObjectPath {
+        self.respond(
+            bus,
+            header,
+            options,
+            HashMap::from([("session_handle", Value::from(SESSION))]),
+        )
+        .await
+    }
+    async fn select_devices(
+        &self,
+        handle: ObjectPath<'_>,
+        options: Options,
+        #[zbus(connection)] bus: &Connection,
+        #[zbus(header)] header: Header<'_>,
+    ) -> OwnedObjectPath {
+        assert_eq!(handle.as_str(), SESSION);
+        self.record(format!(
+            "select:{}",
+            u32::try_from(&options["types"]).unwrap()
+        ));
+        self.respond(bus, header, options, HashMap::new()).await
+    }
+    async fn start(
+        &self,
+        handle: ObjectPath<'_>,
+        parent: &str,
+        options: Options,
+        #[zbus(connection)] bus: &Connection,
+        #[zbus(header)] header: Header<'_>,
+    ) -> OwnedObjectPath {
+        assert_eq!(handle.as_str(), SESSION);
+        assert!(parent.is_empty());
+        self.respond(
+            bus,
+            header,
+            options,
+            HashMap::from([("devices", Value::from(3u32))]),
+        )
+        .await
+    }
+    fn notify_keyboard_keysym(
+        &self,
+        _handle: ObjectPath<'_>,
+        _options: Options,
+        code: i32,
+        state: u32,
+    ) -> zbus::fdo::Result<()> {
+        self.record(format!("key:{code}:{state}"));
+        if code == 120 && state == 1 {
+            return Err(zbus::fdo::Error::Failed("test".into()));
+        }
+        Ok(())
+    }
+    fn notify_pointer_button(
+        &self,
+        _handle: ObjectPath<'_>,
+        _options: Options,
+        code: i32,
+        state: u32,
+    ) {
+        self.record(format!("button:{code}:{state}"));
+    }
+    fn notify_pointer_motion(&self, _handle: ObjectPath<'_>, _options: Options, x: f64, y: f64) {
+        self.record(format!("move:{x}:{y}"));
+    }
+    fn notify_pointer_axis_discrete(
+        &self,
+        _handle: ObjectPath<'_>,
+        _options: Options,
+        axis: u32,
+        steps: i32,
+    ) {
+        self.record(format!("scroll:{axis}:{steps}"));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn portal_grants_and_order() {
+    let bus = Bus::new();
+    let conn = bus.connect().await;
+    screen(&conn, false).await;
+    conn.request_name("org.freedesktop.portal.Desktop")
+        .await
+        .unwrap();
+    let portal = Portal::default();
+    let path = "/org/freedesktop/portal/desktop";
+    conn.object_server().at(path, portal.clone()).await.unwrap();
+    assert_eq!(bus.run(&["status"])["portal_device_mask"], 3);
+    let rows = bus.pipe(
+        &["batch", "--control"],
+        r#"{"cmd":"key","chord":"Ctrl+S"}
+{"cmd":"move","dx":-1,"dy":2}
+{"cmd":"scroll","steps":-3}
+{"cmd":"click","button":"right"}
+{"cmd":"click","button":"middle"}"#,
+    );
+    assert_eq!(rows.len(), 5, "{rows:?}");
+    assert!(rows.iter().all(|v| v["sent"] == true));
+    assert_eq!(
+        *portal.log.lock().unwrap(),
+        [
+            "select:1",
+            "key:65507:1",
+            "key:115:1",
+            "key:115:0",
+            "key:65507:0",
+            "select:2",
+            "move:-1:2",
+            "scroll:0:-3",
+            "button:273:1",
+            "button:273:0",
+            "button:274:1",
+            "button:274:0"
+        ]
+    );
+    for key in ["a+b+c+d+e+f", "F13", "ctrl+unknown"] {
+        assert_eq!(bus.run(&["key", key])["error"], "invalid_key");
+    }
+    assert_eq!(bus.run(&["click", "bad"])["error"], "invalid_button");
+    for key in [
+        "enter",
+        "tab",
+        "esc",
+        "space",
+        "backspace",
+        "delete",
+        "left",
+        "right",
+        "up",
+        "down",
+    ] {
+        assert_eq!(bus.run(&["key", key])["sent"], true);
+    }
+    portal.log.lock().unwrap().clear();
+    assert_eq!(bus.run(&["key", "ctrl+x"])["error"], "outcome_unknown");
+    assert_eq!(
+        *portal.log.lock().unwrap(),
+        [
+            "select:1",
+            "key:65507:1",
+            "key:120:1",
+            "key:120:0",
+            "key:65507:0"
+        ]
+    );
+    conn.object_server()
+        .remove::<Portal, _>(path)
+        .await
+        .unwrap();
+    conn.object_server()
+        .at(
+            path,
+            Portal {
+                denied: true,
+                ..Portal::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        bus.run(&["key", "shift+alt+super+F12"])["error"],
+        "permission_denied"
+    );
+}
