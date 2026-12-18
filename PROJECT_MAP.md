@@ -18,7 +18,7 @@
 | Integration fixtures | [tests/desktop.rs](tests/desktop.rs), [tests/common](tests/common), [tests/desktop](tests/desktop) | A private D-Bus daemon without service activation, fake AT-SPI and portal objects, temporary Wayland socket |
 | Real Qt verification | [tests/kcalc.rs](tests/kcalc.rs) | Opt-in private KWin and KCalc. Drop inherited session variables. Assert each intermediate display value via ydodesk |
 | Build and gates | [Cargo.toml](Cargo.toml), [rust-toolchain.toml](rust-toolchain.toml), [.cargo/config.toml](.cargo/config.toml) | `cargo coverage` checks the whole binary and each source file |
-| Usage and protocol references | [README.md](README.md), [Русский](docs/ru/GUIDE.md), [English](docs/en/GUIDE.md) | Keep both language trees in sync |
+| Usage and protocol references | [README.md](README.md), [Русский](docs/ru/README.md), [English](docs/en/README.md) | Keep the English entry point and both documentation trees in sync. GUIDE lists commands. PORTABILITY records measurements. RESEARCH, CONTROL and INTEGRATIONS distinguish proposals from live interfaces |
 
 ## Where to start
 

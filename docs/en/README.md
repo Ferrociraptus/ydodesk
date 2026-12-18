@@ -1,0 +1,32 @@
+# ydodesk documentation
+
+[Russian edition](../ru/README.md) · [Project home](../../README.md)
+
+## First session
+
+Run these commands from the repository root in your graphical session with Rust installed.
+
+```sh
+cargo install --path . --locked
+ydodesk --skill
+ydodesk capabilities
+ydodesk status
+ydodesk snapshot
+ydodesk apps
+```
+
+Choose the target PID from `apps`. Find a control using `ydodesk find PID --state focused`. Copy the complete ID into `ydodesk inspect ID`. Use `ydodesk read ID --limit 80` for content or `ydodesk wait ID --text 5` for an exact expected result. The examples use placeholders. Check the target before invoking any action.
+
+## Using ydodesk
+
+- [User guide](GUIDE.md) covers installation, command arguments, JSON Lines, MCP stdio, permissions and troubleshooting.
+- [Portability](PORTABILITY.md) covers Fedora releases, other Linux distributions, application support, musl builds and measured costs.
+- [Architecture](DESIGN.md) explains how the tool selects an interface, limits concurrency and verifies targets.
+
+## Research and proposed extensions
+
+- [Wayland capabilities](RESEARCH.md) compares desktop environments, protocols and portal grants.
+- [Desktop control](CONTROL.md) examines events, scoped searches, tables, workspaces and input.
+- [Shared services](INTEGRATIONS.md) evaluates standard interfaces for media, applications, files, audio, power and clipboard access.
+
+For the commands available in your build, run `ydodesk --help`. Research proposals may describe features outside the current release.
