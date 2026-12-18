@@ -5,6 +5,8 @@ mod common;
 mod display;
 #[path = "desktop/input.rs"]
 mod input;
+#[path = "desktop/services.rs"]
+mod services;
 
 use common::{Bus, binary, screen};
 use serde_json::{Value, json};
@@ -21,6 +23,8 @@ fn cli_offline_and_skill() {
     );
     for (command, expected) in [
         ("status", json!({"session_bus":false})),
+        ("capabilities", json!({"session_bus":false})),
+        ("players", json!({"error":"no_session_bus"})),
         ("apps", json!({"error":"atspi_unavailable"})),
         ("outputs", json!({"error":"wayland_unavailable"})),
     ] {

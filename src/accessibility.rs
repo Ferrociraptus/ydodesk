@@ -144,6 +144,12 @@ async fn list(access: &AccessibilityConnection, cmd: &Command) -> Result<Value> 
                 }
                 let mut windows = Vec::new();
                 for child in proxy.get_children().await.ok()?.into_iter().take(64) {
+                    if matches!(cmd, Command::Snapshot {}) && child.name() == app.name() {
+                        let window = child.as_accessible_proxy(bus).await.ok()?;
+                        let states = window.get_state().await.ok()?;
+                        windows.push(json!({"pid":pid,"active":states.contains(State::Active)}));
+                        continue;
+                    }
                     if child.name() == app.name()
                         && let Ok((node, _)) = inspect(bus, child, false).await
                     {
@@ -162,6 +168,18 @@ async fn list(access: &AccessibilityConnection, cmd: &Command) -> Result<Value> 
         .await;
     let skipped = total - results.len();
     let items = results.into_iter().flatten().collect::<Vec<_>>();
+    if matches!(cmd, Command::Snapshot {}) {
+        let mut active = items
+            .iter()
+            .filter(|w| w["active"] == true)
+            .filter_map(|w| w["pid"].as_u64())
+            .collect::<Vec<_>>();
+        active.sort_unstable();
+        active.dedup();
+        return Ok(
+            json!({"apps":total,"windows":items.len(),"active_pids":active,"skipped_apps":skipped}),
+        );
+    }
     Ok(json!({"items":items, "skipped_apps":skipped}))
 }
 
@@ -369,7 +387,9 @@ async fn read_content(interfaces: &Proxies<'_>, offset: i32, limit: i32) -> Resu
 
 pub async fn execute(access: &AccessibilityConnection, cmd: Command) -> Result<Value> {
     let id = match &cmd {
-        Command::Apps {} | Command::Windows { .. } => return list(access, &cmd).await,
+        Command::Apps {} | Command::Windows { .. } | Command::Snapshot {} => {
+            return list(access, &cmd).await;
+        }
         Command::Find { .. } => return find(access, cmd).await,
         Command::Read { id, .. }
         | Command::Act { id, .. }

@@ -37,6 +37,7 @@ impl Widget {
     fn get_state(&self) -> StateSet {
         match self.0 {
             Role::Entry => StateSet::new(State::Enabled | State::Focused | State::Editable),
+            Role::Window => StateSet::new(State::Enabled | State::Active),
             Role::Label => StateSet::empty(),
             _ => StateSet::new(State::Enabled),
         }
@@ -271,6 +272,10 @@ async fn search_and_act_across_processes() {
     let apps = bus.run(&["apps"]);
     assert_eq!(apps["items"][0]["name"], "Fixture", "{apps}");
     let windows = bus.run(&["windows"]);
+    assert_eq!(
+        bus.run(&["snapshot"]),
+        serde_json::json!({"apps":1,"windows":1,"active_pids":[std::process::id()],"skipped_apps":0})
+    );
     assert!(!windows.to_string().contains("Private title"));
     assert_eq!(
         bus.run(&["windows", "--pid", &pid, "--titles"])["items"][0]["name"],

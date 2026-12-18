@@ -38,6 +38,25 @@ Sample `status` response without inspecting windows
 - Device bits are 1 for keyboard, 2 for pointer and 4 for touchscreen. The mask reports portal capabilities. Input requires a separate grant. Version 0.1 uses keyboard and pointer.
 - `atspi_enabled` reflects a bus setting. Check `apps` to see which applications are actually available.
 
+### Quick overview and direct operations
+
+| Command | Information or effect |
+|---|---|
+| `ydodesk capabilities` | Registered session services and player count. Inactive services may start on demand. A running service does not imply a permission grant |
+| `ydodesk snapshot` | Application, top-level and skipped application counts plus `active_pids` from AT-SPI state. No window titles or widget traversal. There can be several active candidates or none |
+| `ydodesk players` | Up to 32 MPRIS IDs and playback states without track metadata. An unresponsive player has a `null` status |
+| `ydodesk media PLAYER ACTION` | An exact ID from `players` and one of `play`, `pause`, `play-pause`, `stop`, `next`, `previous`. Verify with `players` |
+| `ydodesk workspaces` | Workspace count and current number when KWin provides the interface |
+| `ydodesk workspace NUMBER` | Switch by number from 1 to `count` and recheck. On other desktops `workspaces_unavailable` leaves other features operational |
+
+Playback control and workspace changes require an unlocked desktop and `--control` in long-lived modes. Refresh the list on `player_not_found` or `player_unavailable`. Check the number on `invalid_workspace`. Sample JSON shapes
+
+```jsonl
+{"cmd":"snapshot"}
+{"cmd":"media","player":"example","action":"pause"}
+{"cmd":"workspace","number":2}
+```
+
 ## 2. Find an element and invoke an action
 
 The numbers, names and identifiers below are illustrative. Substitute fresh values from your own session.
