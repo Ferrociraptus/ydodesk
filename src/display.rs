@@ -1,0 +1,79 @@
+use crate::Result;
+use serde_json::{Value, json};
+use wayland_client::{
+    Connection, Dispatch, QueueHandle, WEnum,
+    protocol::{wl_output, wl_registry},
+};
+
+#[derive(Default)]
+struct Display {
+    outputs: Vec<Value>,
+    toplevel_list: bool,
+}
+
+impl Dispatch<wl_registry::WlRegistry, ()> for Display {
+    fn event(
+        state: &mut Self,
+        registry: &wl_registry::WlRegistry,
+        event: wl_registry::Event,
+        _: &(),
+        _: &Connection,
+        queue: &QueueHandle<Self>,
+    ) {
+        if let wl_registry::Event::Global {
+            name,
+            interface,
+            version,
+        } = event
+        {
+            match interface.as_str() {
+                "wl_output" => {
+                    let index = state.outputs.len();
+                    state.outputs.push(json!({"scale":1}));
+                    registry.bind::<wl_output::WlOutput, _, _>(name, version.min(4), queue, index);
+                }
+                "ext_foreign_toplevel_list_v1" => state.toplevel_list = true,
+                _ => {}
+            }
+        }
+    }
+}
+
+impl Dispatch<wl_output::WlOutput, usize> for Display {
+    fn event(
+        state: &mut Self,
+        _: &wl_output::WlOutput,
+        event: wl_output::Event,
+        index: &usize,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let output = &mut state.outputs[*index];
+        match event {
+            wl_output::Event::Name { name } => output["name"] = json!(name),
+            wl_output::Event::Scale { factor } => output["scale"] = json!(factor),
+            wl_output::Event::Mode {
+                flags: WEnum::Value(flags),
+                width,
+                height,
+                refresh,
+            } if flags.contains(wl_output::Mode::Current) => {
+                output["pixels"] = json!([width, height]);
+                output["refresh_mhz"] = json!(refresh);
+            }
+            _ => {}
+        }
+    }
+}
+
+pub fn outputs() -> Result<Value> {
+    let conn = Connection::connect_to_env().map_err(|_| "wayland_unavailable")?;
+    let mut queue = conn.new_event_queue();
+    conn.display().get_registry(&queue.handle(), ());
+    let mut state = Display::default();
+    // The first sync discovers globals. The second delivers the bound outputs' initial state.
+    for _ in 0..2 {
+        queue.roundtrip(&mut state).map_err(|_| "wayland_failed")?;
+    }
+    Ok(json!({"outputs":state.outputs, "ext_foreign_toplevel_list":state.toplevel_list}))
+}
