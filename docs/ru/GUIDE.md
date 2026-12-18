@@ -89,7 +89,21 @@ ydodesk text '1234:fedcba9876543210:/editor' 'Привет'
 ydodesk find 1234 --state focused
 ```
 
-Ответ `{"accepted":true}` означает, что приложение приняло запрос. Подтвердите результат повторным поиском. Доступное имя поля может отличаться от его содержимого. Команды чтения произвольного текста документов нет. Воспринимайте ID как временную ссылку. После изменения дерева, имени, процесса или версии программы выполните новый поиск.
+Ответ `{"accepted":true}` означает, что приложение приняло запрос. Проверьте результат отдельно. ID служит временной ссылкой. После изменения дерева, имени, процесса или версии программы выполните новый поиск.
+
+### Читать содержимое выбранного элемента
+
+`find` показывает имя и список `readable` для элементов с интерфейсом [Text](https://gnome.pages.gitlab.gnome.org/at-spi2-core/devel-docs/doc-org.a11y.atspi.Text.html) или [Value](https://gnome.pages.gitlab.gnome.org/at-spi2-core/devel-docs/doc-org.a11y.atspi.Value.html). Имя может отличаться от содержимого. Для чтения в разблокированном сеансе используйте полный ID.
+
+```sh
+ydodesk read '1234:fedcba9876543210:/editor' --offset 0 --limit 80
+```
+
+```json
+{"text":"Привет","characters":6,"offset":0,"truncated":false}
+```
+
+`--offset` отсчитывает символы от нуля, `--limit` задаёт от 1 до 4096 символов, по умолчанию 512. `characters` — общая длина. Если `truncated` равно `true`, запросите следующую страницу. Для числовых элементов ответ содержит `value` и границы `min`, `max`, `step`, которые могут быть `null`. При поддержке обоих интерфейсов возвращаются оба набора данных. Поля паролей исключены. В режиме чтения MCP и batch команда доступна без `--control`.
 
 ## 3. Мониторы и ввод через портал
 
@@ -119,6 +133,7 @@ ydodesk outputs
 {"cmd":"apps"}
 {"cmd":"windows","pid":1234,"titles":false}
 {"cmd":"find","pid":1234,"name":"Save","role":"button","limit":5}
+{"cmd":"read","id":"1234:fedcba9876543210:/editor","offset":0,"limit":80}
 ```
 
 Для JSON используйте `cmd` и поля команды без дефисов. Числа передавайте числами. Неподдерживаемые поля отклоняются. Управляющие запросы имеют следующие формы.
@@ -157,6 +172,7 @@ ydodesk outputs
 | `wayland_unavailable`, `wayland_failed` | Проверьте подключение к Wayland. Работа AT-SPI проверяется отдельно |
 | `app_not_found`, нет нужного окна | Обновите `apps`. Приложение может не публиковать AT-SPI или отрисовывать интерфейс на canvas |
 | `invalid_limit`, `invalid_id`, `wrong_app`, `stale_id` | Уточните лимит, PID и полный свежий ID. Повторно найдите цель |
+| `invalid_offset`, `not_readable`, `text_unavailable`, `value_unavailable` | Проверьте диапазон, список `readable` и поддержку интерфейса приложением |
 | `disabled`, `unsupported_action`, `ambiguous_action`, `not_focusable`, `not_editable`, `action_rejected` | Уточните состояние, интерфейс и список действий. Не повторяйте действие вслепую |
 | `read_only`, `locked`, `lock_state_unknown` | Проверьте режим запуска, разблокировку и наличие поддерживаемого ScreenSaver. При неизвестном статусе запись блокируется |
 | `invalid_key`, `invalid_button`, `invalid_command`, `invalid_input` | Сверьте имена клавиш и кнопок, UTF-8 и формат JSON Lines |

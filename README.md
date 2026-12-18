@@ -29,6 +29,10 @@ ydodesk windows --pid 1234
 ydodesk find 1234 --role button --name Save --limit 5
 ```
 
+Для элемента с `readable` выполните `ydodesk read ID --limit 80`. Получите текст или числовое значение, не читая содержимое других полей.
+
+For a result with `readable`, use `ydodesk read ID --limit 80` to retrieve text or a numeric value from that element only.
+
 | Режим / Mode | Команда / Command | Доступ / Access |
 |---|---|---|
 | Одна операция / Single operation | `ydodesk act ID ACTION` | Сразу вызывает действие / Invokes the action immediately |

@@ -89,7 +89,21 @@ ydodesk text '1234:fedcba9876543210:/editor' 'Привет'
 ydodesk find 1234 --state focused
 ```
 
-A response of `{"accepted":true}` means that the application accepted the request. Confirm the outcome with a new search. The accessible name of a field may differ from its contents. There is no general document text extraction command. Treat IDs as temporary references. Rediscover a target after the tree, name, process or program version changes.
+A response of `{"accepted":true}` means that the application accepted the request. Verify the outcome separately. Treat IDs as temporary references. Rediscover a target after the tree, name, process or program version changes.
+
+### Read the selected element
+
+`find` shows the name and a `readable` list for elements implementing [Text](https://gnome.pages.gitlab.gnome.org/at-spi2-core/devel-docs/doc-org.a11y.atspi.Text.html) or [Value](https://gnome.pages.gitlab.gnome.org/at-spi2-core/devel-docs/doc-org.a11y.atspi.Value.html). The name can differ from the contents. Use the complete ID in an unlocked session.
+
+```sh
+ydodesk read '1234:fedcba9876543210:/editor' --offset 0 --limit 80
+```
+
+```json
+{"text":"Привет","characters":6,"offset":0,"truncated":false}
+```
+
+`--offset` counts characters from zero. `--limit` requests 1 to 4096 characters, default 512. `characters` is the total length. If `truncated` is `true`, request another page. Numeric elements report `value` along with potentially null `min`, `max` and `step`. When both interfaces exist, the response contains both sets of fields. Password fields are excluded. Read-only MCP and batch sessions support this command without `--control`.
 
 ## 3. Monitors and portal input
 
@@ -119,6 +133,7 @@ If no suitable AT-SPI action exists, verify focus and pointer location first. Th
 {"cmd":"apps"}
 {"cmd":"windows","pid":1234,"titles":false}
 {"cmd":"find","pid":1234,"name":"Save","role":"button","limit":5}
+{"cmd":"read","id":"1234:fedcba9876543210:/editor","offset":0,"limit":80}
 ```
 
 Use `cmd` and the command's field names without leading dashes in JSON. Supply numbers as numbers. Unknown fields are rejected. The following examples show the shapes of control requests.
@@ -157,6 +172,7 @@ Exit code 0 means success, 1 indicates an execution failure with `{"error":"code
 | `wayland_unavailable`, `wayland_failed` | Check the Wayland connection. AT-SPI works independently |
 | `app_not_found`, missing window | Refresh `apps`. Some applications expose no AT-SPI tree or draw their UI on a canvas |
 | `invalid_limit`, `invalid_id`, `wrong_app`, `stale_id` | Check the limit, PID and complete current ID. Rediscover the target |
+| `invalid_offset`, `not_readable`, `text_unavailable`, `value_unavailable` | Check the range, `readable` list and application support for the interface |
 | `disabled`, `unsupported_action`, `ambiguous_action`, `not_focusable`, `not_editable`, `action_rejected` | Check state, interfaces and advertised actions. Avoid blind retries |
 | `read_only`, `locked`, `lock_state_unknown` | Check launch mode, screen lock and a supported ScreenSaver interface. Unknown lock state blocks writes |
 | `invalid_key`, `invalid_button`, `invalid_command`, `invalid_input` | Check key and button names, UTF-8 and the JSON Lines format |

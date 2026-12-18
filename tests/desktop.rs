@@ -63,11 +63,20 @@ async fn locks_and_fail_fast() {
     let conn = bus.connect().await;
     screen(&conn, true).await;
     assert_eq!(bus.run(&["click", "left"])["error"], "locked");
+    assert_eq!(bus.run(&["read", "id"])["error"], "locked");
 }
 
 #[test]
 fn mcp_stdio_read_only() {
-    let mut child = binary()
+    check_mcp(None);
+}
+
+fn check_mcp(target: Option<(&Bus, &str)>) {
+    let mut cmd = binary();
+    if let Some((bus, _)) = target {
+        cmd.env("DBUS_SESSION_BUS_ADDRESS", &bus.address);
+    }
+    let mut child = cmd
         .arg("serve")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -111,13 +120,23 @@ fn mcp_stdio_read_only() {
     responses.sort_by_key(|r| r["id"].as_i64());
     assert_eq!(
         responses[0]["result"]["structuredContent"]["session_bus"],
-        false
+        target.is_some()
     );
     assert_eq!(responses[1]["result"]["isError"], true);
     assert_eq!(
         responses[1]["result"]["structuredContent"]["error"],
         "read_only"
     );
+    if let Some((_, id)) = target {
+        writeln!(
+            stdin,
+            "{}",
+            json!({"jsonrpc":"2.0","id":5,"method":"tools/call",
+            "params":{"name":"desktop","arguments":{"command":{"cmd":"read","id":id}}}})
+        )
+        .unwrap();
+        assert_eq!(next()["result"]["structuredContent"]["value"], 2.5);
+    }
     drop(stdin);
     assert!(child.wait().unwrap().success());
 }

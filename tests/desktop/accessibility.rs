@@ -55,7 +55,12 @@ impl Widget {
     fn get_interfaces(&self) -> Vec<&str> {
         match self.0 {
             Role::Button => vec!["org.a11y.atspi.Action"],
-            Role::Entry => vec!["org.a11y.atspi.Component", "org.a11y.atspi.EditableText"],
+            Role::Entry => vec![
+                "org.a11y.atspi.Component",
+                "org.a11y.atspi.EditableText",
+                "org.a11y.atspi.Text",
+            ],
+            Role::Label => vec!["org.a11y.atspi.Value"],
             _ => vec!["org.a11y.atspi.Accessible"],
         }
     }
@@ -103,9 +108,50 @@ impl Focus {
     }
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn search_and_act_across_processes() {
-    let bus = Bus::new();
+struct TextField(Arc<Mutex<String>>);
+
+#[zbus::interface(name = "org.a11y.atspi.Text")]
+impl TextField {
+    #[zbus(property)]
+    fn character_count(&self) -> i32 {
+        self.0.lock().unwrap().chars().count() as i32
+    }
+
+    fn get_text(&self, start: i32, end: i32) -> String {
+        let contents = self.0.lock().unwrap();
+        assert!(start >= 0 && end > start && end <= contents.chars().count() as i32);
+        assert!(end - start <= 4096);
+        contents
+            .chars()
+            .skip(start as usize)
+            .take((end - start) as usize)
+            .collect()
+    }
+}
+
+struct Meter;
+
+#[zbus::interface(name = "org.a11y.atspi.Value")]
+impl Meter {
+    #[zbus(property)]
+    fn current_value(&self) -> f64 {
+        2.5
+    }
+    #[zbus(property)]
+    fn minimum_value(&self) -> f64 {
+        0.0
+    }
+    #[zbus(property)]
+    fn maximum_value(&self) -> f64 {
+        10.0
+    }
+    #[zbus(property)]
+    fn minimum_increment(&self) -> f64 {
+        0.5
+    }
+}
+
+async fn fixture(bus: &Bus) -> (Connection, Recorder) {
     let conn = bus.connect().await;
     screen(&conn, false).await;
     for name in ["org.a11y.Bus", "org.a11y.atspi.Registry"] {
@@ -141,6 +187,85 @@ async fn search_and_act_across_processes() {
     s.at("/button", log.clone()).await.unwrap();
     s.at("/editor", Editor(log.clone())).await.unwrap();
     s.at("/editor", Focus(log.clone())).await.unwrap();
+    (conn, log)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn read_content_across_transports() {
+    let bus = Bus::new();
+    let (conn, _log) = fixture(&bus).await;
+    let contents = Arc::new(Mutex::new("Я🌍五!".to_owned()));
+    conn.object_server()
+        .at("/editor", TextField(contents.clone()))
+        .await
+        .unwrap();
+    conn.object_server().at("/label", Meter).await.unwrap();
+    let pid = std::process::id().to_string();
+    let all = bus.run(&["find", &pid]);
+    assert!(!all.to_string().contains("Я🌍"));
+    let item = |path: &str| {
+        all["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"].as_str().unwrap().ends_with(path))
+            .unwrap()
+    };
+    let editor = item("/editor")["id"].as_str().unwrap();
+    let label = item("/label")["id"].as_str().unwrap();
+    assert_eq!(item("/editor")["readable"], serde_json::json!(["text"]));
+    assert_eq!(item("/label")["readable"], serde_json::json!(["value"]));
+    assert_eq!(
+        bus.run(&["read", editor, "--offset", "1", "--limit", "2"]),
+        serde_json::json!({"text":"🌍五","offset":1,"characters":4,"truncated":true})
+    );
+    assert_eq!(bus.run(&["read", editor, "--offset", "4"])["text"], "");
+    assert_eq!(
+        bus.run(&["read", editor, "--offset", "5"])["error"],
+        "invalid_offset"
+    );
+    for limit in ["0", "4097"] {
+        assert_eq!(
+            bus.run(&["read", editor, "--limit", limit])["error"],
+            "invalid_limit"
+        );
+    }
+    assert_eq!(
+        bus.run(&["read", item("/button")["id"].as_str().unwrap()])["error"],
+        "not_readable"
+    );
+    for path in ["/password", "/label"] {
+        assert_eq!(
+            bus.run(&["read", &editor.replace("/editor", path)])["error"],
+            "stale_id"
+        );
+    }
+    let rows = bus.pipe(
+        &["batch"],
+        &format!(
+            "{}\n{}",
+            serde_json::json!({"cmd":"read","id":editor}),
+            serde_json::json!({"cmd":"read","id":label})
+        ),
+    );
+    assert_eq!(rows[0]["text"], "Я🌍五!");
+    assert_eq!(
+        rows[1],
+        serde_json::json!({"value":2.5,"min":0.0,"max":10.0,"step":0.5})
+    );
+    *contents.lock().unwrap() = "ü".repeat(5000);
+    let page = bus.run(&["read", editor]);
+    assert_eq!(page["text"].as_str().unwrap().chars().count(), 512);
+    assert_eq!(page["truncated"], true);
+    contents.lock().unwrap().clear();
+    assert_eq!(bus.run(&["read", editor])["text"], "");
+    super::check_mcp(Some((&bus, label)));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn search_and_act_across_processes() {
+    let bus = Bus::new();
+    let (_conn, log) = fixture(&bus).await;
     let pid = std::process::id().to_string();
     assert_eq!(bus.run(&["status"])["atspi_enabled"], true);
     let apps = bus.run(&["apps"]);

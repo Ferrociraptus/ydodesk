@@ -1,7 +1,10 @@
 use crate::{Command, Result};
 use atspi::{
     ObjectRef, ObjectRefOwned as Object, Role, State, StateSet,
-    proxy::{accessible::ObjectRefExt, proxy_ext::ProxyExt},
+    proxy::{
+        accessible::ObjectRefExt,
+        proxy_ext::{Proxies, ProxyExt},
+    },
 };
 use atspi_connection::AccessibilityConnection;
 use futures_util::{StreamExt, stream};
@@ -201,8 +204,19 @@ async fn describe(bus: &Connection, node: &Node, pid: u32) -> Result<Value> {
         .proxies()
         .await
         .map_err(|_| "interfaces_unavailable")?;
-    if let Ok(action) = interfaces.action().await {
-        let names = action.get_actions().await.map_err(|_| "stale_id")?;
+    let mut readable = Vec::new();
+    if interfaces.text().await.is_ok() {
+        readable.push("text");
+    }
+    if interfaces.value().await.is_ok() {
+        readable.push("value");
+    }
+    if !readable.is_empty() {
+        out["readable"] = json!(readable);
+    }
+    if let Ok(action) = interfaces.action().await
+        && let Ok(names) = action.get_actions().await
+    {
         out["actions"] = json!(
             names
                 .into_iter()
@@ -294,15 +308,77 @@ async fn find(access: &AccessibilityConnection, cmd: Command) -> Result<Value> {
     )
 }
 
+async fn read_content(interfaces: &Proxies<'_>, offset: i32, limit: i32) -> Result<Value> {
+    if !(1..=4096).contains(&limit) {
+        return Err("invalid_limit");
+    }
+    let (text, value) = tokio::join!(interfaces.text(), interfaces.value());
+    if text.is_err() && value.is_err() {
+        return Err("not_readable");
+    }
+    let read_text = async {
+        let Ok(text) = text else { return Ok(None) };
+        let count = text
+            .character_count()
+            .await
+            .map_err(|_| "text_unavailable")?;
+        if !(0..=count).contains(&offset) {
+            return Err("invalid_offset");
+        }
+        // AT-SPI offsets count characters and the upper bound is exclusive.
+        let end = offset.saturating_add(limit).min(count);
+        let page = if offset == end {
+            String::new()
+        } else {
+            text.get_text(offset, end)
+                .await
+                .map_err(|_| "text_unavailable")?
+        };
+        let bounded = page
+            .chars()
+            .take((end - offset) as usize)
+            .collect::<String>();
+        Ok(Some((bounded, count, end < count)))
+    };
+    let read_value = async {
+        let Ok(value) = value else { return Ok(None) };
+        let (current, min, max, step) = tokio::join!(
+            value.current_value(),
+            value.minimum_value(),
+            value.maximum_value(),
+            value.minimum_increment()
+        );
+        let Some(number) = current.ok().filter(|n| n.is_finite()) else {
+            return Err("value_unavailable");
+        };
+        Ok(Some((number, min.ok(), max.ok(), step.ok())))
+    };
+    let (text, value) = tokio::join!(read_text, read_value);
+    let mut out = json!({});
+    if let Some((page, count, truncated)) = text? {
+        out = json!({"text":page,"offset":offset,"characters":count,"truncated":truncated});
+    }
+    if let Some((number, min, max, step)) = value? {
+        out["value"] = json!(number);
+        out["min"] = json!(min);
+        out["max"] = json!(max);
+        out["step"] = json!(step);
+    }
+    Ok(out)
+}
+
 pub async fn execute(access: &AccessibilityConnection, cmd: Command) -> Result<Value> {
     let id = match &cmd {
         Command::Apps {} | Command::Windows { .. } => return list(access, &cmd).await,
         Command::Find { .. } => return find(access, cmd).await,
-        Command::Act { id, .. } | Command::Focus { id } | Command::Text { id, .. } => id,
+        Command::Read { id, .. }
+        | Command::Act { id, .. }
+        | Command::Focus { id }
+        | Command::Text { id, .. } => id,
         _ => return Err("invalid_command"),
     };
     let node = resolve(access, id).await?;
-    if !node.states.contains(State::Enabled) {
+    if !matches!(cmd, Command::Read { .. }) && !node.states.contains(State::Enabled) {
         return Err("disabled");
     }
     let proxy = node
@@ -312,6 +388,9 @@ pub async fn execute(access: &AccessibilityConnection, cmd: Command) -> Result<V
         .map_err(|_| "stale_id")?;
     let interfaces = proxy.proxies().await.map_err(|_| "stale_id")?;
     let accepted = match cmd {
+        Command::Read { offset, limit, .. } => {
+            return read_content(&interfaces, offset.unwrap_or(0), limit.unwrap_or(512)).await;
+        }
         Command::Act { action, .. } => {
             let a = interfaces
                 .action()

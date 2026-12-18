@@ -65,6 +65,16 @@ enum Command {
         #[arg(long)]
         limit: Option<usize>,
     },
+    /// Read the selected element's AT-SPI text and numeric value.
+    Read {
+        id: String,
+        /// First character to read, starting at zero.
+        #[arg(long)]
+        offset: Option<i32>,
+        /// Text characters to return (default 512, maximum 4096).
+        #[arg(long)]
+        limit: Option<i32>,
+    },
     /// Invoke an exact advertised action on a result ID.
     Act { id: String, action: String },
     /// Request keyboard focus via AT-SPI.
@@ -120,7 +130,7 @@ impl Desktop {
         use Command::*;
         let write = !matches!(
             cmd,
-            Status {} | Outputs {} | Apps {} | Windows { .. } | Find { .. }
+            Status {} | Outputs {} | Apps {} | Windows { .. } | Find { .. } | Read { .. }
         );
         if write && !control {
             return Err("read_only");
@@ -147,7 +157,7 @@ impl Desktop {
                     input::send(writer.as_deref_mut().ok_or("read_only")?, cmd).await
                 }
                 _ => {
-                    if write {
+                    if write || matches!(cmd, Read { .. }) {
                         input::check_unlocked().await?;
                     }
                     let access = self
