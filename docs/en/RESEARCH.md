@@ -1,5 +1,7 @@
 # What a local MCP server can access on Wayland
 
+The [implementation guide](GUIDE.md) also covers generic MPRIS playback and optional KWin workspace commands. See [portability and measurements](PORTABILITY.md) for the tested environments.
+
 **This document explores the capabilities of Wayland and related interfaces.** The current version of `ydodesk` uses portable interfaces for three tasks. It reads UI elements through [AT-SPI](https://gnome.pages.gitlab.gnome.org/at-spi2-core/devel-docs/doc-org.a11y.atspi.Accessible.html), retrieves monitor information through [`wl_output`](https://wayland.freedesktop.org/docs/html/apa.html), and sends input through the portal’s [`RemoteDesktop.Notify*` methods](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.RemoteDesktop.html). It works without KWin or screenshots.
 
 On Fedora KDE Plasma 6, an optional KWin script could add window management. If an application exposes a suitable D-Bus command, a client can invoke it directly. Input emulation and screen capture should be separate capabilities, each subject to user consent.

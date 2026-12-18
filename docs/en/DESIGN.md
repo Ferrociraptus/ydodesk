@@ -9,6 +9,7 @@
 | Find an application and window | AT-SPI registry, connection owner's PID, application root children | Complete compositor window list and frame geometry |
 | Control playback and workspaces | MPRIS, optional KWin D-Bus adapter | Universal cross-compositor workspace control |
 | Press a button, focus a control, replace a field | AT-SPI Action, Component, EditableText | Widgets without semantics and confirmation of final outcomes |
+| Read and verify a single element | AT-SPI Text, Value, state queries and bounded local `wait` polling | Event history and atomic check-and-act guarantees |
 | Inspect displays | Wayland registry, `wl_output`, current mode | Frames, pointer coordinates and fractional scale |
 | Send a shortcut or motion | RemoteDesktop portal and `Notify*` with user consent | Absolute positioning, touch, screen recording and background input interception |
 

@@ -1,5 +1,7 @@
 # Что доступно локальному MCP на Wayland
 
+В [руководстве](GUIDE.md) также описаны общие команды воспроизведения через MPRIS и необязательные команды рабочих столов KWin. Проверенные окружения перечислены в [отчёте о переносимости и замерах](PORTABILITY.md).
+
 **Это исследование возможностей Wayland и связанных интерфейсов.** Текущая версия `ydodesk` использует переносимые интерфейсы [AT-SPI](https://gnome.pages.gitlab.gnome.org/at-spi2-core/devel-docs/doc-org.a11y.atspi.Accessible.html) для элементов интерфейса, [`wl_output`](https://wayland.freedesktop.org/docs/html/apa.html) для сведений о мониторах и методы [`RemoteDesktop.Notify*`](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.RemoteDesktop.html) портала для ввода. Программа работает без зависимости от KWin и без снимков экрана.
 
 Для Fedora KDE Plasma 6 можно дополнительно реализовать управление окнами через сценарий KWin. Если приложение публикует подходящую команду D-Bus, её можно вызвать напрямую. Эмуляцию ввода и захват изображения стоит предлагать как две отдельные возможности с разрешения пользователя.
