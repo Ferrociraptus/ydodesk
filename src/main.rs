@@ -43,7 +43,12 @@ enum Command {
     /// Count accessible applications and windows and identify active PIDs without titles.
     Snapshot {},
     /// List media player IDs and playback states without track metadata.
-    Players {},
+    Players {
+        /// Query each player's current action capabilities.
+        #[arg(long)]
+        #[serde(default)]
+        actions: bool,
+    },
     /// Control a running MPRIS player by its exact ID from players.
     Media {
         player: String,
@@ -162,7 +167,7 @@ impl Desktop {
             Status {}
                 | Capabilities {}
                 | Snapshot {}
-                | Players {}
+                | Players { .. }
                 | Workspaces {}
                 | Outputs {}
                 | Apps {}
@@ -189,7 +194,11 @@ impl Desktop {
         timeout(Duration::from_secs(budget), async {
             match cmd {
                 Status {} => Ok(input::status().await),
-                Capabilities {} | Players {} | Workspaces {} | Media { .. } | Workspace { .. } => {
+                Capabilities {}
+                | Players { .. }
+                | Workspaces {}
+                | Media { .. }
+                | Workspace { .. } => {
                     if write {
                         input::check_unlocked().await?;
                     }

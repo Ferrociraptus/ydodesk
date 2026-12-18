@@ -31,7 +31,7 @@ impl Workspace {
     }
 }
 
-struct Player(Arc<Mutex<Vec<&'static str>>>, bool);
+struct Player(Arc<Mutex<Vec<&'static str>>>, bool, bool);
 #[zbus::interface(name = "org.mpris.MediaPlayer2.Player")]
 impl Player {
     #[zbus(property)]
@@ -41,6 +41,22 @@ impl Player {
     #[zbus(property)]
     fn can_control(&self) -> bool {
         self.1
+    }
+    #[zbus(property)]
+    fn can_play(&self) -> bool {
+        true
+    }
+    #[zbus(property)]
+    fn can_pause(&self) -> bool {
+        true
+    }
+    #[zbus(property)]
+    fn can_go_next(&self) -> bool {
+        self.2
+    }
+    #[zbus(property)]
+    fn can_go_previous(&self) -> bool {
+        self.2
     }
     fn play(&self) {
         self.0.lock().unwrap().push("play");
@@ -118,7 +134,7 @@ async fn control_only_a_named_player_on_a_non_kde_bus() {
         .await
         .unwrap();
     conn.object_server()
-        .at(path, Player(log.clone(), true))
+        .at(path, Player(log.clone(), true, true))
         .await
         .unwrap();
     assert_eq!(bus.run(&["capabilities"])["players"], 1);
@@ -144,7 +160,7 @@ async fn control_only_a_named_player_on_a_non_kde_bus() {
     );
     assert!(bus.run(&["players"])["items"][0]["status"].is_null());
     conn.object_server()
-        .at(path, Player(log.clone(), false))
+        .at(path, Player(log.clone(), false, true))
         .await
         .unwrap();
     assert_eq!(
@@ -152,6 +168,56 @@ async fn control_only_a_named_player_on_a_non_kde_bus() {
         "unsupported_action"
     );
     assert_eq!(*log.lock().unwrap(), actions);
+    assert_eq!(
+        bus.run(&["players", "--actions"])["items"][0]["actions"],
+        json!([])
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn discover_and_address_independent_mpris_instances() {
+    let bus = Bus::new();
+    let first = bus.connect().await;
+    let second = bus.connect().await;
+    super::screen(&first, false).await;
+    let a = Arc::new(Mutex::new(Vec::new()));
+    let b = Arc::new(Mutex::new(Vec::new()));
+    for (conn, id, log, skip) in [
+        (&first, "custom-name", &a, true),
+        (&second, "custom-name.instance42", &b, false),
+    ] {
+        conn.request_name(format!("org.mpris.MediaPlayer2.{id}"))
+            .await
+            .unwrap();
+        conn.object_server()
+            .at("/org/mpris/MediaPlayer2", Player(log.clone(), true, skip))
+            .await
+            .unwrap();
+    }
+    first.request_name("org.example.OtherPlayer").await.unwrap();
+    let items = &bus.pipe(&["batch"], r#"{"cmd":"players","actions":true}"#)[0]["items"];
+    assert_eq!(items.as_array().unwrap().len(), 2);
+    assert_eq!(items[0]["player"], "custom-name");
+    assert_eq!(items[0]["actions"].as_array().unwrap().len(), 6);
+    let id = "custom-name.instance42";
+    assert_eq!(items[1]["player"], id);
+    assert_eq!(
+        items[1]["actions"],
+        json!(["play", "pause", "play-pause", "stop"])
+    );
+    assert_eq!(
+        bus.run(&["media", id, "next"])["error"],
+        "unsupported_action"
+    );
+    assert_eq!(bus.run(&["media", id, "pause"])["sent"], true);
+    assert!(a.lock().unwrap().is_empty());
+    assert_eq!(*b.lock().unwrap(), ["pause"]);
+    second
+        .release_name("org.mpris.MediaPlayer2.custom-name.instance42")
+        .await
+        .unwrap();
+    assert_eq!(bus.run(&["media", id, "play"])["error"], "player_not_found");
+    assert!(a.lock().unwrap().is_empty());
 }
 
 struct Gnome;

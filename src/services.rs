@@ -7,6 +7,8 @@ use tokio::time::timeout;
 use zbus::{Connection, Proxy, fdo::DBusProxy};
 
 const MPRIS: &str = "org.mpris.MediaPlayer2.";
+// MPRIS 2.2 fixes the object path. Each player instance has a different bus name.
+const PLAYER_PATH: &str = "/org/mpris/MediaPlayer2";
 const KWIN: &str = "org.kde.KWin";
 
 #[derive(Debug, Clone, clap::ValueEnum, serde::Deserialize, rmcp::schemars::JsonSchema)]
@@ -22,6 +24,16 @@ pub enum MediaAction {
 }
 
 impl MediaAction {
+    fn capability(&self) -> &'static str {
+        match self {
+            Self::Play => "CanPlay",
+            Self::Pause | Self::PlayPause => "CanPause",
+            Self::Stop => "CanControl",
+            Self::Next => "CanGoNext",
+            Self::Previous => "CanGoPrevious",
+        }
+    }
+
     fn method(&self) -> &'static str {
         match self {
             Self::Play => "Play",
@@ -43,11 +55,56 @@ async fn player(
     let owner = dbus.get_name_owner(name.try_into()?).await?;
     zbus::proxy::Builder::new(bus)
         .destination(owner)?
-        .path("/org/mpris/MediaPlayer2")?
+        .path(PLAYER_PATH)?
         .interface("org.mpris.MediaPlayer2.Player")?
         .cache_properties(zbus::proxy::CacheProperties::No)
         .build()
         .await
+}
+
+async fn player_actions(proxy: &Proxy<'_>) -> Option<Vec<&'static str>> {
+    if !proxy.get_property::<bool>("CanControl").await.ok()? {
+        return Some(Vec::new());
+    }
+    let (play, pause, next, previous) = tokio::join!(
+        proxy.get_property::<bool>("CanPlay"),
+        proxy.get_property::<bool>("CanPause"),
+        proxy.get_property::<bool>("CanGoNext"),
+        proxy.get_property::<bool>("CanGoPrevious"),
+    );
+    let pause = pause.ok()?;
+    let flags = [
+        ("play", play.ok()?),
+        ("pause", pause),
+        ("play-pause", pause),
+        ("stop", true),
+        ("next", next.ok()?),
+        ("previous", previous.ok()?),
+    ];
+    Some(
+        flags
+            .into_iter()
+            .filter_map(|(name, available)| available.then_some(name))
+            .collect(),
+    )
+}
+
+async fn player_info(bus: &Connection, dbus: &DBusProxy<'_>, id: &str, actions: bool) -> Value {
+    let mut item = json!({"player":id,"status":null});
+    if actions {
+        item["actions"] = Value::Null;
+    }
+    let _ = timeout(Duration::from_millis(450), async {
+        let Ok(proxy) = player(bus, dbus, &format!("{MPRIS}{id}")).await else {
+            return;
+        };
+        item["status"] = json!(proxy.get_property::<String>("PlaybackStatus").await.ok());
+        if actions {
+            item["actions"] = json!(player_actions(&proxy).await);
+        }
+    })
+    .await;
+    item
 }
 
 async fn workspaces(bus: &Connection, number: Option<u32>) -> Result<Value> {
@@ -116,26 +173,12 @@ pub async fn execute(cmd: Command) -> Result<Value> {
             "tray":has("org.kde.StatusNotifierWatcher") || has("org.freedesktop.StatusNotifierWatcher"),
             "power":has("org.freedesktop.PowerManagement")
         })),
-        Command::Players {} => {
+        Command::Players { actions } => {
             let bus = &bus;
             let dbus = &dbus;
             let total = players.len();
             let items = stream::iter(players.into_iter().take(32))
-                .map(|id| async move {
-                    let name = format!("{MPRIS}{id}");
-                    let state = timeout(Duration::from_millis(450), async {
-                        player(bus, dbus, &name)
-                            .await
-                            .ok()?
-                            .get_property::<String>("PlaybackStatus")
-                            .await
-                            .ok()
-                    })
-                    .await
-                    .ok()
-                    .flatten();
-                    json!({"player":id,"status":state})
-                })
+                .map(|id| async move { player_info(bus, dbus, &id, actions).await })
                 .buffered(8)
                 .collect::<Vec<_>>()
                 .await;
@@ -153,7 +196,13 @@ pub async fn execute(cmd: Command) -> Result<Value> {
                 .get_property::<bool>("CanControl")
                 .await
                 .map_err(|_| "player_unavailable")?;
-            if !allowed {
+            if !allowed
+                || (!matches!(action, MediaAction::Stop)
+                    && !proxy
+                        .get_property::<bool>(action.capability())
+                        .await
+                        .map_err(|_| "player_unavailable")?)
+            {
                 return Err("unsupported_action");
             }
             proxy

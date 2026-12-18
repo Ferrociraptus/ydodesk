@@ -45,14 +45,22 @@ Sample `status` response without inspecting windows
 | `ydodesk capabilities` | Registered session services and player count. Inactive services may start on demand. A running service does not imply a permission grant |
 | `ydodesk snapshot` | Application, top-level and skipped application counts plus `active_pids` from AT-SPI state. No window titles or widget traversal. There can be several active candidates or none |
 | `ydodesk players` | Up to 32 MPRIS IDs and playback states without track metadata. An unresponsive player has a `null` status |
+| `ydodesk players --actions` | Also ask each instance which playback actions it advertises. An empty list means no control. `null` means the capability check was incomplete |
 | `ydodesk media PLAYER ACTION` | An exact ID from `players` and one of `play`, `pause`, `play-pause`, `stop`, `next`, `previous`. Verify with `players` |
 | `ydodesk workspaces` | Workspace count and current number when KWin provides the interface |
 | `ydodesk workspace NUMBER` | Switch by number from 1 to `count` and recheck. On other desktops `workspaces_unavailable` leaves other features operational |
 
-Playback control and workspace changes require an unlocked desktop and `--control` in long-lived modes. Refresh the list on `player_not_found` or `player_unavailable`. Check the number on `invalid_workspace`. Sample JSON shapes
+### Choosing a player
+
+[MPRIS](https://specifications.freedesktop.org/mpris/latest/) requires every player to export the same object path `/org/mpris/MediaPlayer2`. The session bus name identifies the instance. For example, if `players` reports `vlc.instance7389`, use the entire suffix in `ydodesk media vlc.instance7389 pause`. No application list is built into ydodesk. It only targets running services. It checks [the relevant capability](https://specifications.freedesktop.org/mpris/latest/Player_Interface.html) again before sending a command. A stream can allow pause and disallow skipping.
+
+When an app offers no MPRIS service, use `apps`, `find PID --role button` and an exact AT-SPI action if available. There is no automatic keystroke fallback. A missing player may also mean that the application is on another bus or its media integration is disabled.
+
+Playback control and workspace changes require an unlocked desktop and `--control` in long-lived modes. Refresh the list on `player_not_found` or `player_unavailable`. On `unsupported_action`, check the available actions again. Check the number on `invalid_workspace`. Sample JSON shapes
 
 ```jsonl
 {"cmd":"snapshot"}
+{"cmd":"players","actions":true}
 {"cmd":"media","player":"example","action":"pause"}
 {"cmd":"workspace","number":2}
 ```
