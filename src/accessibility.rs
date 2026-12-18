@@ -1,6 +1,6 @@
 use crate::{Command, Result};
 use atspi::{
-    ObjectRef, ObjectRefOwned as Object, Role, State, StateSet,
+    CoordType, ObjectRef, ObjectRefOwned as Object, Role, State, StateSet,
     proxy::{
         accessible::ObjectRefExt,
         proxy_ext::{Proxies, ProxyExt},
@@ -211,7 +211,7 @@ async fn resolve(access: &AccessibilityConnection, id: &str) -> Result<Node> {
     Err("stale_id")
 }
 
-async fn describe(bus: &Connection, node: &Node, pid: u32) -> Result<Value> {
+async fn describe(bus: &Connection, node: &Node, pid: u32, detailed: bool) -> Result<Value> {
     let mut out = node.summary(pid, true);
     let proxy = node
         .object
@@ -245,6 +245,15 @@ async fn describe(bus: &Connection, node: &Node, pid: u32) -> Result<Value> {
     }
     if node.states.contains(State::Editable) && interfaces.editable_text().await.is_ok() {
         out["editable"] = json!(true);
+    }
+    if detailed {
+        let (count, names, ()) = tokio::join!(
+            proxy.child_count(),
+            proxy.get_interfaces(),
+            detail(&interfaces, &mut out)
+        );
+        out["children"] = json!(count.ok().filter(|n| *n >= 0));
+        out["interfaces"] = json!(names.map_err(|_| "interfaces_unavailable")?);
     }
     Ok(out)
 }
@@ -310,7 +319,7 @@ async fn find(access: &AccessibilityConnection, cmd: Command) -> Result<Value> {
                     break;
                 }
                 items.push(
-                    describe(bus, &node, pid)
+                    describe(bus, &node, pid, false)
                         .await
                         .unwrap_or_else(|_| node.summary(pid, true)),
                 );
@@ -385,19 +394,43 @@ async fn read_content(interfaces: &Proxies<'_>, offset: i32, limit: i32) -> Resu
     Ok(out)
 }
 
+async fn detail(proxies: &Proxies<'_>, out: &mut Value) {
+    if let Ok(component) = proxies.component().await
+        && let Ok((x, y, w, h)) = component.get_extents(CoordType::Window).await
+        && w > 0
+        && h > 0
+        && x != i32::MIN
+        && y != i32::MIN
+    {
+        out["window_rect"] = json!([x, y, w, h]);
+    }
+    if let Ok(text) = proxies.text().await {
+        let (caret, selections) = tokio::join!(text.caret_offset(), text.get_n_selections());
+        out["caret"] = json!(caret.ok().filter(|n| *n >= 0));
+        out["selections"] = json!(selections.ok().filter(|n| *n >= 0));
+    }
+}
+
 pub async fn execute(access: &AccessibilityConnection, cmd: Command) -> Result<Value> {
     let id = match &cmd {
         Command::Apps {} | Command::Windows { .. } | Command::Snapshot {} => {
             return list(access, &cmd).await;
         }
         Command::Find { .. } => return find(access, cmd).await,
-        Command::Read { id, .. }
+        Command::Inspect { id }
+        | Command::Caret { id, .. }
+        | Command::SelectText { id, .. }
+        | Command::SetValue { id, .. }
+        | Command::Read { id, .. }
         | Command::Act { id, .. }
         | Command::Focus { id }
         | Command::Text { id, .. } => id,
         _ => return Err("invalid_command"),
     };
     let node = resolve(access, id).await?;
+    if matches!(cmd, Command::Inspect { .. }) {
+        return describe(access.connection(), &node, parse_id(id)?.0, true).await;
+    }
     if !matches!(cmd, Command::Read { .. }) && !node.states.contains(State::Enabled) {
         return Err("disabled");
     }
@@ -410,6 +443,53 @@ pub async fn execute(access: &AccessibilityConnection, cmd: Command) -> Result<V
     let accepted = match cmd {
         Command::Read { offset, limit, .. } => {
             return read_content(&interfaces, offset.unwrap_or(0), limit.unwrap_or(512)).await;
+        }
+        Command::Caret { offset, .. } => {
+            let text = interfaces.text().await.map_err(|_| "not_readable")?;
+            let count = text
+                .character_count()
+                .await
+                .map_err(|_| "text_unavailable")?;
+            if !(0..=count).contains(&offset) {
+                return Err("invalid_offset");
+            }
+            text.set_caret_offset(offset).await
+        }
+        Command::SelectText { start, end, .. } => {
+            let text = interfaces.text().await.map_err(|_| "not_readable")?;
+            let (count, selections) =
+                tokio::try_join!(text.character_count(), text.get_n_selections())
+                    .map_err(|_| "text_unavailable")?;
+            if start < 0 || start >= end || end > count {
+                return Err("invalid_offset");
+            }
+            match selections {
+                0 => text.add_selection(start, end).await,
+                1 => text.set_selection(0, start, end).await,
+                _ => return Err("ambiguous_selection"),
+            }
+        }
+        Command::SetValue { value, .. } => {
+            if node.states.contains(State::ReadOnly) {
+                return Err("not_editable");
+            }
+            let range = interfaces.value().await.map_err(|_| "value_unavailable")?;
+            let (min, max) = tokio::try_join!(range.minimum_value(), range.maximum_value())
+                .map_err(|_| "value_unavailable")?;
+            if !value.is_finite() || !(min..=max).contains(&value) {
+                return Err("invalid_value");
+            }
+            range
+                .set_current_value(value)
+                .await
+                .map_err(|_| "outcome_unknown")?;
+            let actual = range
+                .current_value()
+                .await
+                .ok()
+                .filter(|v| v.is_finite())
+                .ok_or("outcome_unknown")?;
+            return Ok(json!({"value":actual,"matched":actual==value}));
         }
         Command::Act { action, .. } => {
             let a = interfaces

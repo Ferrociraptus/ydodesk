@@ -124,6 +124,24 @@ ydodesk read '1234:fedcba9876543210:/editor' --offset 0 --limit 80
 
 `--offset` counts characters from zero. `--limit` requests 1 to 4096 characters, default 512. `characters` is the total length. If `truncated` is `true`, request another page. Numeric elements report `value` along with potentially null `min`, `max` and `step`. When both interfaces exist, the response contains both sets of fields. Password fields are excluded. Read-only MCP and batch sessions support this command without `--control`.
 
+### Inspect and control individual elements
+
+| Command | Scope |
+|---|---|
+| `inspect ID` | Metadata for one element without retrieving its text. Includes `interfaces`, `children` and, when available, `caret`, `selections`, `window_rect`. The rectangle [x, y, width, height] is relative to the window. Never treat these coordinates as global |
+| `caret ID OFFSET` | Move the caret to a position from zero through the text length |
+| `select-text ID START END` | Select a nonempty character range [START, END). Replaces a single selection. Multiple existing selections return `ambiguous_selection` |
+| `set-value ID NUMBER` | Set a finite number within min and max. A rounding slider reports the actual `value` and `matched:false`. Out-of-bounds requests return `invalid_value` |
+
+All four operations require a confirmed unlocked session. Only `inspect` is available without write access. In JSON, pass numeric parameters as numbers.
+
+```jsonl
+{"cmd":"inspect","id":"1234:fedcba9876543210:/editor"}
+{"cmd":"caret","id":"1234:fedcba9876543210:/editor","offset":1}
+{"cmd":"select-text","id":"1234:fedcba9876543210:/editor","start":1,"end":3}
+{"cmd":"set-value","id":"1234:abababababababab:/slider","value":2.5}
+```
+
 ### Verify against real KCalc
 
 On a host with KCalc, KWin, AT-SPI, `busctl` and `dbus-daemon`, run this from the repository root

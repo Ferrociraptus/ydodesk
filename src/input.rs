@@ -17,7 +17,10 @@ type Reply = HashMap<String, OwnedValue>;
 async fn locked(bus: &Connection) -> Option<bool> {
     for (service, path) in [
         ("org.freedesktop.ScreenSaver", "/ScreenSaver"),
-        ("org.freedesktop.ScreenSaver", "/org/freedesktop/ScreenSaver"),
+        (
+            "org.freedesktop.ScreenSaver",
+            "/org/freedesktop/ScreenSaver",
+        ),
         ("org.gnome.ScreenSaver", "/org/gnome/ScreenSaver"),
     ] {
         if let Ok(proxy) = Proxy::new(bus, service, path, service).await

@@ -82,6 +82,8 @@ enum Command {
         #[arg(long)]
         limit: Option<usize>,
     },
+    /// Inspect one element's interfaces, child count and window-relative bounds.
+    Inspect { id: String },
     /// Read the selected element's AT-SPI text and numeric value.
     Read {
         id: String,
@@ -91,6 +93,16 @@ enum Command {
         /// Text characters to return (default 512, maximum 4096).
         #[arg(long)]
         limit: Option<i32>,
+    },
+    /// Move the text caret to a zero-based character offset.
+    Caret { id: String, offset: i32 },
+    /// Select a text range from START up to but excluding END.
+    SelectText { id: String, start: i32, end: i32 },
+    /// Request a numeric value inside the element's advertised range.
+    SetValue {
+        id: String,
+        #[arg(allow_negative_numbers = true)]
+        value: f64,
     },
     /// Invoke an exact advertised action on a result ID.
     Act { id: String, action: String },
@@ -156,6 +168,7 @@ impl Desktop {
                 | Apps {}
                 | Windows { .. }
                 | Find { .. }
+                | Inspect { .. }
                 | Read { .. }
         );
         if write && !control {
@@ -189,7 +202,7 @@ impl Desktop {
                     input::send(writer.as_deref_mut().ok_or("read_only")?, cmd).await
                 }
                 _ => {
-                    if write || matches!(cmd, Read { .. }) {
+                    if write || matches!(cmd, Read { .. } | Inspect { .. }) {
                         input::check_unlocked().await?;
                     }
                     let access = self

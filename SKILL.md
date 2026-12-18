@@ -11,6 +11,8 @@ description: Inspect and control a local Linux desktop through CLI or MCP using 
 4. If `readable` includes `text` or `value`, verify the result with `ydodesk read ID --limit 80` on the intended element. Use `--offset N` for another page. Compare the returned text or numeric value with the expected outcome. An accepted action alone proves no result. If the ID is stale, search again. After a timeout, check current state before considering a retry. A partial result cannot establish absence.
 5. Only when semantic control is insufficient and the target is confirmed, use `ydodesk key ctrl+s`, `ydodesk move DX DY` (relative), `ydodesk scroll STEPS` or `ydodesk click left` (current pointer). These affect global focus. Respect portal cancellation, lock state and denials. Never guess coordinates or bypass permissions.
 
+Use `ydodesk inspect ID` for element interfaces, state and window-relative bounds. Never use window bounds as global pointer positions. When authorized, use `ydodesk caret ID OFFSET`, `ydodesk select-text ID START END` (exclusive end), and `ydodesk set-value ID NUMBER`. Check the returned numeric value and `matched` because ranges can round.
+
 For playback prefer `ydodesk players`, then `ydodesk media PLAYER pause` using an exact ID. Verify with `players`. Use `ydodesk workspaces` and `ydodesk workspace NUMBER` only where supported. Do not infer access from the desktop name.
 
 Use `ydodesk batch` for ordered JSON Lines on stdin, one object per line, e.g. `{"cmd":"apps"}`. Use `ydodesk serve` for MCP stdio, tool `desktop`, arguments `{"command":{"cmd":"find","pid":123,"name":"Save"}}`. Batch and MCP are read-only unless launched with `--control`. Stop on errors. No screenshots are required.

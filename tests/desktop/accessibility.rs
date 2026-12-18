@@ -27,6 +27,10 @@ struct Widget(Role, &'static str, Vec<&'static str>);
 #[zbus::interface(name = "org.a11y.atspi.Accessible")]
 impl Widget {
     #[zbus(property)]
+    fn child_count(&self) -> i32 {
+        self.2.len() as i32
+    }
+    #[zbus(property)]
     fn name(&self) -> &str {
         assert_ne!(self.0, Role::PasswordText);
         self.1
@@ -61,7 +65,7 @@ impl Widget {
                 "org.a11y.atspi.EditableText",
                 "org.a11y.atspi.Text",
             ],
-            Role::Label => vec!["org.a11y.atspi.Value"],
+            Role::Label | Role::Slider => vec!["org.a11y.atspi.Value"],
             _ => vec!["org.a11y.atspi.Accessible"],
         }
     }
@@ -103,16 +107,42 @@ struct Focus(Recorder);
 
 #[zbus::interface(name = "org.a11y.atspi.Component")]
 impl Focus {
+    fn get_extents(&self, coordinates: u32) -> (i32, i32, i32, i32) {
+        assert_eq!(coordinates, 1);
+        (4, 8, 100, 30)
+    }
     fn grab_focus(&self) -> bool {
         self.0.0.lock().unwrap().push("focus".into());
         true
     }
 }
 
-struct TextField(Arc<Mutex<String>>);
+struct TextField(Arc<Mutex<String>>, i32, Option<(i32, i32)>);
 
 #[zbus::interface(name = "org.a11y.atspi.Text")]
 impl TextField {
+    #[zbus(property)]
+    fn caret_offset(&self) -> i32 {
+        self.1
+    }
+    fn set_caret_offset(&mut self, offset: i32) -> bool {
+        self.1 = offset;
+        true
+    }
+    fn get_n_selections(&self) -> i32 {
+        i32::from(self.2.is_some())
+    }
+    fn add_selection(&mut self, start: i32, end: i32) -> bool {
+        assert_eq!(self.2, None);
+        self.2 = Some((start, end));
+        true
+    }
+    fn set_selection(&mut self, index: i32, start: i32, end: i32) -> bool {
+        assert_eq!(index, 0);
+        assert!(self.2.is_some());
+        self.2 = Some((start, end));
+        true
+    }
     #[zbus(property)]
     fn character_count(&self) -> i32 {
         self.0.lock().unwrap().chars().count() as i32
@@ -130,13 +160,17 @@ impl TextField {
     }
 }
 
-struct Meter;
+struct Meter(f64);
 
 #[zbus::interface(name = "org.a11y.atspi.Value")]
 impl Meter {
     #[zbus(property)]
     fn current_value(&self) -> f64 {
-        2.5
+        self.0
+    }
+    #[zbus(property)]
+    fn set_current_value(&mut self, value: f64) {
+        self.0 = (value * 2.0).round() / 2.0;
     }
     #[zbus(property)]
     fn minimum_value(&self) -> f64 {
@@ -175,12 +209,20 @@ async fn fixture(bus: &Bus) -> (Connection, Recorder) {
             "/window",
             Role::Window,
             "Private title",
-            vec!["/button", "/editor", "/password", "/label", "/app"],
+            vec![
+                "/button",
+                "/editor",
+                "/password",
+                "/label",
+                "/slider",
+                "/app",
+            ],
         ),
         ("/button", Role::Button, "Сохранить", vec![]),
         ("/editor", Role::Entry, "Message", vec![]),
         ("/password", Role::PasswordText, "Never read", vec![]),
         ("/label", Role::Label, "Disabled", vec![]),
+        ("/slider", Role::Slider, "Volume", vec![]),
     ] {
         s.at(path, Widget(role, name, children)).await.unwrap();
     }
@@ -197,10 +239,10 @@ async fn read_content_across_transports() {
     let (conn, _log) = fixture(&bus).await;
     let contents = Arc::new(Mutex::new("Я🌍五!".to_owned()));
     conn.object_server()
-        .at("/editor", TextField(contents.clone()))
+        .at("/editor", TextField(contents.clone(), 0, None))
         .await
         .unwrap();
-    conn.object_server().at("/label", Meter).await.unwrap();
+    conn.object_server().at("/label", Meter(2.5)).await.unwrap();
     let pid = std::process::id().to_string();
     let all = bus.run(&["find", &pid]);
     assert!(!all.to_string().contains("Я🌍"));
@@ -264,6 +306,80 @@ async fn read_content_across_transports() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn targeted_text_and_numeric_controls() {
+    let bus = Bus::new();
+    let (conn, _log) = fixture(&bus).await;
+    conn.object_server()
+        .at(
+            "/editor",
+            TextField(Arc::new(Mutex::new("こんにちは".to_owned())), 0, None),
+        )
+        .await
+        .unwrap();
+    conn.object_server()
+        .at("/slider", Meter(0.0))
+        .await
+        .unwrap();
+    let pid = std::process::id().to_string();
+    let all = bus.run(&["find", &pid]);
+    let id = |role: &str| {
+        all["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["role"] == role)
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+    };
+    let (entry, slider) = (id("entry"), id("slider"));
+    let check = bus.run(&["inspect", entry]);
+    assert_eq!(
+        check["window_rect"],
+        serde_json::json!([4, 8, 100, 30]),
+        "{check}"
+    );
+    assert_eq!(check["children"], 0);
+    assert_eq!(check["caret"], 0);
+    assert_eq!(check["selections"], 0);
+    assert!(check["interfaces"].is_array());
+    assert!(!check.to_string().contains("こんにちは"));
+    assert_eq!(bus.run(&["caret", entry, "2"])["accepted"], true);
+    assert_eq!(bus.run(&["caret", entry, "6"])["error"], "invalid_offset");
+    assert_eq!(bus.run(&["select-text", entry, "1", "3"])["accepted"], true);
+    assert_eq!(bus.run(&["select-text", entry, "2", "5"])["accepted"], true);
+    assert_eq!(
+        bus.run(&["select-text", entry, "2", "2"])["error"],
+        "invalid_offset"
+    );
+    let changed = bus.run(&["inspect", entry]);
+    assert_eq!(changed["caret"], 2);
+    assert_eq!(changed["selections"], 1);
+    assert_eq!(
+        bus.run(&["set-value", slider, "10.5"])["error"],
+        "invalid_value"
+    );
+    assert_eq!(
+        bus.run(&["set-value", slider, "4.25"]),
+        serde_json::json!({"matched":false,"value":4.5})
+    );
+    assert_eq!(bus.run(&["read", slider])["value"], 4.5);
+    assert_eq!(
+        bus.run(&["set-value", entry, "1"])["error"],
+        "value_unavailable"
+    );
+    assert_eq!(
+        bus.run(&["select-text", slider, "1", "2"])["error"],
+        "not_readable"
+    );
+    let rows = bus.pipe(
+        &["batch"],
+        &serde_json::json!({"cmd":"set-value","id":slider,"value":2.0}).to_string(),
+    );
+    assert_eq!(rows[0]["error"], "read_only");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn search_and_act_across_processes() {
     let bus = Bus::new();
     let (_conn, log) = fixture(&bus).await;
@@ -282,7 +398,7 @@ async fn search_and_act_across_processes() {
         "Private title"
     );
     let all = bus.run(&["find", &pid]);
-    assert_eq!(all["items"].as_array().unwrap().len(), 5, "{all}");
+    assert_eq!(all["items"].as_array().unwrap().len(), 6, "{all}");
     assert_eq!(all["skipped"], 1);
     assert_eq!(bus.run(&["find", &pid, "--limit", "1"])["truncated"], true);
     assert_eq!(
