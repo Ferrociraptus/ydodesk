@@ -10,6 +10,59 @@ use zbus::{
 type Options = HashMap<String, OwnedValue>;
 const SESSION: &str = "/org/freedesktop/portal/desktop/session/test";
 
+struct Xfce;
+#[zbus::interface(name = "org.xfce.ScreenSaver")]
+impl Xfce {
+    fn get_active(&self) -> bool {
+        false
+    }
+}
+
+struct Mate;
+#[zbus::interface(name = "org.mate.ScreenSaver")]
+impl Mate {
+    fn get_active(&self) -> bool {
+        false
+    }
+}
+
+struct Cinnamon;
+#[zbus::interface(name = "org.cinnamon.ScreenSaver")]
+impl Cinnamon {
+    fn get_active(&self) -> bool {
+        true
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn discover_screen_savers_without_desktop_environment_variables() {
+    let bus = Bus::new();
+    let conn = bus.connect().await;
+    let server = conn.object_server();
+    server.at("/org/xfce/ScreenSaver", Xfce).await.unwrap();
+    server.at("/org/mate/ScreenSaver", Mate).await.unwrap();
+    server
+        .at("/org/cinnamon/ScreenSaver", Cinnamon)
+        .await
+        .unwrap();
+    for service in [
+        "org.xfce.ScreenSaver",
+        "org.mate.ScreenSaver",
+        "org.cinnamon.ScreenSaver",
+    ] {
+        conn.request_name(service).await.unwrap();
+        assert_eq!(bus.run(&["capabilities"])["screen_saver"], true);
+        assert_eq!(
+            bus.run(&["status"])["locked"],
+            service == "org.cinnamon.ScreenSaver"
+        );
+        conn.release_name(service).await.unwrap();
+    }
+    screen(&conn, false).await;
+    conn.request_name("org.cinnamon.ScreenSaver").await.unwrap();
+    assert_eq!(bus.run(&["read", "fake"])["error"], "locked");
+}
+
 #[derive(Clone, Default)]
 struct Portal {
     log: Arc<Mutex<Vec<String>>>,

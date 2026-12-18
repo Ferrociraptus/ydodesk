@@ -14,22 +14,55 @@ const REMOTE: &str = "org.freedesktop.portal.RemoteDesktop";
 type Options<'a> = HashMap<&'a str, Variant<'a>>;
 type Reply = HashMap<String, OwnedValue>;
 
+pub const SCREEN_SAVERS: &[(&str, &[&str])] = &[
+    (
+        "org.freedesktop.ScreenSaver",
+        &["/ScreenSaver", "/org/freedesktop/ScreenSaver"],
+    ),
+    ("org.gnome.ScreenSaver", &["/org/gnome/ScreenSaver"]),
+    ("org.xfce.ScreenSaver", &["/org/xfce/ScreenSaver"]),
+    ("org.mate.ScreenSaver", &["/org/mate/ScreenSaver"]),
+    ("org.cinnamon.ScreenSaver", &["/org/cinnamon/ScreenSaver"]),
+];
+
 async fn locked(bus: &Connection) -> Option<bool> {
-    for (service, path) in [
-        ("org.freedesktop.ScreenSaver", "/ScreenSaver"),
-        (
-            "org.freedesktop.ScreenSaver",
-            "/org/freedesktop/ScreenSaver",
-        ),
-        ("org.gnome.ScreenSaver", "/org/gnome/ScreenSaver"),
-    ] {
-        if let Ok(proxy) = Proxy::new(bus, service, path, service).await
-            && let Ok(active) = proxy.call("GetActive", &()).await
-        {
-            return Some(active);
+    let dbus = zbus::fdo::DBusProxy::new(bus).await.ok()?;
+    let names = dbus.list_names().await.ok()?;
+    let mut result = None;
+    for &(service, paths) in SCREEN_SAVERS {
+        if !names.iter().any(|name| name.as_str() == service) {
+            continue;
+        }
+        // Avoid activating a second screen saver. A positive lock report takes precedence.
+        let owner = dbus.get_name_owner(service.try_into().ok()?).await.ok()?;
+        for &path in paths {
+            match bus
+                .call_method(Some(owner.as_str()), path, Some(service), "GetActive", &())
+                .await
+            {
+                Ok(reply) => {
+                    if reply.body().deserialize::<bool>().ok()? {
+                        return Some(true);
+                    }
+                    result = Some(false);
+                    break;
+                }
+                // Some services only implement Inhibit, or expose the other path.
+                Err(zbus::Error::MethodError(name, ..))
+                    if matches!(
+                        name.as_str(),
+                        "org.freedesktop.DBus.Error.UnknownMethod"
+                            | "org.freedesktop.DBus.Error.UnknownObject"
+                            | "org.freedesktop.DBus.Error.UnknownInterface"
+                    ) =>
+                {
+                    continue;
+                }
+                Err(_) => return None,
+            }
         }
     }
-    None
+    result
 }
 
 pub async fn check_unlocked() -> Result<()> {

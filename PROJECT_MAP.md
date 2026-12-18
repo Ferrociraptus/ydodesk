@@ -12,7 +12,7 @@
 | Semantic control | [src/accessibility.rs](src/accessibility.rs) — `execute` | Resolve action by exact name. Skip password subtrees. Never automatically repeat a mutation |
 | Targeted content | [src/accessibility.rs](src/accessibility.rs) — `describe`, `detail`, `read_content` | Inspect only selected objects. Resolve the ID and check unlock before reading Text or Value. Bound text in characters. Respect numeric and selection bounds |
 | Display capabilities | [src/display.rs](src/display.rs) — `outputs`, `Display` | Two registry round trips on a blocking worker, current mode only |
-| Permission and input | [src/input.rs](src/input.rs) — `status`, `locked`, `request`, `Session`, `send` | Subscribe before portal requests. Require an unlocked desktop, verify grants, release in reverse order |
+| Permission and input | [src/input.rs](src/input.rs) — `SCREEN_SAVERS`, `status`, `locked`, `request`, `Session`, `send` | Probe running lock providers. Subscribe before portal requests. Require an unlocked desktop, verify grants, release in reverse order |
 | Help and agent prompt | [SKILL.md](SKILL.md), `Cli` | Embedded at build time. Keep CLI flags and MCP JSON aligned |
 | Integration fixtures | [tests/desktop.rs](tests/desktop.rs), [tests/common](tests/common), [tests/desktop](tests/desktop) | A private D-Bus daemon without service activation, fake AT-SPI and portal objects, temporary Wayland socket |
 | Real Qt verification | [tests/kcalc.rs](tests/kcalc.rs) | Opt-in private KWin and KCalc. Drop inherited session variables. Assert each intermediate display value via ydodesk |

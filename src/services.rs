@@ -167,7 +167,7 @@ pub async fn execute(cmd: Command) -> Result<Value> {
     match cmd {
         Command::Capabilities {} => Ok(json!({
             "session_bus":true, "atspi":has("org.a11y.Bus"),"portal":has("org.freedesktop.portal.Desktop"),
-            "screen_saver":has("org.freedesktop.ScreenSaver") || has("org.gnome.ScreenSaver"),
+            "screen_saver":crate::input::SCREEN_SAVERS.iter().any(|(service, _)| has(service)),
             "kwin":has(KWIN),"players":players.len(),"file_manager":has("org.freedesktop.FileManager1"),
             "notifications":has("org.freedesktop.Notifications"),
             "tray":has("org.kde.StatusNotifierWatcher") || has("org.freedesktop.StatusNotifierWatcher"),

@@ -21,7 +21,7 @@ Cargo normally installs the executable in `~/.cargo/bin/ydodesk`. Use the absolu
 | Capability | Requirements |
 |---|---|
 | `apps`, `windows`, `find` | User D-Bus, the AT-SPI service and an application exposing an accessibility tree |
-| `act`, `text`, `focus` | A supported element interface and confirmation through ScreenSaver that the session is unlocked |
+| `inspect`, `read`, `act`, `text`, `focus`, `caret`, `select-text`, `set-value` | A supported element interface and confirmation through ScreenSaver that the session is unlocked |
 | `outputs` | A Wayland connection. WAYLAND_DISPLAY and XDG_RUNTIME_DIR usually locate the socket |
 | `key`, `move`, `click`, `scroll` | A confirmed unlocked session, an XDG Desktop Portal implementation with RemoteDesktop and user consent |
 
@@ -37,6 +37,7 @@ Sample `status` response without inspecting windows
 - `null` indicates an unknown state. `wayland_display` reports the presence of the environment variable. Use `outputs` to test connectivity.
 - Device bits are 1 for keyboard, 2 for pointer and 4 for touchscreen. The mask reports portal capabilities. Input requires a separate grant. Version 0.1 uses keyboard and pointer.
 - `atspi_enabled` reflects a bus setting. Check `apps` to see which applications are actually available.
+- The lock check discovers running freedesktop, GNOME, Xfce, MATE and Cinnamon ScreenSaver interfaces on the session bus. Any active report blocks access to `inspect`, `read` and all writes. An unknown lock state also blocks those commands. A registered service may implement only idle inhibition. Check `status` for the actual result.
 
 ### Quick overview and direct operations
 
