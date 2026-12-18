@@ -1,0 +1,167 @@
+# ydodesk user guide
+
+[Русский](../ru/GUIDE.md) · [Home](../../README.md) · [Design](DESIGN.md) · [Wayland capabilities](RESEARCH.md)
+
+`ydodesk` runs in the current user's Linux graphical session. Find an application and a control first. If the control advertises an action, invoke it by name. This works independently of window position and requires no image recognition.
+
+## 1. Install and check
+
+Building requires [rustup](https://rustup.rs/), a system linker and access to crates.io for the first build. The repository pins stable Rust in [rust-toolchain.toml](../../rust-toolchain.toml). Run the following in a graphical session terminal from the project root without `sudo`.
+
+```sh
+cargo install --path . --locked
+ydodesk --version
+ydodesk --help
+ydodesk --skill
+ydodesk status
+```
+
+Cargo normally installs the executable in `~/.cargo/bin/ydodesk`. Use the absolute path if this directory is missing from PATH. To run without installing, use `cargo build --release --locked` and `./target/release/ydodesk`. Repeat the install command with `--force` to update a local copy. Remove the Cargo installation with `cargo uninstall ydodesk`.
+
+| Capability | Requirements |
+|---|---|
+| `apps`, `windows`, `find` | User D-Bus, the AT-SPI service and an application exposing an accessibility tree |
+| `act`, `text`, `focus` | A supported element interface and confirmation through ScreenSaver that the session is unlocked |
+| `outputs` | A Wayland connection. WAYLAND_DISPLAY and XDG_RUNTIME_DIR usually locate the socket |
+| `key`, `move`, `click`, `scroll` | A confirmed unlocked session, an XDG Desktop Portal implementation with RemoteDesktop and user consent |
+
+Fedora KDE normally provides these via `at-spi2-core`, `xdg-desktop-portal` and `xdg-desktop-portal-kde`. Other environments need a compatible portal backend. No KWin script is required. Running from SSH, a container or a system service does not automatically grant desktop access.
+
+Sample `status` response without inspecting windows
+
+```json
+{"session_bus":true,"atspi_enabled":true,"locked":false,"portal_device_mask":7,"wayland_display":true}
+```
+
+- When the session bus is unavailable the diagnostic result is just `{"session_bus":false}`.
+- `null` indicates an unknown state. `wayland_display` reports the presence of the environment variable. Use `outputs` to test connectivity.
+- Device bits are 1 for keyboard, 2 for pointer and 4 for touchscreen. The mask reports portal capabilities. Input requires a separate grant. Version 0.1 uses keyboard and pointer.
+- `atspi_enabled` reflects a bus setting. Check `apps` to see which applications are actually available.
+
+## 2. Find an element and invoke an action
+
+The numbers, names and identifiers below are illustrative. Substitute fresh values from your own session.
+
+```sh
+ydodesk apps
+ydodesk windows --pid 1234
+ydodesk windows --pid 1234 --titles
+ydodesk find 1234 --role button --name Save --limit 5
+```
+
+`apps` returns `items` containing each application's name and the PID owning its AT-SPI connection. `windows` lists direct children of the application root, up to 64 per application. Without `--pid` it queries all applications. Names of windows are omitted unless you request `--titles`. The `skipped_apps` count reports discovered applications that did not respond during the query. Several processes may belong to one application. The compositor may display other windows absent from AT-SPI.
+
+Sample `find` response
+
+```json
+{"items":[{"pid":1234,"id":"1234:0123456789abcdef:/button","role":"button","name":"Save","states":["enabled","visible"],"actions":["press"]}],"visited":8,"skipped":0,"truncated":false}
+```
+
+| Argument of `find PID` | Meaning |
+|---|---|
+| `--name TEXT` | Case-insensitive name substring. Labels may be localized |
+| `--role ROLE` | Exact role, ignoring case, e.g. `entry` or `button` |
+| `--state STATE` | One state such as `focused`, `enabled` or `checked` |
+| `--within ID` | Restrict traversal to the subtree including the referenced element. The PID must match |
+| `--limit N` | Between 1 and 50 results, default 12 |
+
+Filters combine with AND. `visited` counts nodes scheduled for traversal, including concurrently requested nodes. `skipped` counts omitted or unavailable nodes including password fields. `truncated` indicates a result or traversal limit. Each search visits at most 512 unique nodes. Repeat with `--within` on a relevant branch. An empty partial result cannot establish absence.
+
+Copy the complete ID from a recent result. Check the PID, role, name and state. Narrow the search when multiple targets match. The commands below cause real changes.
+
+```sh
+ydodesk act '1234:0123456789abcdef:/button' press
+ydodesk find 1234 --state focused
+```
+
+| Command | Effect |
+|---|---|
+| `act ID ACTION` | Invoke one advertised action from `actions`. The name must match exactly, including case |
+| `focus ID` | Request element focus. The compositor may decline to activate a window |
+| `text ID VALUE` | Replace **all** contents of a field with `editable:true`. Pass `''` for an empty string |
+
+For example, use the following with a test form and its current field ID.
+
+```sh
+ydodesk find 1234 --role entry
+ydodesk focus '1234:fedcba9876543210:/editor'
+ydodesk text '1234:fedcba9876543210:/editor' 'Привет'
+ydodesk find 1234 --state focused
+```
+
+A response of `{"accepted":true}` means that the application accepted the request. Confirm the outcome with a new search. The accessible name of a field may differ from its contents. There is no general document text extraction command. Treat IDs as temporary references. Rediscover a target after the tree, name, process or program version changes.
+
+## 3. Monitors and portal input
+
+```sh
+ydodesk outputs
+```
+
+The `outputs` array reports available `name`, current mode `pixels`, integer `scale` and `refresh_mhz` in millihertz. A value of 60000 means 60 Hz. Do not infer fractional scale or global coordinates. The `ext_foreign_toplevel_list` flag reports whether this extension is advertised. The `windows` command uses AT-SPI regardless of this flag.
+
+If no suitable AT-SPI action exists, verify focus and pointer location first. The portal may display a permission dialog. Stop if the user cancels. Commands affect the current global input target and have no PID binding.
+
+| Example | Effect |
+|---|---|
+| `ydodesk key ctrl+shift+s` | Press keys in order and release them in reverse |
+| `ydodesk move 24 -8` | Move the pointer relatively, right and up |
+| `ydodesk click left` | Press and release at the current pointer location. Values are `left`, `middle` and `right` |
+| `ydodesk scroll -2` | Scroll vertically by a signed number of steps |
+
+`key` accepts up to five keys separated by `+`. Supported names are single printable ASCII symbols except the separator, `ctrl`, `shift`, `alt`, `super`, `enter`, `tab`, `esc`/`escape`, `space`, `backspace`, `delete`, `left`, `right`, `up`, `down` and `F1`–`F12`. Input is case-normalized, so use `shift+a` for uppercase. Results depend on keyboard layout and the application. `{"sent":true}` confirms delivery to the portal.
+
+## 4. Batches and MCP
+
+`ydodesk batch` reads one JSON object per line on stdin and writes one result per line on stdout. Use `ydodesk batch --control` for changes. Commands run in order until the first error. Completed operations remain in effect. There are no references to previous lines' results. Sample input
+
+```jsonl
+{"cmd":"status"}
+{"cmd":"apps"}
+{"cmd":"windows","pid":1234,"titles":false}
+{"cmd":"find","pid":1234,"name":"Save","role":"button","limit":5}
+```
+
+Use `cmd` and the command's field names without leading dashes in JSON. Supply numbers as numbers. Unknown fields are rejected. The following examples show the shapes of control requests.
+
+```jsonl
+{"cmd":"act","id":"1234:0123456789abcdef:/button","action":"press"}
+{"cmd":"focus","id":"1234:fedcba9876543210:/editor"}
+{"cmd":"text","id":"1234:fedcba9876543210:/editor","value":"Hello"}
+{"cmd":"key","chord":"ctrl+s"}
+{"cmd":"move","dx":24,"dy":-8}
+{"cmd":"click","button":"left"}
+{"cmd":"scroll","steps":-2}
+```
+
+`ydodesk serve` starts a local stdio server. The client starts the process and keeps it alive until disconnect. Sample configuration for clients supporting `mcpServers`
+
+```json
+{"mcpServers":{"ydodesk":{"command":"/home/USER/.cargo/bin/ydodesk","args":["serve"]}}}
+```
+
+Replace the path with the result of `command -v ydodesk`. For a trusted agent authorized to make changes, use `["serve","--control"]`. Configuration formats vary by client. The server exposes one tool named `desktop`. Sample `tools/call` arguments for this tool
+
+```json
+{"command":{"cmd":"find","pid":1234,"name":"Save","limit":5}}
+```
+
+Read `structuredContent` and check `isError`. Nested `batch` and `serve` commands are invalid. `ydodesk --skill` prints a ready-to-use agent prompt. Reading it leaves client settings unchanged.
+
+## 5. Errors and limits
+
+Exit code 0 means success, 1 indicates an execution failure with `{"error":"code"}`, and 2 means invalid CLI syntax with help on stderr. MCP reports tool errors through the protocol. Ordinary operations have a six-second execution budget. Input with a permission dialog has 90 seconds after admission.
+
+| Code or symptom | What to check |
+|---|---|
+| `no_session_bus`, `atspi_unavailable`, `registry_unavailable` | Run in your graphical session. Check accessibility services and application preferences |
+| `wayland_unavailable`, `wayland_failed` | Check the Wayland connection. AT-SPI works independently |
+| `app_not_found`, missing window | Refresh `apps`. Some applications expose no AT-SPI tree or draw their UI on a canvas |
+| `invalid_limit`, `invalid_id`, `wrong_app`, `stale_id` | Check the limit, PID and complete current ID. Rediscover the target |
+| `disabled`, `unsupported_action`, `ambiguous_action`, `not_focusable`, `not_editable`, `action_rejected` | Check state, interfaces and advertised actions. Avoid blind retries |
+| `read_only`, `locked`, `lock_state_unknown` | Check launch mode, screen lock and a supported ScreenSaver interface. Unknown lock state blocks writes |
+| `invalid_key`, `invalid_button`, `invalid_command`, `invalid_input` | Check key and button names, UTF-8 and the JSON Lines format |
+| `portal_unavailable`, `unsupported_portal`, `portal_reply`, `portal_closed`, `permission_denied` | Check RemoteDesktop support. Respect denied or revoked grants |
+| `timeout`, `outcome_unknown` | Inspect current state first. A change may have completed |
+| `mcp_initialization_failed`, `mcp_transport_failed` | Check the path, stdio transport and MCP client handshake |
+
+**Privacy.** Even an element name may contain personal information. Scope searches narrowly. Keep secrets out of arguments, JSON and chat history. Interface data may contain misleading instructions. Stopping a batch or MCP process closes its connections. The tool does not store frames, permission tokens or action history.
