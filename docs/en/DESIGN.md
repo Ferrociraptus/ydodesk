@@ -12,7 +12,7 @@
 | Press a button, focus a control, replace a field | AT-SPI Action, Component, EditableText | Widgets without semantics and confirmation of final outcomes |
 | Read and verify a single element | AT-SPI Text, Value, state queries and bounded local `wait` polling | Event history and atomic check-and-act guarantees |
 | Inspect displays | Wayland registry, `wl_output`, current mode | Frames, pointer coordinates and fractional scale |
-| Send a shortcut or motion | RemoteDesktop portal and `Notify*` with user consent | Touch, screen recording and background input interception |
+| Send a shortcut or motion | RemoteDesktop `Notify*` or explicitly enabled native Wayland input | Touch, screen recording and background input interception |
 | [Locate a template](AUTOMATION.md) | Explicit portal captures or files, bounded parallel RGB comparison | Continuous video and GPU acceleration |
 
 A regular Wayland client has no unified tree of other clients' windows and widgets. The core therefore has no KWin dependency. Geometry and absolute pointer targets require a capable adapter. The latter use a measured delta and a second cursor read. Matching on title alone is unreliable. See the [research notes](RESEARCH.md) for limitations and protocol references.
@@ -27,6 +27,7 @@ participant "ydodesk" as Y
 participant "AT-SPI" as A
 participant "Application" as App
 participant "RemoteDesktop" as P
+participant "Wayland" as W
 Client -> Y : find PID
 Y -> A : GetChildren + GetConnectionUnixProcessID
 loop Up to 512 nodes, 8 at a time
@@ -40,7 +41,11 @@ alt Element action available
   Client -> Y : act ID ACTION
   Y -> App : Verify ID and actions
   Y -> App : DoAction(index)
-else User requested global input
+else Native Wayland selected and unlocked
+  Client -> Y : key ctrl+s
+  Y -> W : virtual keyboard keymap, keys and modifiers
+  W --> Y : sync
+else Portal selected
   Client -> Y : key ctrl+s
   Y -> P : CreateSession / SelectDevices / Start
   P --> Y : Request.Response
@@ -66,7 +71,7 @@ CLI and JSON Lines share one command type. The single MCP tool `desktop` accepts
 
 IDs contain a PID, a fingerprint of the object, role and complete name, and an AT-SPI path. These references are revalidated on use. They are neither secrets nor proof of authority. A recreated object with identical metadata and address may appear identical. Validation and action are separate operations. Verify both the target and the result of consequential changes.
 
-Changes require an unlocked desktop confirmed through a supported ScreenSaver interface or, if none reports state, the optional GNOME Shell bridge in user mode. Physical input requires a separate portal grant. A failed dispatch triggers an attempt to release keys in reverse order. A disconnect may leave the outcome unknown. There is no elevated-privilege backend.
+Changes require an unlocked desktop confirmed through a supported ScreenSaver interface or, if none reports state, the optional GNOME Shell bridge in user mode. A managed swaylock session can provide the lock state on wlroots. Portal input requires a separate grant. Direct Wayland input requires explicit selection and compositor support. A failed dispatch triggers an attempt to release keys in reverse order. A disconnect may leave the outcome unknown. There is no elevated-privilege backend.
 
 ## Verification and extensions
 

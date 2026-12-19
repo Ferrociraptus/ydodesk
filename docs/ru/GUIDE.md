@@ -23,7 +23,7 @@ Cargo обычно устанавливает файл в `~/.cargo/bin/ydodesk`
 | `apps`, `windows`, `find` | Пользовательская шина D-Bus, служба AT-SPI и приложение, которое публикует дерево доступности |
 | `inspect`, `cell`, `read`, `wait`, `act`, `text`, `focus`, `caret`, `select-text`, `set-value` | Соответствующий интерфейс элемента и подтверждённая разблокировка |
 | `outputs` | Подключение к Wayland. В обычной сессии адрес задают WAYLAND_DISPLAY и XDG_RUNTIME_DIR |
-| `input-session`, `key`, `type`, `gesture`, `move`, `drag`, `click`, `scroll` | Подтверждённая разблокировка, реализация XDG Desktop Portal с RemoteDesktop и разрешение пользователя |
+| `input-session`, `key`, `type`, `gesture`, `move`, `drag`, `click`, `scroll` | Подтверждённая разблокировка, разрешение пользователя и RemoteDesktop или [явно выбранный нативный ввод Wayland](AUTOMATION.md) |
 
 В Fedora KDE эти возможности обычно обеспечивают пакеты `at-spi2-core`, `xdg-desktop-portal` и `xdg-desktop-portal-kde`. В другом окружении нужен его собственный подходящий портал. Постоянная установка сценария KWin не требуется. Запуск из SSH, контейнера или системной службы сам по себе не даёт доступа к рабочему столу.
 
@@ -281,6 +281,8 @@ ydodesk outputs
 | `invalid_key`, `invalid_button`, `invalid_command`, `invalid_input` | Сверьте имена клавиш и кнопок, UTF-8 и формат JSON Lines |
 | `missing_name`, `search_truncated` | Передайте имя с `--exact` или ограничьте поиск поддеревом |
 | `not_table`, `table_unavailable`, `invalid_cell`, `cell_unavailable` | Проверьте наличие интерфейса Table, индексы и текущего владельца ячейки |
+| `virtual_keyboard_unavailable`, `virtual_pointer_unavailable`, `single_seat_required` | Проверьте объявленные интерфейсы и число seat. Автоматического переключения нет |
+| `layout_unavailable`, `outside_output`, `absolute_duration_unsupported` | Проверьте логические позиции экранов и задайте нулевую длительность для нативного абсолютного перемещения |
 | `portal_failed` | Код ответа 2 означает сбой портала. Проверьте его журнал и каталог изображений для снимков. Отмена возвращает `permission_denied` |
 | `portal_unavailable`, `unsupported_portal`, `portal_reply`, `portal_closed`, `permission_denied` | Проверьте поддержку RemoteDesktop. Уважайте отказ или отзыв разрешения |
 | `timeout`, `outcome_unknown` | Сначала проверьте состояние. Изменение могло успеть выполниться |

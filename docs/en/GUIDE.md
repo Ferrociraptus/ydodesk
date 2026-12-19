@@ -23,7 +23,7 @@ Cargo normally installs the executable in `~/.cargo/bin/ydodesk`. Use the absolu
 | `apps`, `windows`, `find` | User D-Bus, the AT-SPI service and an application exposing an accessibility tree |
 | `inspect`, `cell`, `read`, `wait`, `act`, `text`, `focus`, `caret`, `select-text`, `set-value` | A supported element interface and an unlocked session |
 | `outputs` | A Wayland connection. WAYLAND_DISPLAY and XDG_RUNTIME_DIR usually locate the socket |
-| `input-session`, `key`, `type`, `gesture`, `move`, `drag`, `click`, `scroll` | A confirmed unlocked session, an XDG Desktop Portal implementation with RemoteDesktop and user consent |
+| `input-session`, `key`, `type`, `gesture`, `move`, `drag`, `click`, `scroll` | A confirmed unlocked session, user consent and RemoteDesktop or [explicit native Wayland input](AUTOMATION.md) |
 
 Fedora KDE normally provides these via `at-spi2-core`, `xdg-desktop-portal` and `xdg-desktop-portal-kde`. Other environments need a compatible portal backend. No permanent KWin script is required. Running from SSH, a container or a system service does not automatically grant desktop access.
 
@@ -281,6 +281,8 @@ Exit code 0 means success, 1 indicates an execution failure with `{"error":"code
 | `invalid_key`, `invalid_button`, `invalid_command`, `invalid_input` | Check key and button names, UTF-8 and the JSON Lines format |
 | `missing_name`, `search_truncated` | Provide a name with `--exact`, or narrow the search to a subtree |
 | `not_table`, `table_unavailable`, `invalid_cell`, `cell_unavailable` | Check the Table interface, indexes and current cell owner |
+| `virtual_keyboard_unavailable`, `virtual_pointer_unavailable`, `single_seat_required` | Check advertised interfaces and seat count. There is no automatic fallback |
+| `layout_unavailable`, `outside_output`, `absolute_duration_unsupported` | Check logical output positions and use zero duration for native absolute motion |
 | `portal_failed` | Portal response 2 indicates a backend failure. Check its logs and the Pictures directory for captures. Cancellation returns `permission_denied` |
 | `portal_unavailable`, `unsupported_portal`, `portal_reply`, `portal_closed`, `permission_denied` | Check RemoteDesktop support. Respect denied or revoked grants |
 | `timeout`, `outcome_unknown` | Inspect current state first. A change may have completed |

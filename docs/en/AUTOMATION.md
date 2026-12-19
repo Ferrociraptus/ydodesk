@@ -77,7 +77,24 @@ ydodesk gesture '[{"down":"shift"},{"key":"right"},{"up":"shift"}]'
 
 - [RemoteDesktop](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.RemoteDesktop.html) grants keyboard and pointer independently. Request `input-session both` in a controlled batch or MCP process before targeting a window when you will use both devices. Recheck focus after consent. End access with `input-session close` in that process. `type` sends 1–256 characters as keysyms. Layout and Unicode support vary. Prefer `text ID VALUE` for an editable field and keep secrets out of arguments.
 - A gesture has up to 128 steps. Pair every `down` with `up` and every `button-down` with `button-up` within the same request. Use `key` for a complete chord, `move` for relative offsets and `wait` for milliseconds. Total waits are limited to 5000 ms. Invalid sequences fail before input. On a dispatch failure the client attempts reverse release.
-- Click 1–4 times with `left`, `middle` or `right`. Positive scroll goes down or right, negative goes up or left. Move and drag duration is 0–5000 ms. Travel uses smooth acceleration and deceleration. With `--absolute`, X and Y are a destination. The client measures the cursor, sends relative motion and checks the final position. This needs KWin or the GNOME bridge. Acceleration or constraints can prevent an exact result. `sent` alone confirms portal delivery. Verify application effects separately.
+- Click 1–4 times with `left`, `middle` or `right`. Positive scroll goes down or right, negative goes up or left. Move and drag duration is 0–5000 ms. Travel uses smooth acceleration and deceleration. With `--absolute`, X and Y are a destination. In portal mode the client measures the cursor, sends relative motion and checks the final position. This needs KWin or the GNOME bridge. Acceleration or constraints can prevent an exact result. `sent` alone confirms portal delivery. Verify application effects separately.
+
+### Direct Wayland input on wlroots
+
+The default is `YDODESK_INPUT=portal`. Only choose `wayland` for a trusted client in your own unlocked session. Direct input has no portal prompt. The environment is selected at launch, outside the MCP schema. There is no automatic switch on denial or failure. Each example below is a separate invocation. Verify focus before sending global events.
+
+```sh
+ydodesk outputs
+ydodesk status
+YDODESK_INPUT=wayland ydodesk move 103 207 --absolute
+YDODESK_INPUT=wayland ydodesk drag 703 411 --absolute
+YDODESK_INPUT=wayland ydodesk batch --control
+YDODESK_INPUT=wayland ydodesk serve --control
+```
+
+Check `outputs.wayland_input`. Zero means the compositor does not advertise that interface. A single seat is required. Keyboard input uses [virtual-keyboard-v1](https://wayland.app/protocols/virtual-keyboard-unstable-v1) with an XKB map built from numeric keysyms. Mouse input uses [wlr-virtual-pointer-v1](https://wayland.app/protocols/wlr-virtual-pointer-unstable-v1) for relative and absolute moves, clicks, drags and scrolling. In batch or MCP, `input-session both` opens both devices. For this backend `granted` identifies bound devices. It conveys no portal permission.
+
+Absolute coordinates identify the center of a logical pixel. The client queries [xdg-output](https://wayland.app/protocols/xdg-output-unstable-v1) for positions and sizes and rejects gaps and off-screen points. Use zero duration for absolute moves and drags. Timed relative motion is supported. `{"backend":"wayland","sent":true,"verified":false}` means the request was synchronized with the compositor. The protocol provides no global cursor readback. Confirm effects via AT-SPI. Screen capture still uses the Screenshot portal. See the [Sway checks](PORTAL_TESTS.md).
 
 ## Optional image search
 

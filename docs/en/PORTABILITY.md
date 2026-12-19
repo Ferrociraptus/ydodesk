@@ -53,7 +53,7 @@ These observations apply to the tested x86-64 builds. They are separate checks o
 | Fedora 44, virtual KWin, KCalc 26.12.0, GNU and musl builds | Real Qt buttons, intermediate text and result `5` via `act`, `wait`, `read` on a private session bus | One application's accessibility implementation |
 | Fedora 42 and 43, Debian 13, Ubuntu 24.04.4 containers | Both binaries started. Version, help, skill and offline `status` and `capabilities` checks passed | No graphical session or network |
 | Alpine 3.23 container | Same checks for the static musl binary | No graphical session or GNU test |
-| [Virtual KDE, GNOME and Sway](PORTAL_TESTS.md) | Real RemoteDesktop keyboard and mouse, KCalc Text and Screenshot PNG | Sway uses a separate input provider and its own swaylock supervisor. No multi-monitor or fractional scaling claim |
+| [Virtual KDE, GNOME and Sway](PORTAL_TESTS.md) | Real RemoteDesktop keyboard and mouse, KCalc Text and Screenshot PNG | Sway uses native Wayland input and its own swaylock supervisor. No multi-monitor or fractional scaling claim |
 | Isolated D-Bus and Wayland test doubles | Five ScreenSaver interfaces, conflicting lock states, absent services, simultaneous player instances, AT-SPI, portal and compositor responses | Full desktop logins remain unverified. Separate [headless tests](WINDOWS.md) exercise real KWin, GNOME Shell, Sway and labwc |
 
 ## Reproduce the measurements

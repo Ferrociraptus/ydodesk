@@ -4,7 +4,7 @@
 
 **Find a Linux desktop control, act on it and verify the result without a screenshot.** ydodesk is a Rust CLI and a local MCP server. It uses accessibility metadata, Wayland output information and session services. The same operations work across applications that implement the relevant interfaces.
 
-For example, the [isolated KCalc test](tests/kcalc.rs) discovers the visible buttons and display by PID, invokes their advertised actions and checks the text after each press. The display progresses through `2`, `2+`, `2+3` and `5`. The calculator is only a test fixture. A [separate portal test](docs/en/PORTAL_TESTS.md) repeats the calculation with the keyboard and mouse on KDE, GNOME and Sway, verifies each step over AT-SPI and checks a real capture independently. [Standalone Sway](docs/en/WINDOWS.md) runs without KWin or GNOME Shell. It needs a separate RemoteDesktop provider for input. The optional CLI-only `swaylock-service` is intended for sessions where all lock requests go through `ydodesk swaylock`.
+For example, the [isolated KCalc test](tests/kcalc.rs) discovers the visible buttons and display by PID, invokes their advertised actions and checks the text after each press. The display progresses through `2`, `2+`, `2+3` and `5`. The calculator is only a test fixture. A [separate portal test](docs/en/PORTAL_TESTS.md) repeats the calculation with the keyboard and mouse on KDE, GNOME and Sway, verifies each step over AT-SPI and checks a real capture independently. [Standalone Sway](docs/en/WINDOWS.md) runs without KWin or GNOME Shell. With `YDODESK_INPUT=wayland` it sends [native keyboard and pointer events](docs/en/AUTOMATION.md) directly, including absolute motion, without a RemoteDesktop provider. The optional CLI-only `swaylock-service` is intended for sessions where all lock requests go through `ydodesk swaylock`.
 
 ## Install
 
@@ -48,7 +48,7 @@ To invoke an action, run `ydodesk act ID ACTION` with its exact advertised name.
 | Read content or verify an outcome | `read`, `wait` | AT-SPI Text, Value and states |
 | Interact with a control | `act`, `focus`, `text`, `caret`, `select-text`, `set-value` | Supported widget interfaces |
 | List connected displays | `outputs` | Wayland `wl_output` |
-| Send global input with permission | `input-session`, `key`, `type`, `gesture`, `move`, `drag`, `click`, `scroll` | XDG RemoteDesktop portal |
+| Send global input with permission | `input-session`, `key`, `type`, `gesture`, `move`, `drag`, `click`, `scroll` | XDG RemoteDesktop by default or explicitly selected Wayland virtual devices |
 | Find and position a window | `window-search`, `window-geometry`, `window-state`, `pointer` | Available fields depend on the compositor |
 | Match an image on explicit request | `template`, `locate`, `screenshot` | Local PNG/JPEG or interactive Screenshot portal |
 | Control a running player | `players --actions`, `media` | Any compatible [MPRIS](https://specifications.freedesktop.org/mpris/latest/) instance |
@@ -100,7 +100,7 @@ Both long-lived modes start **read-only**. Use `batch --control` or `serve --con
 ## Limits and safety
 
 - An application chooses what it exposes through AT-SPI. `windows` lists accessible top-level objects. A canvas or a custom widget may offer no usable controls. KWin is optional for general desktop access.
-- `inspect`, `cell`, `find --bounds`, `read`, `wait` and all changes require a confirmed unlocked session. Global input also requires a compatible portal and user consent. Keyboard and pointer operations affect global focus.
+- `inspect`, `cell`, `find --bounds`, `read`, `wait` and all changes require a confirmed unlocked session. Global input requires user authorization. Direct Wayland input does not prompt through a portal. Keyboard and pointer operations affect global focus.
 - `text` replaces a whole field. Password elements are skipped. Keep secrets out of command lines and messages. Treat labels as untrusted data.
 - Prefer narrow queries and check results. For a missing service, ambiguous target or unknown outcome, see [troubleshooting](docs/en/GUIDE.md#5-errors-and-limits).
 
