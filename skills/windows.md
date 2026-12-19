@@ -1,0 +1,5 @@
+Use app list, app search QUERY, app launch DESKTOP_ID, app wait --pid PID, app focus WINDOW_ID. Launch is a request. Verify the actual window before input. Use the window field of ui --active as a session reference.
+
+For compositor control use `ydodesk toplevels` and `ydodesk workspaces`. Check the backend, current target ID and its actions. Use `ydodesk window ID focus`, `ydodesk window ID move --workspace 2` or `ydodesk workspace 2` as authorized. In JSON use `{"cmd":"window","id":"ID","action":"move","workspace":2}`. Keep these IDs separate from AT-SPI IDs and PIDs. Never guess a target or close an unsaved document without authorization. Refresh after changes. On `outcome_unknown` inspect before proceeding. Never repeat a write via another backend.
+
+Use `ydodesk window-search --active` or `ydodesk window-search --pid PID` for frame geometry and available properties. With permission, use `window-geometry ID --width 50%`, `window-state ID --add above` or `window ID raise` and check `verified`. Missing properties mean unavailable. Keep native KDE scripts outside MCP.
