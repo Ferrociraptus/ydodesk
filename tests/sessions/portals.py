@@ -1,4 +1,4 @@
-"""Opt-in real portal lab for a fresh virtual desktop. See docs/en/PORTAL_TESTS.md."""
+"""Opt-in real input and capture lab for a fresh virtual desktop. See docs/en/PORTAL_TESTS.md."""
 
 import json
 import os
@@ -64,7 +64,8 @@ def helper(name):
 def launch():
     (home / "Pictures").mkdir()
     (home / "Pictures" / "Screenshots").mkdir()
-    start("pipewire")
+    if wm != "sway":
+        start("pipewire")
     if wm == "kde":
         start(
             "kwin_wayland",
@@ -80,7 +81,9 @@ def launch():
         run("gsettings", "set", "org.gnome.desktop.interface", "enable-animations", "false")
         start("gnome-shell", "--headless", "--wayland", "--no-x11", "--virtual-monitor", "1024x768")
     if wm == "sway":
-        assert not any(shutil.which(exe) for exe in ("kwin_wayland", "gnome-shell"))
+        assert not any(
+            shutil.which(exe) for exe in ("kwin_wayland", "gnome-shell", "grim", "slurp")
+        )
         start("sway", "-c", "/dev/null")
         wait(lambda: list(home.glob("sway-ipc*.sock")))
         os.environ["SWAYSOCK"] = str(next(home.glob("sway-ipc*.sock")))
@@ -91,7 +94,7 @@ def launch():
         os.environ["YDODESK_LOCKER"] = "swaylock"
         start(tool, "swaylock-service")
         os.environ["YDODESK_INPUT"] = "wayland"
-        start(helper("xdg-desktop-portal-wlr"), "-l", "ERROR")
+        os.environ["YDODESK_CAPTURE"] = "wayland"
     wait(lambda: (home / os.environ["WAYLAND_DISPLAY"]).is_socket())
     start(helper("at-spi-bus-launcher"), "--launch-immediately", "--a11y=1")
     time.sleep(0.6)
@@ -102,9 +105,9 @@ def launch():
         time.sleep(2)
         start(helper("xdg-desktop-portal-gnome"))
     time.sleep(1)
-    if wm == "sway":
-        start(helper("xdg-desktop-portal"), "--replace")
-    elif "org.freedesktop.portal.Desktop " not in run("busctl", "--user", "list", "--acquired"):
+    if wm != "sway" and "org.freedesktop.portal.Desktop " not in run(
+        "busctl", "--user", "list", "--acquired"
+    ):
         start(helper("xdg-desktop-portal"))
     time.sleep(2)
 
@@ -241,6 +244,27 @@ def calculate(mode):
 
 def capture():
     before = time.time()
+    if wm == "sway":
+        (output,) = yd("outputs")["outputs"]
+        full = request("screenshot")
+        part = yd("screenshot", "--output", output["name"], "--region", "121,213,509,351")
+        for reply in (full, part):
+            path = Path(reply["path"]).resolve()
+            assert reply["backend"] == "wayland" and path.is_relative_to(home)
+            assert path.stat().st_mode & 0o777 == 0o600 and path.stat().st_mtime >= before - 1
+        with Image.open(full["path"]) as screen, Image.open(part["path"]) as region:
+            assert screen.format == region.format == "PNG"
+            assert list(screen.size) == output["pixels"] and region.size == (509, 351)
+            assert any(a != b for a, b in region.getextrema())
+            assert screen.crop((121, 213, 630, 564)).tobytes() == region.tobytes()
+            print("SHOT", screen.size, region.size, "identical pixels, mode 0600", flush=True)
+        tile = request("screenshot", region="142,237,32,32")
+        files = set(home.glob("ydodesk-*.png"))
+        match = request("locate", template=tile["path"], screen=True, region="142,237,32,32")
+        assert match["matches"][0]["score"] == 1 and match["paths"] == []
+        assert set(home.glob("ydodesk-*.png")) == files
+        print("CHECK in-memory match, no retained frame", flush=True)
+        return
     if wm == "kde":
         img = request("screenshot")
     else:
@@ -248,25 +272,17 @@ def capture():
         cap = start(tool, "screenshot", stdout=sp.PIPE, text=True)
         time.sleep(1.4)
         assert cap.poll() is None and client_connected(cap.pid)
-        if wm == "gnome":
-            request("key", chord="c")  # Full screen in the GNOME 48 capture UI.
-            request("key", chord="enter")
-        else:
-            run("pgrep", "-x", "slurp")
-            request("move", dx=8, dy=8, absolute=True)
-            # slurp includes both endpoints in the selected rectangle.
-            request("drag", dx=807, dy=607, absolute=True)
+        request("key", chord="c")  # Full screen in the GNOME 48 capture UI.
+        request("key", chord="enter")
         img = json.loads(cap.communicate(timeout=10)[0])
         assert cap.returncode == 0, img
     path = Path(img["path"]).resolve()
-    assert path.is_relative_to(home) or (wm == "sway" and path == Path("/tmp/out.png"))
+    assert path.is_relative_to(home)
     assert path.stat().st_mtime >= before - 1
     with Image.open(path) as shot:
         assert shot.format == "PNG" and min(shot.size) > 100
         if wm == "gnome":
             assert shot.size == (1024, 768)
-        if wm == "sway":
-            assert shot.size == (800, 600), shot.size
         assert any(lo != hi for lo, hi in shot.convert("RGB").getextrema())
         print("SHOT", shot.size, flush=True)
 
@@ -284,6 +300,8 @@ def native_probe():
         time.sleep(0.1)
         request("move", absolute=True, dx=703, dy=411)
         time.sleep(0.1)
+        request("drag", absolute=True, dx=715, dy=419)
+        time.sleep(0.1)
         request("scroll", steps=2)
         request("key", chord="ctrl+a")
         request("type", value="Ж!")
@@ -294,12 +312,12 @@ def native_probe():
         events = output.read().decode()
         moves = re.findall(r"motion: .*?x, y: ([\d.]+), ([\d.]+)", events)
         pixels = [(int(float(x)), int(float(y))) for x, y in moves]
-        assert pixels[-3:] == [(103, 207), (113, 203), (703, 411)], pixels
+        assert pixels[-4:] == [(103, 207), (113, 203), (703, 411), (715, 419)], pixels
         assert all(
             s in events
             for s in ("discrete: 2", "00000004: Control", "sym: a ", "utf8: 'Ж'", "utf8: '!'")
         )
-        print("CHECK wev", moves[-3:], "scroll, Ctrl+A, Unicode", flush=True)
+        print("CHECK wev", moves[-4:], "drag, scroll, Ctrl+A, Unicode", flush=True)
 
 
 def test():
@@ -307,14 +325,15 @@ def test():
     launch()
     status = yd("status")
     print("STATUS", status, flush=True)
-    assert status["locked"] is False and status["portal_versions"]["screenshot"]
+    assert status["locked"] is False
     if wm == "sway":
-        assert not status["portal_versions"]["remote_desktop"]
+        assert not any(status["portal_versions"].values())
+        print("CHECK capture", yd("outputs")["wayland_capture"], flush=True)
         advertised = yd("outputs")["wayland_input"]
         assert all(advertised[k] for k in ("virtual_pointer", "virtual_keyboard", "xdg_output"))
         print("CHECK protocols", advertised, flush=True)
     else:
-        assert status["portal_device_mask"] & 3 == 3
+        assert status["portal_versions"]["screenshot"] and status["portal_device_mask"] & 3 == 3
     batch = start(tool, "batch", "--control", stdin=sp.PIPE, stdout=sp.PIPE, text=True)
     grant = request("input-session", devices="both")
     assert grant["open"] and grant["granted"] & 3 == 3
