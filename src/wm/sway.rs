@@ -31,16 +31,39 @@ async fn ipc(path: &Path, kind: u32, body: &str) -> Result<Value> {
     serde_json::from_slice(&data).map_err(|_| error)
 }
 
-fn collect(node: &Value, mut workspace: Option<i64>, titles: bool, rows: &mut Vec<Value>) {
+fn collect<'a>(
+    node: &'a Value,
+    mut workspace: Option<i64>,
+    screen: &'a Value,
+    decorations: i64,
+    titles: bool,
+    rows: &mut Vec<Value>,
+) {
+    let screen = if node["type"] == "output" {
+        &node["rect"]
+    } else {
+        screen
+    };
     if node["type"] == "workspace" {
         workspace = node["num"].as_i64();
     }
     if node["pid"].is_number()
         && let Some(id) = node["id"].as_u64()
     {
+        // Sway removes title bars from IPC rect. Move and resize use the full container.
+        let mut frame = node["rect"].clone();
+        if let (Some(y), Some(h), Some(title)) = (
+            frame["y"].as_i64(),
+            frame["height"].as_i64(),
+            node["deco_rect"]["height"].as_i64(),
+        ) {
+            let extra = title.saturating_mul(decorations);
+            frame["y"] = json!(y.saturating_sub(extra));
+            frame["height"] = json!(h.saturating_add(extra));
+        }
         let mut item = json!({"id":id.to_string(),"workspace":workspace,"pid":node["pid"],
             "class":node["window_properties"]["class"],"class_name":node["window_properties"]["instance"],
-            "role":node["window_properties"]["window_role"], "geometry":node["rect"],
+            "role":node["window_properties"]["window_role"], "geometry":frame, "screen":screen,
             "properties":{"fullscreen":node["fullscreen_mode"].as_u64().unwrap_or(0)>0},
             "app_id":node["app_id"].as_str().or(node["window_properties"]["class"].as_str()),
             "active":node["focused"], "fullscreen":node["fullscreen_mode"].as_u64().unwrap_or(0)>0,
@@ -59,8 +82,13 @@ fn collect(node: &Value, mut workspace: Option<i64>, titles: bool, rows: &mut Ve
     }
     for key in ["nodes", "floating_nodes"] {
         if let Some(children) = node[key].as_array() {
+            let count = if key == "nodes" && node["layout"] == "stacked" {
+                children.len() as i64
+            } else {
+                1
+            };
             for child in children {
-                collect(child, workspace, titles, rows);
+                collect(child, workspace, screen, count, titles, rows);
             }
         }
     }
@@ -91,7 +119,7 @@ pub(super) async fn call(path: &Path, req: &Request) -> Result<Value> {
                 return Err("invalid_reply");
             }
             let mut rows = Vec::new();
-            collect(&tree, None, req.titles, &mut rows);
+            collect(&tree, None, &Value::Null, 1, req.titles, &mut rows);
             return Ok(json!({"items":rows}));
         }
         "switch" => format!("workspace number {n}"),

@@ -46,6 +46,8 @@ def session():
         reply = sp.run([TOOL, *args], capture_output=True, timeout=9)
         data = json.loads(reply.stdout)
         print(*args, data, flush=True)
+        if reply.returncode and args[0] == "window-geometry":
+            run("window-search", "--id", args[1])
         assert reply.returncode == 0, (args, data)
         return data
 
@@ -78,7 +80,8 @@ def session():
         if MODE == "sway":
             os.environ["SWAYSOCK"] = str(next(home.glob("sway-ipc.*.sock")))
         time.sleep(3 if MODE == "gnome" else .4)
-        start("foot", "--app-id=ydodesk-test", "--title=Isolated", "sleep", "60")
+        # Allow pixel-exact size checks instead of rounding to terminal cell multiples.
+        start("foot", "-o", "resize-by-cells=no", "--app-id=ydodesk-test", "--title=Isolated", "sleep", "60")
         for _ in range(50):
             items = run("toplevels")["items"]
             if items:
@@ -91,6 +94,12 @@ def session():
         target = items[0]["id"]
         assert run("toplevels", "--titles")["items"][0]["title"]
         assert run("window-search", "ydodesk-test", "--field", "app_id")["items"][0]["id"] == target
+        if MODE == "sway":
+            sp.run(["swaymsg", "[app_id=ydodesk-test]", "floating", "enable"], check=True)
+            assert run("window-geometry", target, "--x", "60", "--y", "75",
+                       "--width", "50%", "--height", "50%")["verified"]
+            for flag in ["--add", "--remove"]:
+                assert run("window-state", target, flag, "fullscreen")["verified"]
         if MODE == "gnome":
             assert "x" in run("pointer")
             assert run("window-geometry", target, "--x", "60", "--y", "75")["verified"]
