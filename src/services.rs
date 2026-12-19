@@ -9,7 +9,6 @@ use zbus::{Connection, Proxy, fdo::DBusProxy};
 const MPRIS: &str = "org.mpris.MediaPlayer2.";
 // MPRIS 2.2 fixes the object path. Each player instance has a different bus name.
 const PLAYER_PATH: &str = "/org/mpris/MediaPlayer2";
-const KWIN: &str = "org.kde.KWin";
 
 #[derive(Debug, Clone, clap::ValueEnum, serde::Deserialize, rmcp::schemars::JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
@@ -107,47 +106,6 @@ async fn player_info(bus: &Connection, dbus: &DBusProxy<'_>, id: &str, actions: 
     item
 }
 
-async fn workspaces(bus: &Connection, number: Option<u32>) -> Result<Value> {
-    let manager = Proxy::new(
-        bus,
-        KWIN,
-        "/VirtualDesktopManager",
-        "org.kde.KWin.VirtualDesktopManager",
-    )
-    .await
-    .map_err(|_| "workspaces_unavailable")?;
-    let kwin = Proxy::new(bus, KWIN, "/KWin", KWIN)
-        .await
-        .map_err(|_| "workspaces_unavailable")?;
-    let count: u32 = manager
-        .get_property("count")
-        .await
-        .map_err(|_| "workspaces_unavailable")?;
-    if let Some(n) = number {
-        if !(1..=count).contains(&n) || n > i32::MAX as u32 {
-            return Err("invalid_workspace");
-        }
-        let accepted: bool = kwin
-            .call("setCurrentDesktop", &(n as i32,))
-            .await
-            .map_err(|_| "outcome_unknown")?;
-        if !accepted {
-            return Err("action_rejected");
-        }
-    }
-    let current: i32 = kwin.call("currentDesktop", &()).await.map_err(|_| {
-        if number.is_some() {
-            "outcome_unknown"
-        } else {
-            "workspaces_unavailable"
-        }
-    })?;
-    if number.is_some_and(|n| n as i32 != current) {
-        return Err("outcome_unknown");
-    }
-    Ok(json!({"backend":"kwin","count":count,"current":current}))
-}
-
 pub async fn execute(cmd: Command) -> Result<Value> {
     let Ok(bus) = Connection::session().await else {
         return if matches!(cmd, Command::Capabilities {}) {
@@ -168,7 +126,8 @@ pub async fn execute(cmd: Command) -> Result<Value> {
         Command::Capabilities {} => Ok(json!({
             "session_bus":true, "atspi":has("org.a11y.Bus"),"portal":has("org.freedesktop.portal.Desktop"),
             "screen_saver":crate::input::SCREEN_SAVERS.iter().any(|(service, _)| has(service)),
-            "kwin":has(KWIN),"players":players.len(),"file_manager":has("org.freedesktop.FileManager1"),
+            "kwin":has("org.kde.KWin"),"gnome_shell":has("org.gnome.Shell"),
+            "players":players.len(),"file_manager":has("org.freedesktop.FileManager1"),
             "notifications":has("org.freedesktop.Notifications"),
             "tray":has("org.kde.StatusNotifierWatcher") || has("org.freedesktop.StatusNotifierWatcher"),
             "power":has("org.freedesktop.PowerManagement")
@@ -211,8 +170,6 @@ pub async fn execute(cmd: Command) -> Result<Value> {
                 .map_err(|_| "outcome_unknown")?;
             Ok(json!({"sent":true}))
         }
-        Command::Workspaces {} if has(KWIN) => workspaces(&bus, None).await,
-        Command::Workspace { number } if has(KWIN) => workspaces(&bus, Some(number)).await,
-        _ => Err("workspaces_unavailable"),
+        _ => Err("invalid_command"),
     }
 }

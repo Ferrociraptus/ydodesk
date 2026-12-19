@@ -10,6 +10,8 @@ pub fn binary() -> Command {
         "unix:path=/nonexistent/ydodesk-test",
     )
     .env_remove("WAYLAND_SOCKET")
+    .env_remove("SWAYSOCK")
+    .env_remove("YDODESK_WM")
     .env_remove("XDG_RUNTIME_DIR")
     .env_remove("AT_SPI_BUS_ADDRESS")
     .env("WAYLAND_DISPLAY", "/nonexistent/ydodesk-test");

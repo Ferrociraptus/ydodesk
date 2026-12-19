@@ -132,6 +132,13 @@ fn check_mcp(target: Option<(&Bus, &str)>) {
         responses[1]["result"]["structuredContent"]["error"],
         "read_only"
     );
+    writeln!(
+        stdin,
+        "{}",
+        json!({"jsonrpc":"2.0","id":7,"method":"tools/call",
+        "params":{"name":"desktop","arguments":{"command":{"cmd":"window","id":"fake","action":"close"}}}})
+    ).unwrap();
+    assert_eq!(next()["result"]["structuredContent"]["error"], "read_only");
     if let Some((_, id)) = target {
         writeln!(
             stdin,

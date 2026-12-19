@@ -1,0 +1,238 @@
+mod common;
+#[path = "wm/wayland.rs"]
+mod wayland;
+use common::{Bus, binary, screen};
+use serde_json::{Value, json};
+use std::io::{Read, Write};
+use std::os::unix::net::UnixListener;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+struct Shell {
+    current: u32,
+    row: Value,
+}
+
+#[zbus::interface(name = "org.ydodesk.Windows")]
+impl Shell {
+    fn request(&mut self, data: &str) -> String {
+        let r: Value = serde_json::from_str(data).unwrap();
+        let n = r["number"].as_u64().unwrap() as u32;
+        match r["op"].as_str().unwrap() {
+            "list" => {
+                return json!({"items":if self.row.is_null(){vec![]} else {vec![self.row.clone()]}})
+                    .to_string();
+            }
+            "spaces" => return json!({"count":3,"current":self.current}).to_string(),
+            "switch" if n > 3 => return json!({"error":"invalid_workspace"}).to_string(),
+            "switch" if n == 3 => {}
+            "switch" => self.current = n,
+            "move" => self.row["workspace"] = json!(n),
+            "minimize" => self.row["minimized"] = json!(true),
+            "restore" => self.row["minimized"] = json!(false),
+            "maximize" => self.row["maximized"] = json!(true),
+            "unmaximize" => self.row["maximized"] = json!(false),
+            "focus" => self.row["active"] = json!(true),
+            "close" => self.row = Value::Null,
+            _ => panic!(),
+        }
+        "{}".into()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shell_extension_is_optional_and_validates_replies() {
+    let bus = Bus::new();
+    let conn = bus.connect().await;
+    screen(&conn, false).await;
+    conn.request_name("org.gnome.Shell").await.unwrap();
+    assert_eq!(bus.run(&["toplevels"])["error"], "gnome_extension_required");
+    let row = json!({"id":"42","title":"private","actions":["focus","minimize","restore","maximize","unmaximize","move","close"]});
+    conn.object_server()
+        .at("/org/ydodesk/Windows", Shell { current: 1, row })
+        .await
+        .unwrap();
+    let list = bus.run(&["toplevels"]);
+    let id = list["items"][0]["id"].as_str().unwrap();
+    assert!(id.starts_with("gnome:"));
+    assert!(!list.to_string().contains("private"));
+    assert_eq!(bus.run(&["workspace", "2"])["current"], 2);
+    assert_eq!(bus.run(&["workspace", "4"])["error"], "invalid_workspace");
+    assert_eq!(bus.run(&["workspace", "3"])["error"], "outcome_unknown");
+    assert_eq!(bus.run(&["window", "wrong", "focus"])["error"], "stale_id");
+    assert_eq!(
+        bus.run(&["window", id, "move"])["error"],
+        "invalid_workspace"
+    );
+    assert_eq!(
+        bus.run(&["window", id, "fullscreen"])["error"],
+        "unsupported_action"
+    );
+    let batch = json!({"cmd":"window","id":id,"action":"focus"}).to_string();
+    assert_eq!(bus.pipe(&["batch"], &batch)[0]["error"], "read_only");
+    assert_eq!(
+        bus.pipe(&["batch", "--control"], &batch)[0]["verified"],
+        true
+    );
+    for action in ["minimize", "restore", "maximize", "unmaximize", "close"] {
+        assert_eq!(bus.run(&["window", id, action])["verified"], true);
+    }
+    assert_eq!(bus.run(&["window", id, "focus"])["error"], "stale_id");
+    for (backend, reason) in [("bad", "invalid_backend"), ("sway", "backend_unavailable")] {
+        let result = binary()
+            .env("YDODESK_WM", backend)
+            .arg("workspaces")
+            .output()
+            .unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&result.stdout).unwrap()["error"],
+            reason
+        );
+    }
+}
+
+#[derive(Clone, Default)]
+struct Script(Arc<Mutex<Option<Value>>>);
+#[zbus::interface(name = "org.kde.kwin.Scripting")]
+impl Script {
+    #[zbus(name = "loadScript")]
+    fn load(&self, path: &str, plugin: &str) -> i32 {
+        let data = std::fs::read_to_string(path).unwrap();
+        let input = data
+            .lines()
+            .next()
+            .unwrap()
+            .strip_prefix("const input = ")
+            .unwrap()
+            .strip_suffix(';')
+            .unwrap();
+        assert!(plugin.starts_with("ydodesk_"));
+        let payload: Value = serde_json::from_str(input).unwrap();
+        if payload["request"]["titles"] == false {
+            return -1;
+        }
+        *self.0.lock().unwrap() = Some(payload);
+        7
+    }
+    #[zbus(name = "unloadScript")]
+    fn unload(&self, _plugin: &str) -> bool {
+        self.0.lock().unwrap().take().is_some()
+    }
+}
+struct Handle(Script);
+#[zbus::interface(name = "org.kde.kwin.Script")]
+impl Handle {
+    #[zbus(name = "run")]
+    async fn run(&self, #[zbus(connection)] conn: &zbus::Connection) {
+        let input = self.0.0.lock().unwrap().clone().unwrap();
+        let reply =
+            json!({"items":[{"id":"fixture","actions":[],"title":"Qt Window"}]}).to_string();
+        conn.call_method(
+            Some(input["bus"].as_str().unwrap()),
+            input["path"].as_str().unwrap(),
+            Some("org.ydodesk.Windows"),
+            "Finish",
+            &(reply,),
+        )
+        .await
+        .unwrap();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn transient_kwin_script_is_unloaded() {
+    let bus = Bus::new();
+    let conn = bus.connect().await;
+    conn.request_name("org.kde.KWin").await.unwrap();
+    screen(&conn, false).await;
+    let script = Script::default();
+    assert_eq!(bus.run(&["toplevels"])["error"], "script_unavailable");
+    conn.object_server()
+        .at("/Scripting", script.clone())
+        .await
+        .unwrap();
+    assert_eq!(bus.run(&["toplevels"])["error"], "script_unavailable");
+    assert_eq!(
+        bus.run(&["toplevels", "--titles"])["error"],
+        "outcome_unknown"
+    );
+    assert!(script.0.lock().unwrap().is_none());
+    conn.object_server()
+        .at("/Scripting/Script7", Handle(script.clone()))
+        .await
+        .unwrap();
+    let reply = bus.run(&["toplevels", "--titles"]);
+    assert_eq!(reply["backend"], "kwin", "{reply}");
+    assert_eq!(reply["items"][0]["title"], "Qt Window");
+    assert!(script.0.lock().unwrap().is_none());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sway_tree_and_numbered_workspaces() {
+    let bus = Bus::new();
+    let conn = bus.connect().await;
+    screen(&conn, false).await;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sway");
+    let socket = UnixListener::bind(&path).unwrap();
+    let server = std::thread::spawn(move || {
+        let (mut current, mut ws, mut fullscreen, mut closed) = (1, 1, 0, false);
+        for stream in socket.incoming() {
+            let mut s = stream.unwrap();
+            let mut header = [0; 14];
+            if s.read_exact(&mut header).is_err() {
+                break;
+            }
+            assert_eq!(&header[..6], b"i3-ipc");
+            let mut data = vec![0; u32::from_ne_bytes(header[6..10].try_into().unwrap()) as usize];
+            s.read_exact(&mut data).unwrap();
+            let body = String::from_utf8(data).unwrap();
+            let reply=match u32::from_ne_bytes(header[10..].try_into().unwrap()){
+                1=>json!([{"num":current,"focused":true},{"num":-1,"focused":false}]),
+                4=>{
+                    let nodes=if closed{vec![]}else{vec![json!({"pid":7,"id":5,"name":"Fixture","focused":true,"fullscreen_mode":fullscreen})]};
+                    json!({"type":"root","nodes":[{"type":"workspace","num":ws,"floating_nodes":nodes}]})
+                }
+                0=>{
+                    match body.as_str(){
+                        "workspace number 2"=>current=2,
+                        "[con_id=5] focus"=>{},
+                        "[con_id=5] fullscreen enable"=>fullscreen=1,
+                        "[con_id=5] fullscreen disable"=>fullscreen=0,
+                        "[con_id=5] move container to workspace number 2"=>ws=2,
+                        "[con_id=5] kill"=>closed=true,
+                        _=>panic!("unexpected IPC {body}")
+                    }
+                    json!([{"success":true}])
+                }
+                _=>panic!(),
+            }.to_string();
+            header[6..10].copy_from_slice(&(reply.len() as u32).to_ne_bytes());
+            s.write_all(&header).unwrap();
+            s.write_all(reply.as_bytes()).unwrap();
+        }
+    });
+    let run = |args: &[&str]| {
+        let reply = binary()
+            .env("DBUS_SESSION_BUS_ADDRESS", &bus.address)
+            .env("SWAYSOCK", &path)
+            .args(args)
+            .output()
+            .unwrap();
+        serde_json::from_slice::<Value>(&reply.stdout).unwrap()
+    };
+    let list = run(&["toplevels", "--titles"]);
+    let id = list["items"][0]["id"].as_str().unwrap();
+    assert_eq!(list["items"][0]["title"], "Fixture");
+    assert_eq!(run(&["workspaces"])["numbers"], json!([1, null]));
+    assert_eq!(run(&["workspace", "2"])["current"], 2);
+    assert_eq!(
+        run(&["window", id, "move", "--workspace", "2"])["verified"],
+        true
+    );
+    for action in ["focus", "fullscreen", "unfullscreen", "close"] {
+        assert_eq!(run(&["window", id, action])["verified"], true);
+    }
+    drop(std::os::unix::net::UnixStream::connect(&path).unwrap());
+    server.join().unwrap();
+}

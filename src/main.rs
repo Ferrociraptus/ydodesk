@@ -2,6 +2,7 @@ mod accessibility;
 mod display;
 mod input;
 mod services;
+mod wm;
 
 use std::io::{self, BufRead};
 use std::sync::Arc;
@@ -55,9 +56,24 @@ enum Command {
         #[arg(value_enum)]
         action: services::MediaAction,
     },
-    /// Read the current workspace number and count when KWin is present.
+    /// List compositor windows, their current states and supported operations.
+    Toplevels {
+        #[arg(long)]
+        #[serde(default)]
+        titles: bool,
+    },
+    /// Change one compositor window using its exact ID from toplevels.
+    Window {
+        id: String,
+        #[arg(value_enum)]
+        action: wm::Action,
+        /// Target workspace number for move.
+        #[arg(long)]
+        workspace: Option<u32>,
+    },
+    /// Inspect virtual workspaces on the detected compositor.
     Workspaces {},
-    /// Switch to a one-based workspace number when KWin is present.
+    /// Activate a numbered workspace and verify the result.
     Workspace { number: u32 },
     /// List Wayland outputs, pixel modes, integer scales and protocols.
     Outputs {},
@@ -181,6 +197,7 @@ impl Desktop {
                 | Capabilities {}
                 | Snapshot {}
                 | Players { .. }
+                | Toplevels { .. }
                 | Workspaces {}
                 | Outputs {}
                 | Apps {}
@@ -208,11 +225,13 @@ impl Desktop {
         timeout(Duration::from_secs(budget), async {
             match cmd {
                 Status {} => Ok(input::status().await),
-                Capabilities {}
-                | Players { .. }
-                | Workspaces {}
-                | Media { .. }
-                | Workspace { .. } => {
+                Toplevels { .. } | Window { .. } | Workspaces {} | Workspace { .. } => {
+                    if write {
+                        input::check_unlocked().await?;
+                    }
+                    wm::execute(cmd).await
+                }
+                Capabilities {} | Players { .. } | Media { .. } => {
                     if write {
                         input::check_unlocked().await?;
                     }

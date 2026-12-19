@@ -13,6 +13,8 @@ description: Inspect and control a local Linux desktop through CLI or MCP using 
 
 Use `ydodesk inspect ID` for element interfaces, state and window-relative bounds. Never use window bounds as global pointer positions. When authorized, use `ydodesk caret ID OFFSET`, `ydodesk select-text ID START END` (exclusive end), and `ydodesk set-value ID NUMBER`. Check the returned numeric value and `matched` because ranges can round.
 
-For playback use `ydodesk players --actions` and `ydodesk media PLAYER pause` with an exact instance ID and an advertised action. Verify with `players`. If an app lacks MPRIS, look for its own accessible controls. Never silently change targets. Use `ydodesk workspaces` and `ydodesk workspace NUMBER` only where supported. Do not infer access from the desktop name.
+For compositor control use `ydodesk toplevels` and `ydodesk workspaces`. Check the backend, current target ID and its actions. Use `ydodesk window ID focus`, `ydodesk window ID move --workspace 2` or `ydodesk workspace 2` as authorized. In JSON use `{"cmd":"window","id":"ID","action":"move","workspace":2}`. Keep these IDs separate from AT-SPI IDs and PIDs. Never guess a target or close an unsaved document without authorization. Refresh after changes. On `outcome_unknown` inspect before proceeding. Never repeat a write via another backend.
+
+For playback use `ydodesk players --actions` and `ydodesk media PLAYER pause` with an exact instance ID and an advertised action. Verify with `players`. If an app lacks MPRIS, look for its own accessible controls. Never silently change targets.
 
 Use `ydodesk batch` for ordered JSON Lines on stdin, one object per line, e.g. `{"cmd":"apps"}`. Use `ydodesk serve` for MCP stdio, tool `desktop`, arguments `{"command":{"cmd":"find","pid":123,"name":"Save"}}`. Batch and MCP are read-only unless launched with `--control`. Stop on errors. No screenshots are required.
