@@ -143,6 +143,7 @@ fn check_mcp(target: Option<(&Bus, &str)>) {
     ).unwrap();
     assert_eq!(next()["result"]["structuredContent"]["error"], "read_only");
     for command in [
+        json!({"cmd":"input-session","devices":"both"}),
         json!({"cmd":"screenshot"}),
         json!({"cmd":"locate","template":"icon.png","screen":true}),
         json!({"cmd":"gesture","sequence":[{"key":"c"}]}),

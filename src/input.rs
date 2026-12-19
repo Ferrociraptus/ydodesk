@@ -116,6 +116,39 @@ pub struct Session {
     portal: Proxy<'static>,
     handle: OwnedObjectPath,
     device: u32,
+    granted: u32,
+}
+
+#[derive(Debug, Clone, Copy, clap::ValueEnum, serde::Deserialize, rmcp::schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+#[serde(rename_all = "lowercase")]
+pub enum Devices {
+    Keyboard,
+    Pointer,
+    Both,
+    Close,
+}
+
+pub async fn configure(slot: &mut Option<Session>, devices: Devices) -> Result<Value> {
+    let device = match devices {
+        Devices::Keyboard => 1,
+        Devices::Pointer => 2,
+        Devices::Both => 3,
+        Devices::Close => {
+            // Dedicated portal connections have no other users. Disconnecting ends the grant.
+            slot.take();
+            return Ok(json!({"open":false}));
+        }
+    };
+    check_unlocked().await?;
+    let session = match slot.take() {
+        Some(s) if s.device == device => s,
+        _ => Session::start(device).await?,
+    };
+    check_unlocked().await?;
+    let answer = json!({"open":true,"requested":device,"granted":session.granted});
+    *slot = Some(session);
+    Ok(answer)
 }
 
 async fn request(
@@ -214,6 +247,7 @@ impl Session {
             portal,
             handle,
             device,
+            granted,
         })
     }
 
@@ -352,7 +386,7 @@ pub async fn send(slot: &mut Option<Session>, cmd: Command) -> Result<Value> {
     let plan = plan::Plan::build(cmd)?;
     check_unlocked().await?;
     let session = match slot.take() {
-        Some(s) if s.device == plan.device => s,
+        Some(s) if s.device & plan.device == plan.device => s,
         _ => Session::start(plan.device).await?,
     };
     check_unlocked().await?;

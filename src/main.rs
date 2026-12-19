@@ -176,6 +176,11 @@ enum Command {
     Focus { id: String },
     /// Replace the contents of an editable non-password field.
     Text { id: String, value: String },
+    /// Request devices without sending input, or release this process's session.
+    InputSession {
+        #[arg(value_enum)]
+        devices: input::Devices,
+    },
     /// Send a shortcut through the RemoteDesktop portal, e.g. ctrl+shift+s.
     Key { chord: String },
     /// Send up to 256 Unicode characters as keysyms to the focused surface.
@@ -283,6 +288,7 @@ impl Desktop {
         let physical = matches!(
             cmd,
             Key { .. }
+                | InputSession { .. }
                 | Screenshot {}
                 | Locate(_)
                 | Template { .. }
@@ -297,6 +303,9 @@ impl Desktop {
         timeout(Duration::from_secs(budget), async {
             match cmd {
                 Status {} => Ok(input::status().await),
+                InputSession { devices } => {
+                    input::configure(writer.as_deref_mut().ok_or("read_only")?, devices).await
+                }
                 Screenshot {} => Ok(json!({"path": input::screenshot().await?})),
                 Template { name, path } => self.templates.store(name, path).await,
                 Locate(query) => {

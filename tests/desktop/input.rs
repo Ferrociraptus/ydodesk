@@ -279,7 +279,6 @@ async fn portal_grants_and_order() {
             "button:272:1",
             "move:2:4",
             "button:272:0",
-            "select:2",
             "button:274:1",
             "move:-4:1",
             "move:-4:1",
@@ -289,6 +288,31 @@ async fn portal_grants_and_order() {
             "button:272:1",
             "button:272:0",
             "scroll:1:1"
+        ]
+    );
+    portal.log.lock().unwrap().clear();
+    let rows = bus.pipe(
+        &["batch", "--control"],
+        r#"{"cmd":"input-session","devices":"both"}
+{"cmd":"input-session","devices":"both"}
+{"cmd":"key","chord":"a"}
+{"cmd":"move","dx":3,"dy":4}
+{"cmd":"input-session","devices":"close"}
+{"cmd":"input-session","devices":"keyboard"}
+{"cmd":"input-session","devices":"pointer"}"#,
+    );
+    assert_eq!(rows.len(), 7, "{rows:?}");
+    assert_eq!(
+        rows[0],
+        serde_json::json!({"open":true,"requested":3,"granted":3})
+    );
+    assert_eq!(rows[4]["open"], false);
+    assert_eq!(rows[5]["requested"], 1);
+    assert_eq!(rows[6]["requested"], 2);
+    assert_eq!(
+        *portal.log.lock().unwrap(),
+        [
+            "select:3", "key:97:1", "key:97:0", "move:3:4", "select:1", "select:2"
         ]
     );
     portal.log.lock().unwrap().clear();
