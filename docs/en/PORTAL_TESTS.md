@@ -14,9 +14,10 @@
 
 **Isolation and access.** Run only as a regular user with trusted binaries. The explicit test flag allows the runner to operate the virtual portal dialogs, including via AT-SPI. The runner creates a private home, Wayland socket, runtime directory and D-Bus session. It clears inherited variables and checks the requesting process before dialog actions. These tests use real accessibility, lock and portal services. The [separate window tests](WINDOWS.md) use a lock fixture. Never point test clients at a live user session or install these portal configurations on the host.
 
-- The lab uses one unscaled output and a fullscreen window at the origin. It checks active PID, window ID and geometry before using centers from `find --compact --bounds`. KDE and GNOME verify absolute motion. On Sway, wev checks the logical pixels (103, 207) and (703, 411), a relative move, wheel events, Ctrl+A and Unicode input. These coordinates cannot be reused on another layout.
+- The KCalc test uses one unscaled output and a fullscreen window at the origin. It checks active PID, window ID and geometry before using centers from `find --compact --bounds`. KDE and GNOME verify absolute motion. On Sway, wev checks the logical pixels (103, 207) and (703, 411), a relative move, wheel events, Ctrl+A and Unicode input. These coordinates cannot be reused on another layout.
 - GNOME uses the project's extension inside the container for window state and user mode when no saver reports lock state. It initializes virtual devices before starting Qt. The capture UI uses [GNOME 48 shortcuts](https://github.com/GNOME/gnome-shell/blob/gnome-48/js/ui/screenshot.js) for full screen and confirmation.
 - Sway exposes [wlr-screencopy](https://wayland.app/protocols/wlr-screencopy-unstable-v1). The container excludes KWin, GNOME Shell, grim and slurp. The runner compares every regional pixel against the full frame crop, checks mode 0600 and matches a 32 × 32 template in memory without a new PNG. The wev client verifies absolute dragging. After swaylock confirms a lock, keyboard, mouse and capture must fail.
+- After the KCalc check, the same Sway session adds a second virtual output. The first runs at 1280 × 720 and 125%, logically 1024 × 576 at (−1024, 64). The second runs at 1440 × 900 and 150%, logically 960 × 600 at (0, −32). The existing input session picks up the new layout. On each output fullscreen wev checks five points within 0.01 logical units of the pixel center, including a seam crossing. Then swaybg displays a test pattern. Three regional captures per output must match the corresponding full frame crops byte for byte. Negative checks cover a gap, ambiguous output selection and a rectangle beyond the edge. See [coordinate examples](AUTOMATION.md).
 
 ## Fedora KDE
 
@@ -65,7 +66,7 @@ podman run -d --name "$box" docker.io/library/debian:trixie-slim sleep 5400
 podman exec "$box" apt-get update
 podman exec -e DEBIAN_FRONTEND=noninteractive "$box" apt-get install -y --no-install-recommends \
   sway swaylock dbus-daemon dbus-x11 dbus-system-bus-common systemd libgl1-mesa-dri \
-  libglib2.0-bin fonts-dejavu-core python3-pil at-spi2-core kcalc qt6-wayland procps wev
+  libglib2.0-bin fonts-dejavu-core python3-pil at-spi2-core kcalc qt6-wayland procps wev swaybg
 podman exec "$box" useradd -m tester
 podman exec "$box" mkdir -p /run/dbus
 podman exec "$box" dbus-uuidgen --ensure=/etc/machine-id

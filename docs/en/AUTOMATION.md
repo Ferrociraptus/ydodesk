@@ -132,6 +132,20 @@ YDODESK_CAPTURE=wayland ydodesk batch --control
 
 Direct mode has no prompt and needs no portal, PipeWire, grim or slurp. It is independent of `YDODESK_INPUT`. The default is `YDODESK_CAPTURE=portal`. There is no automatic fallback. The client binds protocol versions 1–2 and accepts 32-bit wl_shm XRGB, ARGB, XBGR and ABGR. Limits are 8192 pixels per side, 192 MiB including row padding and eight seconds to acquire a frame.
 
+### Monitors with different scales
+
+Inspect the layout with `outputs` first. In the [Sway test](PORTAL_TESTS.md), HEADLESS-1 starts at (−1024, 64) at 125% and HEADLESS-2 at (0, −32) at 150%. Both moves below target local point (121, 213) on the respective monitor. Add `logical_position` for `move --absolute`. Keep the local coordinates for `screenshot --region`. Check the rectangle against `logical_size`.
+
+```sh
+ydodesk outputs
+YDODESK_INPUT=wayland ydodesk move -903 277 --absolute
+YDODESK_CAPTURE=wayland ydodesk screenshot --output HEADLESS-1 --region 121,213,109,71
+YDODESK_INPUT=wayland ydodesk move 121 181 --absolute
+YDODESK_CAPTURE=wayland ydodesk screenshot --output HEADLESS-2 --region 121,213,109,71
+```
+
+Both outputs report integer `scale=2` here. On wlroots 0.18.2 the same 109 × 71 logical rectangle yields PNGs of 136 × 88 and 163 × 106 pixels respectively. The compositor truncates each scaled coordinate and dimension independently. Use the actual dimensions in the response. Substitute your own names and positions.
+
 ### Request a portal capture
 
 ```sh

@@ -212,7 +212,7 @@ Choose `keyboard` (1), `pointer` (2) or `both` (3). A successful response such a
 ydodesk outputs
 ```
 
-The `outputs` array reports available `name`, current mode `pixels`, integer `scale` and `refresh_mhz` in millihertz. A value of 60000 means 60 Hz. Do not infer fractional scale or global coordinates. The `ext_foreign_toplevel_list` flag reports whether this extension is advertised. The `windows` command uses AT-SPI regardless of this flag.
+The `outputs` array reports available `name`, current mode `pixels`, integer `scale` and `refresh_mhz` in millihertz. A value of 60000 means 60 Hz. When [xdg-output](https://wayland.app/protocols/xdg-output-unstable-v1) supplies `logical_position` and `logical_size`, use these for desktop geometry. The origin may be negative. The integer `scale` is insufficient to reconstruct fractional layouts. The `ext_foreign_toplevel_list` flag reports whether this extension is advertised. The `windows` command uses AT-SPI regardless of this flag.
 
 If no suitable AT-SPI action exists, verify focus and pointer location first. The portal may display a permission dialog. Stop if the user cancels. Commands affect the current global input target and have no PID binding.
 

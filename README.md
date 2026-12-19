@@ -59,7 +59,7 @@ Use `ydodesk COMMAND --help` for arguments. `ydodesk --skill` prints the [embedd
 
 The [tool comparison](docs/en/ALTERNATIVES.md) explains when to wait for a new widget, resolve a table cell directly or open an input session before setting focus.
 
-On wlroots, `ydodesk outputs` reports `wayland_capture.screencopy`. With a nonzero version and a verified unlocked session, use `YDODESK_CAPTURE=wayland ydodesk screenshot --region 20,30,640,480` to save a private PNG without a portal, grim or slurp. For multiple outputs add `--output NAME`. Omit `--region` to capture the whole output. The default backend remains the portal.
+On wlroots, `ydodesk outputs` reports `wayland_capture.screencopy`. With a nonzero version and a verified unlocked session, use `YDODESK_CAPTURE=wayland ydodesk screenshot --region 20,30,640,480` to save a private PNG without a portal, grim or slurp. For multiple outputs add `--output NAME`. On mixed-scale desktops, `outputs` exposes `logical_position` and `logical_size` via xdg-output. Absolute pointer positions are global. Screenshot regions are local to the selected output. Omit `--region` to capture the whole output. The default backend remains the portal.
 
 See [advanced automation](docs/en/AUTOMATION.md) for kdotool compatibility, timed drags, paired key and button events, and optional template matching. Only `screenshot` and `locate --screen` request screen capture. The portal may save a file. The optional local command `kde-compat -- ...` delegates to an installed kdotool and is excluded from MCP and JSON Lines.
 

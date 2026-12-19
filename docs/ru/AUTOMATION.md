@@ -132,6 +132,20 @@ YDODESK_CAPTURE=wayland ydodesk batch --control
 
 Прямой режим не вызывает диалог и не требует портала, PipeWire, grim или slurp. Он независим от `YDODESK_INPUT`. По умолчанию используется `YDODESK_CAPTURE=portal`. Автоматического переключения нет. Клиент использует версии 1–2 протокола и 32-битные форматы wl_shm XRGB, ARGB, XBGR и ABGR. Ограничения кадра — 8192 пикселя по каждой стороне, 192 МиБ с учётом шага строки и 8 секунд на получение.
 
+### Мониторы с разным масштабом
+
+Сначала проверьте раскладку через `outputs`. В [тесте Sway](PORTAL_TESTS.md) монитор HEADLESS-1 имеет начало (−1024, 64) и масштаб 125%, HEADLESS-2 — (0, −32) и 150%. Обе команды перемещения ниже ставят курсор в локальную точку (121, 213) своего экрана. Для `move --absolute` прибавьте к ней `logical_position`, для `screenshot --region` оставьте её без изменений. Убедитесь, что область помещается в `logical_size`.
+
+```sh
+ydodesk outputs
+YDODESK_INPUT=wayland ydodesk move -903 277 --absolute
+YDODESK_CAPTURE=wayland ydodesk screenshot --output HEADLESS-1 --region 121,213,109,71
+YDODESK_INPUT=wayland ydodesk move 121 181 --absolute
+YDODESK_CAPTURE=wayland ydodesk screenshot --output HEADLESS-2 --region 121,213,109,71
+```
+
+В этой раскладке оба выхода сообщают целочисленный `scale=2`. В wlroots 0.18.2 одна и та же область 109 × 71 даёт PNG 136 × 88 и 163 × 106 пикселей соответственно. Композитор отбрасывает дробную часть у каждой координаты и размера отдельно. Используйте размеры из ответа. Для своего сеанса замените имена и позиции.
+
 ### Запрос снимка через портал
 
 ```sh
