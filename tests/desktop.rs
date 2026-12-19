@@ -7,6 +7,8 @@ mod display;
 mod input;
 #[path = "desktop/services.rs"]
 mod services;
+#[path = "desktop/vision.rs"]
+mod vision;
 
 use common::{Bus, binary, screen};
 use serde_json::{Value, json};
@@ -140,6 +142,8 @@ fn check_mcp(target: Option<(&Bus, &str)>) {
     ).unwrap();
     assert_eq!(next()["result"]["structuredContent"]["error"], "read_only");
     for command in [
+        json!({"cmd":"screenshot"}),
+        json!({"cmd":"locate","template":"icon.png","screen":true}),
         json!({"cmd":"gesture","sequence":[{"key":"c"}]}),
         json!({"cmd":"drag","dx":5,"dy":2}),
         json!({"cmd":"window-state","id":"fake","add":["above"]}),

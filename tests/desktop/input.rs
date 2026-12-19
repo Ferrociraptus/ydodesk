@@ -64,13 +64,13 @@ async fn discover_screen_savers_without_desktop_environment_variables() {
 }
 
 #[derive(Clone, Default)]
-struct Portal {
+pub(super) struct Portal {
     log: Arc<Mutex<Vec<String>>>,
     denied: bool,
 }
 
 impl Portal {
-    async fn respond(
+    pub(super) async fn respond(
         &self,
         bus: &Connection,
         header: Header<'_>,
@@ -369,7 +369,7 @@ async fn portal_grants_and_order() {
     );
 }
 
-struct Cursor;
+pub(super) struct Cursor;
 
 #[zbus::interface(name = "org.ydodesk.Windows")]
 impl Cursor {

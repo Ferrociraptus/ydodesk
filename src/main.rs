@@ -2,6 +2,7 @@ mod accessibility;
 mod display;
 mod input;
 mod services;
+mod vision;
 mod wm;
 
 use std::io::{self, BufRead};
@@ -23,7 +24,7 @@ type Result<T, E = &'static str> = std::result::Result<T, E>;
 #[derive(Parser)]
 #[command(
     version,
-    about = "Linux desktop metadata and control. JSON output, no screenshots.",
+    about = "Linux desktop metadata and control. JSON output. Screen capture is opt-in.",
     arg_required_else_help = true
 )]
 struct Cli {
@@ -192,6 +193,12 @@ enum Command {
         #[serde(default)]
         horizontal: bool,
     },
+    /// Ask the Screenshot portal to save an image and return the local path.
+    Screenshot {},
+    /// Remember a named PNG or JPEG template for this process.
+    Template { name: String, path: String },
+    /// Find a template in an image or an explicitly requested portal capture.
+    Locate(vision::Locate),
     /// Run JSON Lines commands on stdin and stop on the first error.
     #[serde(skip)]
     Batch {
@@ -217,6 +224,7 @@ struct Request {
 struct Desktop {
     access: OnceCell<atspi_connection::AccessibilityConnection>,
     writes: Mutex<Option<input::Session>>,
+    templates: vision::Templates,
     readers: Semaphore,
 }
 
@@ -257,6 +265,9 @@ impl Desktop {
         let physical = matches!(
             cmd,
             Key { .. }
+                | Screenshot {}
+                | Locate(_)
+                | Template { .. }
                 | Move(_)
                 | Drag { .. }
                 | Gesture { .. }
@@ -268,6 +279,13 @@ impl Desktop {
         timeout(Duration::from_secs(budget), async {
             match cmd {
                 Status {} => Ok(input::status().await),
+                Screenshot {} => Ok(json!({"path": input::screenshot().await?})),
+                Template { name, path } => self.templates.store(name, path).await,
+                Locate(query) => {
+                    self.templates
+                        .locate(query, writer.as_deref_mut().ok_or("read_only")?)
+                        .await
+                }
                 Toplevels { .. }
                 | Window { .. }
                 | WindowSearch(_)
@@ -356,6 +374,7 @@ async fn run() -> Result<()> {
     let desktop = Desktop {
         access: OnceCell::new(),
         writes: Mutex::new(None),
+        templates: vision::Templates::default(),
         readers: Semaphore::new(4),
     };
     match args.command.ok_or("missing_command")? {

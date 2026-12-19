@@ -134,6 +134,10 @@ async fn request(
         .map_err(|_| "portal_unavailable")?;
     let mut options = Options::from([("handle_token", Variant::from(token.as_str()))]);
     let result: OwnedObjectPath = match handle {
+        None if method == "Screenshot" => {
+            options.insert("interactive", Variant::from(true));
+            portal.call(method, &("", options)).await
+        }
         None => {
             options.insert("session_handle_token", Variant::from(token.as_str()));
             portal.call(method, &(options,)).await
@@ -154,6 +158,26 @@ async fn request(
         return Err("permission_denied");
     }
     Ok(reply)
+}
+
+pub async fn screenshot() -> Result<String> {
+    check_unlocked().await?;
+    let bus = Connection::session().await.map_err(|_| "no_session_bus")?;
+    let portal = Proxy::new(&bus, SERVICE, PATH, "org.freedesktop.portal.Screenshot")
+        .await
+        .map_err(|_| "portal_unavailable")?;
+    let mut reply = request(&portal, "Screenshot", None, 0).await?;
+    check_unlocked().await?;
+    let uri =
+        String::try_from(reply.remove("uri").ok_or("portal_reply")?).map_err(|_| "portal_reply")?;
+    let local = uri
+        .strip_prefix("file://")
+        .filter(|p| p.starts_with('/') && !p.contains(['?', '#']))
+        .ok_or("unsupported_uri")?;
+    Ok(percent_encoding::percent_decode_str(local)
+        .decode_utf8()
+        .map_err(|_| "unsupported_uri")?
+        .into_owned())
 }
 
 impl Session {

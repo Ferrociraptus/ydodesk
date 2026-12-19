@@ -1,0 +1,294 @@
+//! Optional, explicit image matching. No screen access from metadata queries.
+use crate::{Command, Result, input};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use image::{ImageReader, RgbImage};
+use rayon::prelude::*;
+use rmcp::schemars::{self, JsonSchema};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    io::{Cursor, Read},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+#[derive(Debug, clap::Args, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Locate {
+    /// PNG/JPEG path, base64 image data URI or @name.
+    template: String,
+    /// Search this file or data URI. Choose exactly one of --source and --screen.
+    #[arg(long)]
+    source: Option<String>,
+    /// Request one interactive portal capture.
+    #[arg(long)]
+    #[serde(default)]
+    screen: bool,
+    /// Maximum interactive captures for --screen, stopping on a match (1 to 3).
+    #[arg(long)]
+    captures: Option<u8>,
+    /// Restrict search to X,Y,WIDTH,HEIGHT in source pixels.
+    #[arg(long)]
+    region: Option<String>,
+    /// Minimum RGB similarity, from 0 to 1. Default is exact.
+    #[arg(long)]
+    threshold: Option<f64>,
+    /// Number of matches to return, 1 to 32. Default 8.
+    #[arg(long)]
+    limit: Option<usize>,
+    /// Retry a changing source file for up to 5000 ms.
+    #[arg(long)]
+    timeout_ms: Option<u64>,
+    /// Move to the center of a unique match. Supply scale and both origins.
+    #[arg(long)]
+    #[serde(default)]
+    move_to: bool,
+    #[arg(long)]
+    scale: Option<f64>,
+    #[arg(long, allow_negative_numbers = true)]
+    origin_x: Option<i32>,
+    #[arg(long, allow_negative_numbers = true)]
+    origin_y: Option<i32>,
+}
+
+#[derive(Default)]
+pub struct Templates(Mutex<HashMap<String, Arc<RgbImage>>>);
+
+fn decode(path: &str, side: u32) -> Result<RgbImage> {
+    const MAX: u64 = 32 * 1024 * 1024;
+    let bytes = if let Some(raw) = path
+        .strip_prefix("data:image/png;base64,")
+        .or_else(|| path.strip_prefix("data:image/jpeg;base64,"))
+    {
+        if raw.len() > MAX as usize {
+            return Err("image_too_large");
+        }
+        STANDARD.decode(raw).map_err(|_| "invalid_image")?
+    } else {
+        let meta = std::fs::metadata(path).map_err(|_| "image_unavailable")?;
+        if !meta.is_file() || meta.len() > MAX {
+            return Err("invalid_image");
+        }
+        let mut bytes = Vec::new();
+        std::fs::File::open(path)
+            .and_then(|f| f.take(MAX + 1).read_to_end(&mut bytes))
+            .map_err(|_| "image_unavailable")?;
+        if bytes.len() as u64 > MAX {
+            return Err("image_too_large");
+        }
+        bytes
+    };
+    let mut reader = ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|_| "invalid_image")?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(side);
+    limits.max_image_height = Some(side);
+    limits.max_alloc = Some(192 * 1024 * 1024);
+    reader.limits(limits);
+    Ok(reader.decode().map_err(|_| "invalid_image")?.into_rgb8())
+}
+
+fn region(spec: Option<&str>, w: u32, h: u32) -> Result<[u32; 4]> {
+    let Some(s) = spec else {
+        return Ok([0, 0, w, h]);
+    };
+    let [x, y, a, b]: [u32; 4] = s
+        .split(',')
+        .map(str::parse::<u32>)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| "invalid_region")?
+        .try_into()
+        .map_err(|_| "invalid_region")?;
+    if a == 0 || b == 0 || x.saturating_add(a) > w || y.saturating_add(b) > h {
+        return Err("invalid_region");
+    }
+    Ok([x, y, a, b])
+}
+
+type Hit = (u64, u32, u32);
+
+fn scan(
+    src: &RgbImage,
+    pattern: &RgbImage,
+    area: [u32; 4],
+    threshold: f64,
+    limit: usize,
+) -> Result<Vec<Hit>> {
+    let [left, top, width, height] = area;
+    let (w, h) = pattern.dimensions();
+    if w > width || h > height {
+        return Ok(Vec::new());
+    }
+    let stride = src.width() as usize * 3;
+    let len = w as usize * 3;
+    let max = ((1.0 - threshold) * pattern.as_raw().len() as f64 * 255.0 + 1e-8) as u64;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    // Keep only the best limit + 1 in each row. The extra match prevents ambiguous moves.
+    let rows = (top..=top + height - h)
+        .into_par_iter()
+        .map(|y| {
+            let mut hits = Vec::new();
+            'position: for x in left..=left + width - w {
+                let start = y as usize * stride + x as usize * 3;
+                let mut error = 0;
+                for (i, row) in pattern.as_raw().chunks_exact(len).enumerate() {
+                    if ((i == 0 && (x - left) % 256 == 0) || (i > 0 && i % 64 == 0))
+                        && Instant::now() >= deadline
+                    {
+                        return Err("search_budget_exceeded");
+                    }
+                    let offset = start + i * stride;
+                    let sample = &src.as_raw()[offset..offset + len];
+                    if max == 0 {
+                        if row != sample {
+                            continue 'position;
+                        }
+                    } else {
+                        for (a, b) in row.iter().zip(sample) {
+                            error += u64::from(a.abs_diff(*b));
+                            if error > max {
+                                continue 'position;
+                            }
+                        }
+                    }
+                }
+                hits.push((error, y, x));
+                if hits.len() > limit {
+                    hits.sort_unstable();
+                    hits.truncate(limit + 1);
+                    if hits[limit].0 == 0 {
+                        break;
+                    }
+                }
+            }
+            Ok(hits)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let mut hits: Vec<_> = rows.into_iter().flatten().collect();
+    hits.sort_unstable();
+    hits.truncate(limit + 1);
+    Ok(hits)
+}
+
+impl Templates {
+    async fn load(&self, path: String) -> Result<Arc<RgbImage>> {
+        if let Some(name) = path.strip_prefix('@') {
+            return self
+                .0
+                .lock()
+                .map_err(|_| "unavailable")?
+                .get(name)
+                .cloned()
+                .ok_or("unknown_template");
+        }
+        tokio::task::spawn_blocking(move || decode(&path, 1024).map(Arc::new))
+            .await
+            .map_err(|_| "invalid_image")?
+    }
+
+    pub async fn store(&self, name: String, path: String) -> Result<Value> {
+        if name.is_empty()
+            || name.len() > 64
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+        {
+            return Err("invalid_name");
+        }
+        let image = self.load(path).await?;
+        let mut map = self.0.lock().map_err(|_| "unavailable")?;
+        if map.len() >= 8 && !map.contains_key(&name) {
+            return Err("template_limit");
+        }
+        let reply = json!({"name":name,"width":image.width(),"height":image.height()});
+        map.insert(name, image);
+        Ok(reply)
+    }
+
+    pub async fn locate(&self, q: Locate, slot: &mut Option<input::Session>) -> Result<Value> {
+        let limit = q.limit.unwrap_or(8);
+        let threshold = q.threshold.unwrap_or(1.0);
+        let ms = q.timeout_ms.unwrap_or(0);
+        let captures = q.captures.unwrap_or(1);
+        if q.source.is_some() == q.screen
+            || (q.captures.is_some() && !q.screen)
+            || !(1..=3).contains(&captures)
+            || !(1..=32).contains(&limit)
+            || !(0.0..=1.0).contains(&threshold)
+            || ms > 5000
+            || (ms > 0 && (q.screen || q.source.as_ref().is_some_and(|s| s.starts_with("data:"))))
+        {
+            return Err("invalid_search");
+        }
+        let mapping = match (q.move_to, q.scale, q.origin_x, q.origin_y) {
+            (true, Some(s), Some(x), Some(y)) if (0.1..=16.0).contains(&s) => Some((s, x, y)),
+            (false, None, None, None) => None,
+            _ => return Err("invalid_mapping"),
+        };
+        region(q.region.as_deref(), 8192, 8192)?;
+        let pattern = self.load(q.template).await?;
+        let mut paths = Vec::new();
+        let deadline = Instant::now() + Duration::from_millis(ms);
+        let hits = loop {
+            let src = if let Some(source) = &q.source {
+                source.clone()
+            } else {
+                let path = input::screenshot().await?;
+                paths.push(path.clone());
+                path
+            };
+            let (t, spec) = (pattern.clone(), q.region.clone());
+            let found = tokio::task::spawn_blocking(move || {
+                let image = decode(&src, 8192)?;
+                let area = region(spec.as_deref(), image.width(), image.height())?;
+                scan(&image, &t, area, threshold, limit)
+            })
+            .await
+            .map_err(|_| "invalid_image")??;
+            if !found.is_empty()
+                || (q.screen && paths.len() >= usize::from(captures))
+                || (!q.screen && Instant::now() >= deadline)
+            {
+                break found;
+            }
+            if q.screen {
+                continue;
+            }
+            tokio::time::sleep(
+                Duration::from_millis(100).min(deadline.saturating_duration_since(Instant::now())),
+            )
+            .await;
+        };
+        let (w, h) = pattern.dimensions();
+        let matches = hits
+            .iter()
+            .take(limit)
+            .map(|&(error, y, x)| {
+                let score = 1.0 - error as f64 / (pattern.as_raw().len() as f64 * 255.0);
+                json!({"x":x,"y":y,"center":[x+w/2,y+h/2],"score":score})
+            })
+            .collect::<Vec<_>>();
+        let mut reply =
+            json!({"width":w,"height":h,"matches":matches,"truncated":hits.len()>limit});
+        if q.screen {
+            reply["paths"] = json!(paths);
+        }
+        if let Some((scale, ox, oy)) = mapping {
+            let &[(_, y, x)] = hits.as_slice() else {
+                return Err("unique_match_required");
+            };
+            let pos =
+                |n: u32, origin: i32| origin.saturating_add((n as f64 / scale).round() as i32);
+            let motion = input::Motion {
+                dx: pos(x + w / 2, ox),
+                dy: pos(y + h / 2, oy),
+                duration_ms: None,
+                absolute: true,
+            };
+            reply["motion"] = input::send(slot, Command::Move(motion)).await?;
+        }
+        Ok(reply)
+    }
+}
