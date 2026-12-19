@@ -1,0 +1,113 @@
+//! Sway IPC. Only validated numeric IDs can enter command strings.
+use super::{Request, Result, Value, json};
+use std::path::Path;
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::UnixStream,
+};
+
+async fn ipc(path: &Path, kind: u32, body: &str) -> Result<Value> {
+    let mut socket = UnixStream::connect(path)
+        .await
+        .map_err(|_| "backend_unavailable")?;
+    let error = if kind == 0 {
+        "outcome_unknown"
+    } else {
+        "invalid_reply"
+    };
+    let mut request = b"i3-ipc".to_vec();
+    request.extend((body.len() as u32).to_ne_bytes());
+    request.extend(kind.to_ne_bytes());
+    request.extend(body.as_bytes());
+    socket.write_all(&request).await.map_err(|_| error)?;
+    let mut header = [0; 14];
+    socket.read_exact(&mut header).await.map_err(|_| error)?;
+    let size = u32::from_ne_bytes(header[6..10].try_into().unwrap()) as usize;
+    if &header[..6] != b"i3-ipc" || header[10..] != kind.to_ne_bytes() || size > 16 * 1024 * 1024 {
+        return Err(error);
+    }
+    let mut data = vec![0; size];
+    socket.read_exact(&mut data).await.map_err(|_| error)?;
+    serde_json::from_slice(&data).map_err(|_| error)
+}
+
+fn collect(node: &Value, mut workspace: Option<i64>, titles: bool, rows: &mut Vec<Value>) {
+    if node["type"] == "workspace" {
+        workspace = node["num"].as_i64();
+    }
+    if node["pid"].is_number()
+        && let Some(id) = node["id"].as_u64()
+    {
+        let mut item = json!({"id":id.to_string(),"workspace":workspace,"pid":node["pid"],
+            "app_id":node["app_id"].as_str().or(node["window_properties"]["class"].as_str()),
+            "active":node["focused"], "fullscreen":node["fullscreen_mode"].as_u64().unwrap_or(0)>0,
+            "actions":["focus","fullscreen","unfullscreen","move","close"]});
+        if titles {
+            item["title"] = json!(
+                node["name"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .chars()
+                    .take(160)
+                    .collect::<String>()
+            );
+        }
+        rows.push(item);
+    }
+    for key in ["nodes", "floating_nodes"] {
+        if let Some(children) = node[key].as_array() {
+            for child in children {
+                collect(child, workspace, titles, rows);
+            }
+        }
+    }
+}
+
+pub(super) async fn call(path: &Path, req: &Request) -> Result<Value> {
+    let n = req.number;
+    if n > i32::MAX as u32 {
+        return Err("invalid_workspace");
+    }
+    let command = match req.op {
+        "spaces" => {
+            let data = ipc(path, 1, "").await?;
+            let items = data.as_array().ok_or("invalid_reply")?;
+            let numbers: Vec<_> = items
+                .iter()
+                .map(|v| v["num"].as_i64().filter(|n| *n > 0))
+                .collect();
+            let current = items
+                .iter()
+                .position(|v| v["focused"] == true)
+                .and_then(|i| numbers[i]);
+            return Ok(json!({"count":items.len(),"current":current,"numbers":numbers}));
+        }
+        "list" => {
+            let tree = ipc(path, 4, "").await?;
+            if tree["type"] != "root" {
+                return Err("invalid_reply");
+            }
+            let mut rows = Vec::new();
+            collect(&tree, None, req.titles, &mut rows);
+            return Ok(json!({"items":rows}));
+        }
+        "switch" => format!("workspace number {n}"),
+        op => {
+            let id = req.id.parse::<u64>().map_err(|_| "stale_id")?;
+            let action = match op {
+                "focus" => "focus".into(),
+                "fullscreen" => "fullscreen enable".into(),
+                "unfullscreen" => "fullscreen disable".into(),
+                "move" => format!("move container to workspace number {n}"),
+                "close" => "kill".into(),
+                _ => return Err("unsupported_action"),
+            };
+            format!("[con_id={id}] {action}")
+        }
+    };
+    let reply = ipc(path, 0, &command).await?;
+    if reply[0]["success"] != true {
+        return Err("action_rejected");
+    }
+    Ok(json!({}))
+}
