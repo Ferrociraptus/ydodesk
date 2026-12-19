@@ -75,7 +75,7 @@ ydodesk gesture '[{"down":"shift"},{"key":"right"},{"up":"shift"}]'
 {"cmd":"scroll","steps":2,"horizontal":true}
 ```
 
-- [RemoteDesktop](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.RemoteDesktop.html) grants keyboard and pointer independently. Focus can change during consent. `type` sends 1–256 characters as keysyms. Layout and Unicode support vary. Prefer `text ID VALUE` for an editable field and keep secrets out of arguments.
+- [RemoteDesktop](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.RemoteDesktop.html) grants keyboard and pointer independently. Request `input-session both` in a controlled batch or MCP process before targeting a window when you will use both devices. Recheck focus after consent. End access with `input-session close` in that process. `type` sends 1–256 characters as keysyms. Layout and Unicode support vary. Prefer `text ID VALUE` for an editable field and keep secrets out of arguments.
 - A gesture has up to 128 steps. Pair every `down` with `up` and every `button-down` with `button-up` within the same request. Use `key` for a complete chord, `move` for relative offsets and `wait` for milliseconds. Total waits are limited to 5000 ms. Invalid sequences fail before input. On a dispatch failure the client attempts reverse release.
 - Click 1–4 times with `left`, `middle` or `right`. Positive scroll goes down or right, negative goes up or left. Move and drag duration is 0–5000 ms. Travel uses smooth acceleration and deceleration. With `--absolute`, X and Y are a destination. The client measures the cursor, sends relative motion and checks the final position. This needs KWin or the GNOME bridge. Acceleration or constraints can prevent an exact result. `sent` alone confirms portal delivery. Verify application effects separately.
 
@@ -126,5 +126,7 @@ ydodesk locate icon.png --source frame.png --move-to --origin-x -1600 --origin-y
 Use this example only when the image represents an unrotated output with logical origin (−1600, 0) and two pixels per logical unit. Supply the actual origin and scale (0.1–16). ydodesk divides the match center by scale, rounds and adds the origin. Zero or multiple matches return `unique_match_required` even with `--limit 1`. No click follows. Never reuse a stale frame or infer a single scale for a mixed-DPI screen.
 
 ## Verification
+
+The [real portal tests](PORTAL_TESTS.md) use the keyboard and pointer in KCalc, verify each result through AT-SPI and check a separate PNG.
 
 The [isolated tests](WINDOWS.md) exercise real compositors. The Sway test enables floating and disables terminal cell rounding for the test window. The [input](../../tests/desktop/input.rs) and [image](../../tests/desktop/vision.rs) tests use private D-Bus fixtures and synthetic PNGs. They verify portal messages, failed input cleanup, repeated captures, matching, mapping and ambiguity. They do not establish that a specific desktop portal will present a prompt or deliver every keysym.

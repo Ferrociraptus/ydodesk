@@ -102,7 +102,7 @@ Disable access with `gnome-extensions disable ydodesk@local`. The manifest lists
 - `gnome_extension_required` means the bridge is absent. `script_unavailable` means KWin could not load its temporary script. Check local policy and the installed compositor version.
 - `backend_unavailable`, `windows_unavailable` and `workspaces_unavailable` indicate missing services, sockets or protocols. Check the session and selected provider. `invalid_backend` indicates an invalid override.
 - `stale_id`, `ambiguous_window`, `ambiguous_workspace` and `unsupported_action` require a new observation or a different supported operation. Never substitute a similar title.
-- All changes need an unlocked session confirmed through a supported ScreenSaver service. Minimal wlroots sessions may lack one. In that case `lock_state_unknown` blocks writes. The test fixture below is for disposable sessions only.
+- All changes need an unlocked session confirmed through a supported ScreenSaver service or, when no saver reports state, the GNOME extension in user mode. See the [real portal lab](PORTAL_TESTS.md). Minimal wlroots sessions may lack one. In that case `lock_state_unknown` blocks writes. The test fixture below is for disposable sessions only.
 
 ## Reproduce the isolated tests
 
