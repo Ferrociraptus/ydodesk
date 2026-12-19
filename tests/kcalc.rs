@@ -132,6 +132,63 @@ fn two_plus_three() {
             .iter()
             .any(|a| a["pid"] == app)
     });
+    // The AT-SPI root can appear before the compositor maps the surface.
+    let mut window = Value::Null;
+    wait_for("KCalc window", || {
+        let listed = run(&["toplevels"]);
+        assert_eq!(listed["backend"], "kwin");
+        let Some(row) = listed["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["pid"] == app)
+        else {
+            return false;
+        };
+        window = row.clone();
+        true
+    });
+    assert!(window.get("title").is_none());
+    let wid = window["id"].as_str().unwrap();
+    for action in [
+        "minimize",
+        "restore",
+        "focus",
+        "maximize",
+        "unmaximize",
+        "fullscreen",
+        "unfullscreen",
+    ] {
+        assert_eq!(run(&["window", wid, action])["verified"], true);
+    }
+    if run(&["workspaces"])["count"] == 1 {
+        let added = private("busctl")
+            .args([
+                "--user",
+                "call",
+                "org.kde.KWin",
+                "/VirtualDesktopManager",
+                "org.kde.KWin.VirtualDesktopManager",
+                "createDesktop",
+                "us",
+                "1",
+                "Second",
+            ])
+            .status()
+            .unwrap();
+        assert!(added.success());
+    }
+    for number in ["2", "1"] {
+        assert_eq!(
+            run(&["window", wid, "move", "--workspace", number])["verified"],
+            true
+        );
+        assert_eq!(
+            run(&["workspace", number])["current"],
+            number.parse::<u32>().unwrap()
+        );
+    }
+    assert_eq!(run(&["window", wid, "focus"])["verified"], true);
     let field = run(&["find", &pid, "--role", "text", "--state", "editable"]);
     let fields = field["items"].as_array().unwrap();
     assert_eq!(fields.len(), 1);
@@ -189,4 +246,5 @@ fn two_plus_three() {
             );
         }
     }
+    assert_eq!(run(&["window", wid, "close"])["verified"], true);
 }
