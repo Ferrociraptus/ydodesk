@@ -21,11 +21,14 @@ pub struct Locate {
     /// Search this file or data URI. Choose exactly one of --source and --screen.
     #[arg(long)]
     source: Option<String>,
-    /// Request one interactive portal capture.
+    /// Request a capture with the selected backend.
     #[arg(long)]
     #[serde(default)]
     screen: bool,
-    /// Maximum interactive captures for --screen, stopping on a match (1 to 3).
+    /// Exact monitor name for native --screen searches.
+    #[arg(long)]
+    output: Option<String>,
+    /// Maximum captures for --screen, stopping on a match (1 to 3).
     #[arg(long)]
     captures: Option<u8>,
     /// Restrict search to X,Y,WIDTH,HEIGHT in source pixels.
@@ -90,7 +93,7 @@ fn decode(path: &str, side: u32) -> Result<RgbImage> {
     Ok(reader.decode().map_err(|_| "invalid_image")?.into_rgb8())
 }
 
-fn region(spec: Option<&str>, w: u32, h: u32) -> Result<[u32; 4]> {
+pub(crate) fn region(spec: Option<&str>, w: u32, h: u32) -> Result<[u32; 4]> {
     let Some(s) = spec else {
         return Ok([0, 0, w, h]);
     };
@@ -213,7 +216,7 @@ impl Templates {
         let ms = q.timeout_ms.unwrap_or(0);
         let captures = q.captures.unwrap_or(1);
         if q.source.is_some() == q.screen
-            || (q.captures.is_some() && !q.screen)
+            || ((q.captures.is_some() || q.output.is_some()) && !q.screen)
             || !(1..=3).contains(&captures)
             || !(1..=32).contains(&limit)
             || !(0.0..=1.0).contains(&threshold)
@@ -230,25 +233,40 @@ impl Templates {
         region(q.region.as_deref(), 8192, 8192)?;
         let pattern = self.load(q.template).await?;
         let mut paths = Vec::new();
+        let native = q.screen && crate::capture::native()?;
+        if !native && q.output.is_some() {
+            return Err("native_capture_required");
+        }
+        enum Source {
+            Frame(RgbImage),
+            File(String),
+        }
+        let mut attempts = 0;
         let deadline = Instant::now() + Duration::from_millis(ms);
         let hits = loop {
-            let src = if let Some(source) = &q.source {
-                source.clone()
+            attempts += 1;
+            let src = if native {
+                Source::Frame(crate::capture::image(q.output.as_deref(), None).await?)
+            } else if let Some(source) = &q.source {
+                Source::File(source.clone())
             } else {
                 let path = input::screenshot().await?;
                 paths.push(path.clone());
-                path
+                Source::File(path)
             };
             let (t, spec) = (pattern.clone(), q.region.clone());
             let found = tokio::task::spawn_blocking(move || {
-                let image = decode(&src, 8192)?;
+                let image = match src {
+                    Source::Frame(image) => image,
+                    Source::File(path) => decode(&path, 8192)?,
+                };
                 let area = region(spec.as_deref(), image.width(), image.height())?;
                 scan(&image, &t, area, threshold, limit)
             })
             .await
             .map_err(|_| "invalid_image")??;
             if !found.is_empty()
-                || (q.screen && paths.len() >= usize::from(captures))
+                || (q.screen && attempts >= usize::from(captures))
                 || (!q.screen && Instant::now() >= deadline)
             {
                 break found;

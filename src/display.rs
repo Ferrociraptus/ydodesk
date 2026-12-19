@@ -12,6 +12,7 @@ struct Display {
     keyboard: u32,
     pointer: u32,
     logical: u32,
+    screencopy: u32,
 }
 
 impl Dispatch<wl_registry::WlRegistry, ()> for Display {
@@ -39,6 +40,7 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Display {
                 "zwp_virtual_keyboard_manager_v1" => state.keyboard = version,
                 "zwlr_virtual_pointer_manager_v1" => state.pointer = version,
                 "zxdg_output_manager_v1" => state.logical = version,
+                "zwlr_screencopy_manager_v1" => state.screencopy = version,
                 _ => {}
             }
         }
@@ -83,6 +85,7 @@ pub fn outputs() -> Result<Value> {
     }
     Ok(
         json!({"outputs":state.outputs, "ext_foreign_toplevel_list":state.toplevel_list,
+        "wayland_capture":{"screencopy":state.screencopy},
         "wayland_input":{"virtual_keyboard":state.keyboard,"virtual_pointer":state.pointer,
         "xdg_output":state.logical}}),
     )

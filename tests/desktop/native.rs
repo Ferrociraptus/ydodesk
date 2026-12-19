@@ -45,7 +45,22 @@ macro_rules! globals {
         }
     )*}
 }
-globals!(WlSeat, WlOutput, Keys, Pointers, Outputs);
+globals!(WlSeat, Keys, Pointers, Outputs);
+impl GlobalDispatch<WlOutput, ()> for Fixture {
+    fn bind(
+        _: &mut Self,
+        _: &DisplayHandle,
+        _: &Client,
+        resource: New<WlOutput>,
+        _: &(),
+        init: &mut DataInit<'_, Self>,
+    ) {
+        let output = init.init(resource, ());
+        if output.version() >= 4 {
+            output.name("TEST-1".into());
+        }
+    }
+}
 macro_rules! handle {
     ($kind:ty, $s:ident,$req:ident,$init:ident,$body:block)=>{
         impl Dispatch<$kind,()> for Fixture {
@@ -59,6 +74,7 @@ handle!(Output, _s, _r, _init, {});
 handle!(Outputs, _s, r, init, {
     if let outputs::Request::GetXdgOutput { id, .. } = r {
         let output = init.init(id, ());
+        output.name("TEST-1".into());
         output.logical_position(-100, 20);
         output.logical_size(1920, 1080);
     }
@@ -103,6 +119,9 @@ handle!(pointer::ZwlrVirtualPointerV1, s, r, _init, {
         _ => return,
     })
 });
+
+#[path = "capture.rs"]
+mod capture;
 
 struct Saver(Arc<AtomicBool>);
 #[zbus::interface(name = "org.freedesktop.ScreenSaver")]

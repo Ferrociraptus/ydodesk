@@ -1,4 +1,5 @@
 mod accessibility;
+mod capture;
 mod display;
 mod input;
 mod services;
@@ -221,11 +222,18 @@ enum Command {
         #[serde(default)]
         horizontal: bool,
     },
-    /// Ask the Screenshot portal to save an image and return the local path.
-    Screenshot {},
+    /// Save a screenshot. Set YDODESK_CAPTURE=wayland for native wlroots capture.
+    Screenshot {
+        /// Exact output name from outputs. Required for multiple native displays.
+        #[arg(long)]
+        output: Option<String>,
+        /// Native capture in output-local logical units X,Y,WIDTH,HEIGHT.
+        #[arg(long)]
+        region: Option<String>,
+    },
     /// Remember a named PNG or JPEG template for this process.
     Template { name: String, path: String },
-    /// Find a template in an image or an explicitly requested portal capture.
+    /// Find a template in an image or an explicitly requested screen capture.
     Locate(vision::Locate),
     /// Run JSON Lines commands on stdin and stop on the first error.
     #[serde(skip)]
@@ -295,7 +303,7 @@ impl Desktop {
             cmd,
             Key { .. }
                 | InputSession { .. }
-                | Screenshot {}
+                | Screenshot { .. }
                 | Locate(_)
                 | Template { .. }
                 | Move(_)
@@ -312,7 +320,7 @@ impl Desktop {
                 InputSession { devices } => {
                     input::configure(writer.as_deref_mut().ok_or("read_only")?, devices).await
                 }
-                Screenshot {} => Ok(json!({"path": input::screenshot().await?})),
+                Screenshot { output, region } => capture::save(output, region).await,
                 Template { name, path } => self.templates.store(name, path).await,
                 Locate(query) => {
                     self.templates
