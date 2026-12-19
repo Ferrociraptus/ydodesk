@@ -99,6 +99,32 @@ async fn shell_extension_is_optional_and_validates_replies() {
     let list = bus.run(&["toplevels"]);
     let id = list["items"][0]["id"].as_str().unwrap();
     assert!(id.starts_with("gnome:"));
+    let actions = bus.pipe(
+        &["batch", "--control"],
+        &format!(
+            r#"{{"cmd":"target","pid":77}}
+{{"cmd":"wait","window_active":"{id}"}}
+{{"cmd":"wait","closed":"{id}missing"}}
+{{"cmd":"app","operation":"wait","pid":77}}
+{{"cmd":"app","operation":"focus","query":"{id}"}}
+{{"cmd":"target","clear":true}}"#
+        ),
+    );
+    assert_eq!(actions[0]["bound"], true, "{actions:?}");
+    assert_eq!(
+        bus.run(&["wait", "--closed", "gnome:missing"])["error"],
+        "stale_id"
+    );
+    assert_eq!(actions.last().unwrap()["bound"], false, "{actions:?}");
+    assert_eq!(bus.run(&["target", "--pid", "88"])["error"], "target_lost");
+    assert_eq!(
+        bus.run(&["move", "101", "0", "--space", &format!("window:{id}")])["error"],
+        "outside_target"
+    );
+    assert_eq!(
+        bus.run(&["app", "wait", "--pid", "88", "--timeout-ms", "50"])["error"],
+        "condition_timeout"
+    );
     assert_eq!(bus.run(&["pointer"])["id"], id);
     assert_eq!(bus.run(&["window", id, "raise"])["verified"], true);
     let filtered = bus.run(&[

@@ -414,6 +414,33 @@ async fn portal_grants_and_order() {
         bus.run(&["drag", "30", "2", "--absolute"])["error"],
         "outcome_unknown"
     );
+    assert_eq!(
+        bus.run(&[
+            "mouse",
+            "path",
+            "--points",
+            "[[20,2],[22,3],[20,2]]",
+            "--duration-ms",
+            "10"
+        ])["verified"],
+        true
+    );
+    conn.object_server()
+        .remove::<Cursor, _>("/org/ydodesk/Windows")
+        .await
+        .unwrap();
+    conn.object_server()
+        .at("/org/ydodesk/Windows", ChangingFocus(portal.clone()))
+        .await
+        .unwrap();
+    portal.log.lock().unwrap().clear();
+    let rows=bus.pipe(&["batch","--control"],r#"{"cmd":"target","pid":77}
+{"cmd":"gesture","sequence":[{"button-down":"left"},{"wait":10},{"move":[15,30]},{"button-up":"left"}]}"#);
+    assert_eq!(rows.last().unwrap()["error"], "target_lost", "{rows:?}");
+    assert_eq!(
+        *portal.log.lock().unwrap(),
+        ["select:2", "button:272:1", "button:272:0"]
+    );
     for key in [
         "control_r+shift_r+alt_r+super_r+f20",
         "ctrl_l+shift_l+alt_l+super_l+f35",
@@ -487,6 +514,22 @@ async fn portal_grants_and_order() {
 }
 
 pub(super) struct Cursor;
+
+struct ChangingFocus(Portal);
+#[zbus::interface(name = "org.ydodesk.Windows")]
+impl ChangingFocus {
+    fn request(&self, _data: &str) -> String {
+        let changed = self
+            .0
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|e| e == "button:272:1");
+        serde_json::json!({"items":[{"id":if changed{"43"}else{"42"},"pid":77,"active":true}]})
+            .to_string()
+    }
+}
 
 #[zbus::interface(name = "org.ydodesk.Windows")]
 impl Cursor {

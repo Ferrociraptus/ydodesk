@@ -54,6 +54,22 @@ async fn images_are_explicit_and_never_blindly_moved_to() {
     image::imageops::replace(&mut image, &tile, 19, 1);
     image::imageops::replace(&mut image, &tile, 8, 7);
     image.save(file).unwrap();
+    assert_eq!(
+        bus.run(&["analyze", file, "--compare", template])["error"],
+        "size_mismatch"
+    );
+    let blank = dir.path().join("blank.png");
+    RgbImage::new(32, 12).save(&blank).unwrap();
+    let delta = bus.run(&[
+        "analyze",
+        file,
+        "--compare",
+        blank.to_str().unwrap(),
+        "--region",
+        "15,0,10,6",
+    ]);
+    assert_eq!(delta["changed"], 4);
+    assert_eq!(delta["bounds"], json!([19, 1, 2, 2]));
     let locate = |args: &[&str]| {
         let mut list = vec!["locate", template, "--source", file];
         list.extend_from_slice(args);

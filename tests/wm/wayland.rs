@@ -24,6 +24,7 @@ type Window = window::ZwlrForeignToplevelHandleV1;
 type Space = space::ExtWorkspaceHandleV1;
 #[derive(Default)]
 struct Fixture {
+    pending: Option<(Window, std::time::Instant)>,
     active: u32,
     flags: Vec<u32>,
     duplicate: bool,
@@ -138,6 +139,7 @@ impl GlobalDispatch<Windows, ()> for Fixture {
             item.title("Private".into());
             item.state(s.flags.iter().flat_map(|v| v.to_ne_bytes()).collect());
             item.done();
+            s.pending = Some((item, std::time::Instant::now()));
         }
     }
 }
@@ -195,6 +197,18 @@ async fn protocols_are_independent_and_duplicates_are_ambiguous() {
                     dh.insert_client(client, Arc::new(())).unwrap();
                 }
                 display.dispatch_clients(&mut state).unwrap();
+                if state
+                    .pending
+                    .as_ref()
+                    .is_some_and(|(_, t)| t.elapsed() >= Duration::from_millis(75))
+                {
+                    let (item, _) = state.pending.take().unwrap();
+                    if item.is_alive() {
+                        item.title("Renamed".into());
+                        item.state(2u32.to_ne_bytes().to_vec());
+                        item.done();
+                    }
+                }
                 display.flush_clients().unwrap();
                 std::thread::sleep(Duration::from_millis(1));
             }
@@ -216,11 +230,28 @@ async fn protocols_are_independent_and_duplicates_are_ambiguous() {
         assert_eq!(row["title"], "Private");
         assert!(!run(&["toplevels"]).to_string().contains("Private"));
         if mode == "catalog" {
+            assert_eq!(
+                run(&["wait", "--closed", &format!("{id}gone")])["matched"],
+                true
+            );
+            assert_eq!(
+                run(&["wait", "--window-active", id])["error"],
+                "unsupported_action"
+            );
             assert_eq!(run(&["window", id, "focus"])["error"], "unsupported_action");
         } else if mode == "duplicate" {
+            assert_eq!(
+                run(&["wait", "--window-active", id])["error"],
+                "ambiguous_window"
+            );
             assert_eq!(run(&["window", id, "focus"])["error"], "ambiguous_window");
             assert_eq!(run(&["workspace", "2"])["error"], "ambiguous_workspace");
         } else {
+            assert_eq!(run(&["wait", "--window-active", id])["matched"], true);
+            assert_eq!(
+                run(&["wait", "--closed", id, "--timeout-ms", "150"])["error"],
+                "condition_timeout"
+            );
             for action in [
                 "focus",
                 "minimize",

@@ -18,6 +18,83 @@ use std::io::{BufRead, BufReader, Write};
 use std::process::Stdio;
 
 #[test]
+fn session_commands() {
+    for topic in [
+        "input",
+        "windows",
+        "accessibility",
+        "vision",
+        "troubleshooting",
+        "graphics",
+    ] {
+        let out = binary().arg(format!("--skill={topic}")).output().unwrap();
+        assert!(out.status.success() && out.stdout.len() > 120);
+    }
+    let bus = Bus::new();
+    for (steps, error) in [
+        ("[]", "invalid_script"),
+        (r#"[{"cmd":"script","steps":[]}]"#, "invalid_script"),
+        (r#"[{"cmd":"read","id":"$missing"}]"#, "unknown_variable"),
+        (
+            r#"[{"cmd":"status","as":"s"},{"cmd":"read","id":"$s"}]"#,
+            "missing_target",
+        ),
+    ] {
+        assert_eq!(bus.run(&["script", steps])["error"], error);
+    }
+    assert_eq!(
+        bus.pipe(&["batch"], r#"{"cmd":"script","steps":[{"cmd":"status"}]}"#)[0]["error"],
+        "read_only"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn app_catalog() {
+    let bus = Bus::new();
+    let conn = bus.connect().await;
+    screen(&conn, false).await;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("applications");
+    std::fs::create_dir(&root).unwrap();
+    for (file, hidden) in [("sample", false), ("hidden", true)] {
+        std::fs::write(root.join(format!("{file}.desktop")),format!("[Desktop Entry]\nType=Application\nName=Sample App\nHidden={hidden}\nExec=/bin/true\n")).unwrap();
+    }
+    let run = |args: &[&str]| {
+        let r = binary()
+            .env("DBUS_SESSION_BUS_ADDRESS", &bus.address)
+            .env("XDG_DATA_HOME", dir.path())
+            .env("XDG_DATA_DIRS", dir.path())
+            .env_remove("DISPLAY")
+            .env_remove("XAUTHORITY")
+            .args(args)
+            .output()
+            .unwrap();
+        serde_json::from_slice::<Value>(&r.stdout).unwrap()
+    };
+    assert_eq!(run(&["app", "list"])["items"].as_array().unwrap().len(), 1);
+    assert_eq!(run(&["app", "wait"])["error"], "invalid_target");
+    std::fs::write(root.join("invalid.desktop"), [255]).unwrap();
+    std::fs::write(
+        root.join("broken.desktop"),
+        "[Desktop Entry]\nType=Application\nName=Broken\nExec=/nonexistent/ydodesk-test-missing\n",
+    )
+    .unwrap();
+    assert_eq!(
+        run(&["app", "search", "sample"])["items"][0]["id"],
+        "sample"
+    );
+    assert_eq!(run(&["app", "launch", "hidden"])["error"], "app_not_found");
+    if std::process::Command::new("gio")
+        .arg("version")
+        .output()
+        .is_ok()
+    {
+        assert_eq!(run(&["app", "launch", "broken"])["error"], "launch_failed");
+        assert_eq!(run(&["app", "launch", "sample.desktop"])["requested"], true);
+    }
+}
+
+#[test]
 fn cli_offline_and_skill() {
     let output = binary().arg("--skill").output().unwrap();
     assert!(output.status.success());
@@ -145,6 +222,10 @@ fn check_mcp(target: Option<(&Bus, &str)>) {
     ).unwrap();
     assert_eq!(next()["result"]["structuredContent"]["error"], "read_only");
     for command in [
+        json!({"cmd":"target","pid":77}),
+        json!({"cmd":"script","steps":[{"cmd":"key","chord":"b"}]}),
+        json!({"cmd":"mouse","kind":"ellipse","center":"10,10","radius":"2"}),
+        json!({"cmd":"app","operation":"launch","query":"example"}),
         json!({"cmd":"input-session","devices":"both"}),
         json!({"cmd":"screenshot"}),
         json!({"cmd":"locate","template":"icon.png","screen":true}),
@@ -168,6 +249,14 @@ fn check_mcp(target: Option<(&Bus, &str)>) {
     assert!(!list.to_string().contains("kde-compat"));
     if let Some((_, id)) = target {
         let pid = id.split(':').next().unwrap().parse::<u32>().unwrap();
+        for (n, command) in [
+            (12, json!({"cmd":"ui","pid":pid,"all":true})),
+            (13, json!({"cmd":"inspect","id":"@4"})),
+        ] {
+            writeln!(stdin,"{}",json!({"jsonrpc":"2.0","id":n,"method":"tools/call","params":{"name":"desktop","arguments":{"command":command}}})).unwrap();
+            let result = next();
+            assert_ne!(result["result"]["isError"], true, "{result}");
+        }
         writeln!(stdin,"{}",json!({"jsonrpc":"2.0","id":9,"method":"tools/call",
           "params":{"name":"desktop","arguments":{"command":{"cmd":"find","pid":pid,"name":"Message","exact":true,"bounds":true,"compact":true,"timeout_ms":1500}}}})).unwrap();
         assert_eq!(

@@ -41,7 +41,7 @@ impl Widget {
     fn get_state(&self) -> StateSet {
         match self.0 {
             Role::Entry => StateSet::new(State::Enabled | State::Focused | State::Editable),
-            Role::Window => StateSet::new(State::Enabled | State::Active),
+            Role::Window | Role::Dialog => StateSet::new(State::Enabled | State::Active),
             Role::Label => StateSet::empty(),
             Role::Button => StateSet::new(State::Sensitive),
             _ => StateSet::new(State::Enabled),
@@ -176,7 +176,7 @@ struct Focus(Recorder);
 #[zbus::interface(name = "org.a11y.atspi.Component")]
 impl Focus {
     fn get_extents(&self, coordinates: u32) -> (i32, i32, i32, i32) {
-        assert_eq!(coordinates, 1);
+        assert!(coordinates <= 1);
         (4, 8, 100, 30)
     }
     fn grab_focus(&self) -> bool {
@@ -302,6 +302,110 @@ async fn fixture(bus: &Bus) -> (Connection, Recorder) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn compact_session_and_script() {
+    let bus = Bus::new();
+    let (conn, log) = fixture(&bus).await;
+    let pid = std::process::id();
+    let p = pid.to_string();
+    let ui = serde_json::json!({"cmd":"ui","pid":pid,"all":true,"bounds":true});
+    let mut diff = ui.clone();
+    diff["diff"] = serde_json::json!(true);
+    let rows = bus.pipe(
+        &["batch"],
+        &format!("{ui}\n{diff}\n{{\"cmd\":\"inspect\",\"id\":\"@4\"}}"),
+    );
+    assert_eq!(rows[0]["items"][3][1], "@2", "{rows:?}");
+    assert_eq!(rows[1]["changed"], serde_json::json!([]));
+    assert_eq!(rows[2]["name"], "Message");
+    let id = rows[2]["id"].as_str().unwrap();
+    assert_eq!(
+        bus.run(&["move", "100", "0", "--space", &format!("element:{id}")])["error"],
+        "outside_target"
+    );
+    let window = bus.run(&["find", &p, "--role", "window"])["items"][0]["id"].clone();
+    conn.object_server()
+        .remove::<Widget, _>("/window")
+        .await
+        .unwrap();
+    conn.object_server()
+        .at(
+            "/window",
+            Widget(Role::Window, "Renamed", vec!["/button", "/editor"]),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        bus.run(&["inspect", window.as_str().unwrap()])["name"],
+        "Renamed"
+    );
+    let script = serde_json::json!([
+        {"cmd":"find","pid":pid,"name":"Сохранить","as":"save"},
+        {"cmd":"act","id":"$save","action":"press","if":"$save"},
+        {"cmd":"find","pid":pid,"name":"missing","as":"none"},
+        {"cmd":"focus","id":"$none","if":"$none"},
+        {"cmd":"wait","pid":pid,"appeared":true,"role":"entry","as":"field"},
+        {"cmd":"inspect","id":"$field"}
+    ]);
+    let out = bus.run(&["script", &script.to_string()]);
+    assert_eq!(out["executed"], 5, "{out}");
+    assert_eq!(log.0.lock().unwrap().len(), 1);
+    assert_eq!(
+        bus.run(&["wait", "--pid", &p, "--idle", "30"])["matched"],
+        true
+    );
+    assert_eq!(
+        bus.run(&[
+            "wait",
+            "--changed",
+            window.as_str().unwrap(),
+            "--timeout-ms",
+            "200"
+        ])["error"],
+        "condition_timeout"
+    );
+    assert_eq!(
+        bus.run(&["wait", "--closed", &id.replace("/editor", "/old")])["matched"],
+        true
+    );
+    assert_eq!(
+        bus.run(&["wait", "--pid", &p, "--dialog", "--timeout-ms", "150"])["error"],
+        "condition_timeout"
+    );
+    assert_eq!(
+        bus.run(&["wait", "--appeared", "--dialog"])["error"],
+        "invalid_condition"
+    );
+    assert_eq!(
+        bus.run(&["ui", "--pid", &p, "--diff"])["error"],
+        "snapshot_required"
+    );
+    assert_eq!(bus.run(&["inspect", "@4"])["error"], "stale_id");
+    let rows = bus.pipe(&["batch"], &format!("{ui}\n{diff}"));
+    assert_eq!(rows[1]["removed"], serde_json::json!([]));
+    let button = bus.run(&["find", &p, "--role", "button"])["items"][0]["id"].clone();
+    let worker = tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(220)).await;
+        let server = conn.object_server();
+        server
+            .at("/dialog", Widget(Role::Dialog, "Prompt", vec![]))
+            .await
+            .unwrap();
+        server.remove::<Widget, _>("/app").await.unwrap();
+        server
+            .at(
+                "/app",
+                Widget(Role::Application, "Fixture", vec!["/window", "/dialog"]),
+            )
+            .await
+            .unwrap();
+        conn
+    });
+    let response = bus.run(&["act", button.as_str().unwrap(), "press", "--expect-dialog"]);
+    assert_eq!(response["verified"], true, "{response}");
+    let _conn = worker.await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn read_content_across_transports() {
     let bus = Bus::new();
     let (conn, _log) = fixture(&bus).await;
@@ -324,6 +428,14 @@ async fn read_content_across_transports() {
     };
     let editor = item("/editor")["id"].as_str().unwrap();
     let label = item("/label")["id"].as_str().unwrap();
+    let changed = contents.clone();
+    let update = tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        *changed.lock().unwrap() = "updated".into();
+    });
+    assert_eq!(bus.run(&["wait", "--changed", editor])["matched"], true);
+    update.await.unwrap();
+    *contents.lock().unwrap() = "Я🌍五!".into();
     assert_eq!(item("/editor")["readable"], serde_json::json!(["text"]));
     assert_eq!(item("/label")["readable"], serde_json::json!(["value"]));
     assert_eq!(
