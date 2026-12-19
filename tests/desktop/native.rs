@@ -1,0 +1,261 @@
+use super::{Bus, binary};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::{
+    io::{Read, Write},
+    os::unix::net::UnixListener,
+    process::Stdio,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use wayland_protocols::xdg::xdg_output::zv1::server::{
+    zxdg_output_manager_v1 as outputs, zxdg_output_v1::ZxdgOutputV1 as Output,
+};
+use wayland_protocols_wlr::virtual_pointer::v1::server::{
+    zwlr_virtual_pointer_manager_v1 as pointers, zwlr_virtual_pointer_v1 as pointer,
+};
+use wayland_server::{
+    Client, DataInit, Dispatch, Display, DisplayHandle, GlobalDispatch, New, Resource,
+    protocol::{wl_output::WlOutput, wl_seat::WlSeat},
+};
+mod keyboard {
+    #[expect(
+        clippy::single_component_path_imports,
+        reason = "scanner resolves super::wayland_server"
+    )]
+    use wayland_server;
+    use wayland_server::protocol::*;
+    pub mod __interfaces {
+        use wayland_server::protocol::__interfaces::*;
+        wayland_scanner::generate_interfaces!("protocols/virtual-keyboard-unstable-v1.xml");
+    }
+    use self::__interfaces::*;
+    wayland_scanner::generate_server_code!("protocols/virtual-keyboard-unstable-v1.xml");
+}
+use keyboard::{zwp_virtual_keyboard_manager_v1 as keyboards, zwp_virtual_keyboard_v1 as key};
+
+type Keys = keyboards::ZwpVirtualKeyboardManagerV1;
+type Pointers = pointers::ZwlrVirtualPointerManagerV1;
+type Outputs = outputs::ZxdgOutputManagerV1;
+#[derive(Default)]
+struct Fixture(Vec<String>);
+macro_rules! globals {
+    ($($kind:ty),*)=>{$(
+        impl GlobalDispatch<$kind,()> for Fixture {
+            fn bind(_: &mut Self,_:&DisplayHandle,_:&Client,r:New<$kind>,_:&(),init:&mut DataInit<'_,Self>){init.init(r,());}
+        }
+    )*}
+}
+globals!(WlSeat, WlOutput, Keys, Pointers, Outputs);
+macro_rules! handle {
+    ($kind:ty, $s:ident,$req:ident,$init:ident,$body:block)=>{
+        impl Dispatch<$kind,()> for Fixture {
+            fn request($s:&mut Self,_:&Client,_:&$kind,$req:<$kind as Resource>::Request,_:&(),_:&DisplayHandle,$init:&mut DataInit<'_,Self>)$body
+        }
+    }
+}
+handle!(WlSeat, _s, _r, _init, {});
+handle!(WlOutput, _s, _r, _init, {});
+handle!(Output, _s, _r, _init, {});
+handle!(Outputs, _s, r, init, {
+    if let outputs::Request::GetXdgOutput { id, .. } = r {
+        let output = init.init(id, ());
+        output.logical_position(-100, 20);
+        output.logical_size(1920, 1080);
+    }
+});
+handle!(Keys, _s, r, init, {
+    let keyboards::Request::CreateVirtualKeyboard { id, .. } = r;
+    init.init(id, ());
+});
+handle!(Pointers, _s, r, init, {
+    if let pointers::Request::CreateVirtualPointer { id, .. } = r {
+        init.init(id, ());
+    }
+});
+handle!(key::ZwpVirtualKeyboardV1, s, r, _init, {
+    match r {
+        key::Request::Keymap { fd, size, .. } => {
+            let mut map = String::new();
+            std::fs::File::from(fd).read_to_string(&mut map).unwrap();
+            assert!(map.starts_with("xkb_keymap") && map.ends_with('\0'));
+            assert_eq!(map.len(), size as usize);
+            s.0.push("map".into());
+        }
+        key::Request::Key { state, .. } => s.0.push(format!("key{state}")),
+        key::Request::Modifiers { mods_depressed, .. } => s.0.push(format!("mods{mods_depressed}")),
+        _ => (),
+    }
+});
+handle!(pointer::ZwlrVirtualPointerV1, s, r, _init, {
+    use pointer::Request::*;
+    s.0.push(match r {
+        MotionAbsolute {
+            x,
+            y,
+            x_extent,
+            y_extent,
+            ..
+        } => format!("{x},{y}/{x_extent},{y_extent}"),
+        Motion { .. } => "move".into(),
+        Button { button, .. } => format!("button{button}"),
+        AxisDiscrete { discrete, .. } => format!("wheel{discrete}"),
+        Frame => "frame".into(),
+        _ => return,
+    })
+});
+
+struct Saver(Arc<AtomicBool>);
+#[zbus::interface(name = "org.freedesktop.ScreenSaver")]
+impl Saver {
+    fn get_active(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn direct_input_is_opt_in_and_uses_logical_coordinates() {
+    let bus = Bus::new();
+    let conn = bus.connect().await;
+    let locked = Arc::new(AtomicBool::new(false));
+    conn.request_name("org.freedesktop.ScreenSaver")
+        .await
+        .unwrap();
+    conn.object_server()
+        .at("/ScreenSaver", Saver(locked.clone()))
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("socket");
+    let listener = UnixListener::bind(&path).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let mut display = Display::<Fixture>::new().unwrap();
+    let handle = display.handle();
+    handle.create_global::<Fixture, WlSeat, _>(1, ());
+    handle.create_global::<Fixture, WlOutput, _>(4, ());
+    handle.create_global::<Fixture, Outputs, _>(3, ());
+    let keys = handle.create_global::<Fixture, Keys, _>(1, ());
+    let pointers = handle.create_global::<Fixture, Pointers, _>(2, ());
+    let run = |backend: &str, args: &[&str], lines: &str| {
+        let mut child = binary()
+            .env("DBUS_SESSION_BUS_ADDRESS", &bus.address)
+            .env("WAYLAND_DISPLAY", &path)
+            .env("YDODESK_INPUT", backend)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(lines.as_bytes())
+            .unwrap();
+        child
+    };
+    let mut pump = |mut child: std::process::Child| {
+        let mut fixture = Fixture::default();
+        let start = Instant::now();
+        while child.try_wait().unwrap().is_none() {
+            if let Ok((stream, _)) = listener.accept() {
+                display
+                    .handle()
+                    .insert_client(stream, Arc::new(()))
+                    .unwrap();
+            }
+            display.dispatch_clients(&mut fixture).unwrap();
+            if fixture.0.iter().any(|e| e == "button273") {
+                locked.store(true, Ordering::SeqCst);
+            }
+            display.flush_clients().unwrap();
+            assert!(start.elapsed() < Duration::from_secs(8));
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        display.dispatch_clients(&mut fixture).unwrap();
+        (
+            String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap(),
+            fixture.0,
+        )
+    };
+    let batch = &["batch", "--control"];
+    let (result, events) = pump(run(
+        "wayland",
+        batch,
+        r#"{"cmd":"input-session","devices":"both"}
+{"cmd":"key","chord":"ctrl+a"}
+{"cmd":"move","dx":101,"dy":122,"absolute":true}
+{"cmd":"drag","dx":2,"dy":-1,"duration_ms":270}
+{"cmd":"scroll","steps":1}
+{"cmd":"key","chord":"alt+super+q"}
+{"cmd":"scroll","steps":-2,"horizontal":true}
+{"cmd":"gesture","sequence":[{"wait":1},{"key":"shift+b"}]}
+{"cmd":"type","value":"Ж!"}
+{"cmd":"input-session","devices":"close"}"#,
+    ));
+    assert!(
+        result.contains("\"verified\":false") && result.contains("\"open\":false"),
+        "{result}"
+    );
+    assert_eq!(
+        events[..10],
+        [
+            "map",
+            "map",
+            "key1",
+            "mods4",
+            "key1",
+            "key0",
+            "key0",
+            "mods0",
+            "403,205/3840,2160",
+            "frame"
+        ]
+    );
+    assert_eq!(events.iter().filter(|s| *s == "button272").count(), 2);
+    assert!(events.contains(&"wheel-2".into()));
+    for (args, error) in [
+        (vec!["drag", "1920", "20", "--absolute"], "outside_output"),
+        (
+            vec!["move", "1", "20", "--absolute", "--duration-ms", "50"],
+            "absolute_duration_unsupported",
+        ),
+        (vec!["move", "9999999", "0"], "invalid_motion"),
+        (vec!["scroll", "9999999"], "invalid_scroll"),
+    ] {
+        let (reply, events) = pump(run("wayland", &args, ""));
+        assert!(reply.contains(error) && events.is_empty(), "{reply}");
+    }
+    let (reply, _) = pump(run("wayland", &["outputs"], ""));
+    assert!(reply.contains("\"virtual_pointer\":2"));
+    let (reply, events) = pump(run(
+        "wayland",
+        batch,
+        r#"{"cmd":"gesture","sequence":[{"down":"shift"},{"button-down":"right"},{"wait":150},{"button-up":"right"},{"up":"shift"}]}"#,
+    ));
+    assert!(reply.contains("outcome_unknown"), "{reply}");
+    assert_eq!(events.iter().filter(|e| *e == "button273").count(), 2);
+    assert!(
+        events.ends_with(&["key0".into(), "mods0".into()]),
+        "{events:?}"
+    );
+    locked.store(false, Ordering::SeqCst);
+    handle.remove_global::<Fixture>(keys);
+    handle.remove_global::<Fixture>(pointers);
+    for (backend, args, error) in [
+        ("other", vec!["key", "a"], "invalid_input_backend"),
+        ("wayland", vec!["key", "a"], "virtual_keyboard_unavailable"),
+        (
+            "wayland",
+            vec!["click", "left"],
+            "virtual_pointer_unavailable",
+        ),
+    ] {
+        assert!(pump(run(backend, &args, "")).0.contains(error));
+    }
+    handle.create_global::<Fixture, WlSeat, _>(1, ());
+    assert!(
+        pump(run("wayland", &["key", "a"], ""))
+            .0
+            .contains("single_seat_required")
+    );
+}

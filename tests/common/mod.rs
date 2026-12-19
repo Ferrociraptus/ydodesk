@@ -13,6 +13,7 @@ pub fn binary() -> Command {
     .env_remove("SWAYSOCK")
     .env_remove("YDODESK_WM")
     .env_remove("YDODESK_LOCKER")
+    .env_remove("YDODESK_INPUT")
     .env_remove("XDG_RUNTIME_DIR")
     .env_remove("AT_SPI_BUS_ADDRESS")
     .env("WAYLAND_DISPLAY", "/nonexistent/ydodesk-test");

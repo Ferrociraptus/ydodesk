@@ -242,10 +242,19 @@ pub async fn status() -> Value {
 }
 
 pub struct Session {
-    portal: Proxy<'static>,
-    handle: OwnedObjectPath,
     device: u32,
     granted: u32,
+    transport: Transport,
+}
+
+enum Transport {
+    Portal(Portal),
+    Wayland(native::Devices),
+}
+
+struct Portal {
+    portal: Proxy<'static>,
+    handle: OwnedObjectPath,
 }
 
 #[derive(Debug, Clone, Copy, clap::ValueEnum, serde::Deserialize, rmcp::schemars::JsonSchema)]
@@ -275,7 +284,10 @@ pub async fn configure(slot: &mut Option<Session>, devices: Devices) -> Result<V
         _ => Session::start(device).await?,
     };
     check_unlocked().await?;
-    let answer = json!({"open":true,"requested":device,"granted":session.granted});
+    let mut answer = json!({"open":true,"requested":device,"granted":session.granted});
+    if matches!(session.transport, Transport::Wayland(_)) {
+        answer["backend"] = json!("wayland");
+    }
     *slot = Some(session);
     Ok(answer)
 }
@@ -357,6 +369,17 @@ pub async fn screenshot() -> Result<String> {
 
 impl Session {
     async fn start(device: u32) -> Result<Self> {
+        match std::env::var("YDODESK_INPUT").as_deref() {
+            Ok("wayland") => {
+                return Ok(Self {
+                    device,
+                    granted: device,
+                    transport: Transport::Wayland(native::Devices::open(device).await?),
+                });
+            }
+            Ok("portal") | Err(std::env::VarError::NotPresent) => (),
+            _ => return Err("invalid_input_backend"),
+        }
         let bus = Connection::session().await.map_err(|_| "no_session_bus")?;
         let portal = Proxy::new(&bus, SERVICE, PATH, REMOTE)
             .await
@@ -373,13 +396,14 @@ impl Session {
             return Err("permission_denied");
         }
         Ok(Self {
-            portal,
-            handle,
+            transport: Transport::Portal(Portal { portal, handle }),
             device,
             granted,
         })
     }
+}
 
+impl Portal {
     async fn edge(&self, method: &str, code: i32, down: bool) -> Result<()> {
         self.portal
             .call(
@@ -453,6 +477,7 @@ impl Session {
     }
 }
 
+mod native;
 mod plan;
 pub use plan::{Motion, Sequence, parse_sequence};
 
@@ -519,6 +544,14 @@ pub async fn send(slot: &mut Option<Session>, cmd: Command) -> Result<Value> {
         _ => Session::start(plan.device).await?,
     };
     check_unlocked().await?;
+    let portal = match &session.transport {
+        Transport::Wayland(devices) => {
+            let reply = devices.send(plan).await?;
+            *slot = Some(session);
+            return Ok(reply);
+        }
+        Transport::Portal(portal) => portal,
+    };
     let origin = if plan.target.is_some() {
         cursor().await?
     } else {
@@ -532,12 +565,12 @@ pub async fn send(slot: &mut Option<Session>, cmd: Command) -> Result<Value> {
                 check_unlocked().await?;
             }
             recheck = matches!(event, Event::Pause(_));
-            session.emit(event, origin, &mut held).await
+            portal.emit(event, origin, &mut held).await
         }
         .await;
         if result.is_err() {
             for (method, code) in held.into_iter().rev() {
-                let _ = session.edge(method, code, false).await;
+                let _ = portal.edge(method, code, false).await;
             }
             return Err("outcome_unknown");
         }

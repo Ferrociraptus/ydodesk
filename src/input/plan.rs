@@ -3,7 +3,7 @@ use crate::{Command, Result};
 use rmcp::schemars::{self, JsonSchema};
 use serde::Deserialize;
 
-const KEY: &str = "NotifyKeyboardKeysym";
+pub(super) const KEY: &str = "NotifyKeyboardKeysym";
 const BUTTON: &str = "NotifyPointerButton";
 
 #[derive(Debug, clap::Args, Deserialize, JsonSchema)]
@@ -16,7 +16,7 @@ pub struct Motion {
     /// Travel time in milliseconds, at most 5000.
     #[arg(long)]
     pub duration_ms: Option<u64>,
-    /// Treat the two arguments as global logical X and Y. Requires pointer readback.
+    /// Global logical X and Y. Portal mode requires readback. Native Wayland reports unverified delivery.
     #[arg(long)]
     #[serde(default)]
     pub absolute: bool,

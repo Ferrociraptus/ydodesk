@@ -9,6 +9,9 @@ use wayland_client::{
 struct Display {
     outputs: Vec<Value>,
     toplevel_list: bool,
+    keyboard: u32,
+    pointer: u32,
+    logical: u32,
 }
 
 impl Dispatch<wl_registry::WlRegistry, ()> for Display {
@@ -33,6 +36,9 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Display {
                     registry.bind::<wl_output::WlOutput, _, _>(name, version.min(4), queue, index);
                 }
                 "ext_foreign_toplevel_list_v1" => state.toplevel_list = true,
+                "zwp_virtual_keyboard_manager_v1" => state.keyboard = version,
+                "zwlr_virtual_pointer_manager_v1" => state.pointer = version,
+                "zxdg_output_manager_v1" => state.logical = version,
                 _ => {}
             }
         }
@@ -75,5 +81,9 @@ pub fn outputs() -> Result<Value> {
     for _ in 0..2 {
         queue.roundtrip(&mut state).map_err(|_| "wayland_failed")?;
     }
-    Ok(json!({"outputs":state.outputs, "ext_foreign_toplevel_list":state.toplevel_list}))
+    Ok(
+        json!({"outputs":state.outputs, "ext_foreign_toplevel_list":state.toplevel_list,
+        "wayland_input":{"virtual_keyboard":state.keyboard,"virtual_pointer":state.pointer,
+        "xdg_output":state.logical}}),
+    )
 }

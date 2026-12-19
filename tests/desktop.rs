@@ -5,6 +5,8 @@ mod common;
 mod display;
 #[path = "desktop/input.rs"]
 mod input;
+#[path = "desktop/native.rs"]
+mod native;
 #[path = "desktop/services.rs"]
 mod services;
 #[path = "desktop/vision.rs"]

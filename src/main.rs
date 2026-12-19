@@ -187,7 +187,7 @@ enum Command {
         #[arg(value_enum)]
         devices: input::Devices,
     },
-    /// Send a shortcut through the RemoteDesktop portal, e.g. ctrl+shift+s.
+    /// Send a shortcut via the portal or explicit YDODESK_INPUT=wayland, e.g. ctrl+shift+s.
     Key { chord: String },
     /// Send up to 256 Unicode characters as keysyms to the focused surface.
     Type { value: String },
@@ -196,7 +196,7 @@ enum Command {
         #[arg(value_parser = input::parse_sequence)]
         sequence: input::Sequence,
     },
-    /// Move the pointer by a displacement or to a verified absolute position.
+    /// Move by a displacement or to an absolute logical pixel. Native Wayland has no readback.
     Move(input::Motion),
     /// Hold a button while moving. Defaults to the left button.
     Drag {
@@ -230,14 +230,14 @@ enum Command {
     /// Run JSON Lines commands on stdin and stop on the first error.
     #[serde(skip)]
     Batch {
-        /// Permit modifications and portal input.
+        /// Permit modifications and global input with the selected backend.
         #[arg(long)]
         control: bool,
     },
     /// Start a local MCP server on stdin/stdout.
     #[serde(skip)]
     Serve {
-        /// Permit modifications and portal input.
+        /// Permit modifications and global input with the selected backend.
         #[arg(long)]
         control: bool,
     },
