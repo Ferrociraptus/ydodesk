@@ -10,6 +10,8 @@
 - Keep window and workspace operations portable across KDE Plasma, GNOME Shell and wlroots. Probe individual protocols and capabilities. Keep desktop-specific code in adapters and retain a common command contract. Never equate AT-SPI IDs with compositor IDs. Reject ambiguous targets, recheck state after mutations and never replay an uncertain write on another provider. Test real compositors in isolated sessions and disclose any simulated services. Never install an extension or change the owner's desktop configuration for a test.
 - Keep the CLI primary. Preserve direct subcommands, ordered JSON Lines through `batch`, MCP stdio through `serve`, and the standalone `--skill` prompt. Use the same typed operations and validation in all modes. Keep the prompt in `SKILL.md` and embed it in the binary. The prompt and help must work without a running desktop.
 - Keep machine output compact, predictable and bounded. Reserve MCP stdout for the transport. Keep desktop data out of diagnostics. Report partial discovery, unsupported operations, and uncertain outcomes explicitly.
+- Compare window controls against kdotool and input and template operations against RustAutoGUI. Port useful behavior through supported Wayland interfaces. Document capability gaps. Keep arbitrary compositor scripts restricted to a trusted local CLI invocation.
+- Validate a whole gesture before requesting devices. Pair presses and releases within one operation. Read back absolute targets. Require explicit permission for portal capture. Keep image search optional and bounded. Use synthetic images for tests. Never infer logical coordinates from image pixels without a verified mapping.
 
 ## Before editing
 

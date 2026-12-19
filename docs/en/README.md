@@ -19,6 +19,8 @@ Choose the target PID from `apps`. Find a control using `ydodesk find PID --stat
 
 ## Using ydodesk
 
+- [Advanced automation](AUTOMATION.md) covers window search, placement, keyboard and pointer gestures, optional image matching and compatibility with kdotool and RustAutoGUI.
+
 - [Windows and workspaces](WINDOWS.md) explains per-desktop setup, available actions and isolated compositor tests.
 
 - [User guide](GUIDE.md) covers installation, command arguments, JSON Lines, MCP stdio, permissions and troubleshooting.

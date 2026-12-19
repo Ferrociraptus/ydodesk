@@ -2,9 +2,9 @@
 
 The [guide](GUIDE.md) covers MPRIS. See [window management](WINDOWS.md) for the implemented KDE, GNOME, Sway and Wayland operations and [measurements](PORTABILITY.md) for test environments.
 
-**This document explores the capabilities of Wayland and related interfaces.** The current version of `ydodesk` uses portable interfaces for three tasks. It reads UI elements through [AT-SPI](https://gnome.pages.gitlab.gnome.org/at-spi2-core/devel-docs/doc-org.a11y.atspi.Accessible.html), retrieves monitor information through [`wl_output`](https://wayland.freedesktop.org/docs/html/apa.html), and sends input through the portal’s [`RemoteDesktop.Notify*` methods](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.RemoteDesktop.html). It works without KWin or screenshots.
+**This document explores the capabilities of Wayland and related interfaces.** The current version of `ydodesk` supports the following metadata and input interfaces. It reads UI elements through [AT-SPI](https://gnome.pages.gitlab.gnome.org/at-spi2-core/devel-docs/doc-org.a11y.atspi.Accessible.html), retrieves monitor information through [`wl_output`](https://wayland.freedesktop.org/docs/html/apa.html), and sends input through the portal’s [`RemoteDesktop.Notify*` methods](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.RemoteDesktop.html). It works without KWin or screenshots.
 
-On Plasma 6, ydodesk loads a transient KWin script for window operations. Compatible D-Bus actions can address applications directly. Input and screen capture are separate capabilities. The current implementation does not capture frames.
+On Plasma 6, ydodesk loads a transient KWin script for window operations. Compatible D-Bus actions can address applications directly. Input and screen capture are separate capabilities. Only [explicit capture commands](AUTOMATION.md) request individual images. Continuous streaming is outside the current implementation.
 
 The findings below come from project specifications and source code. Check interface availability, versions, and client permissions in the target session. An installed package or desktop environment name alone cannot establish what the client can use.
 

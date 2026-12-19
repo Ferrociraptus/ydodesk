@@ -23,7 +23,7 @@ Cargo normally installs the executable in `~/.cargo/bin/ydodesk`. Use the absolu
 | `apps`, `windows`, `find` | User D-Bus, the AT-SPI service and an application exposing an accessibility tree |
 | `inspect`, `read`, `wait`, `act`, `text`, `focus`, `caret`, `select-text`, `set-value` | A supported element interface and confirmation through ScreenSaver that the session is unlocked |
 | `outputs` | A Wayland connection. WAYLAND_DISPLAY and XDG_RUNTIME_DIR usually locate the socket |
-| `key`, `move`, `click`, `scroll` | A confirmed unlocked session, an XDG Desktop Portal implementation with RemoteDesktop and user consent |
+| `key`, `type`, `gesture`, `move`, `drag`, `click`, `scroll` | A confirmed unlocked session, an XDG Desktop Portal implementation with RemoteDesktop and user consent |
 
 Fedora KDE normally provides these via `at-spi2-core`, `xdg-desktop-portal` and `xdg-desktop-portal-kde`. Other environments need a compatible portal backend. No permanent KWin script is required. Running from SSH, a container or a system service does not automatically grant desktop access.
 
@@ -196,7 +196,9 @@ If no suitable AT-SPI action exists, verify focus and pointer location first. Th
 | `ydodesk click left` | Press and release at the current pointer location. Values are `left`, `middle` and `right` |
 | `ydodesk scroll -2` | Scroll vertically by a signed number of steps |
 
-`key` accepts up to five keys separated by `+`. Supported names are single printable ASCII symbols except the separator, `ctrl`, `shift`, `alt`, `super`, `enter`, `tab`, `esc`/`escape`, `space`, `backspace`, `delete`, `left`, `right`, `up`, `down` and `F1`–`F12`. Input is case-normalized, so use `shift+a` for uppercase. Results depend on keyboard layout and the application. `{"sent":true}` confirms delivery to the portal.
+`key` accepts up to five keys separated by `+`. Supported names are single printable ASCII symbols except the separator, `ctrl`, `shift`, `alt`, `super`, `enter`, `tab`, `esc`/`escape`, `space`, `backspace`, `delete`, `home`, `end`, `insert`, `pageup`, `pagedown`, `plus`, `left`, `right`, `up`, `down` and `F1`–`F35`. Use `_l` and `_r` for left and right modifiers, e.g. `ctrl_r`. Other names include `caps_lock`, `return`, `control`, `win` and arrow names ending in `_arrow`. Input is case-normalized, so use `shift+a` for uppercase. Results depend on keyboard layout and the application. `{"sent":true}` confirms delivery to the portal.
+
+See [advanced automation](AUTOMATION.md) for `window-search`, `window-geometry`, `window-state`, `pointer`, `kde-compat`, `type`, `gesture`, `drag`, `screenshot`, `template` and `locate`. Image operations in batch and MCP require `--control`. Only `screenshot` and `locate --screen` request a capture.
 
 ## 4. Batches and MCP
 
@@ -238,7 +240,7 @@ Read `structuredContent` and check `isError`. Nested `batch` and `serve` command
 
 ## 5. Errors and limits
 
-Exit code 0 means success, 1 indicates an execution failure with `{"error":"code"}`, and 2 means invalid CLI syntax with help on stderr. MCP reports tool errors through the protocol. Ordinary operations have a six-second execution budget. Input with a permission dialog has 90 seconds after admission.
+Exit code 0 means success, 1 indicates an execution failure with `{"error":"code"}`, and 2 means invalid CLI syntax with help on stderr. MCP reports tool errors through the protocol. Ordinary operations have a six-second execution budget. Global input and image operations have 90 seconds after admission. The local `kde-compat` command inherits kdotool output and exit status after launch.
 
 | Code or symptom | What to check |
 |---|---|

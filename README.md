@@ -47,12 +47,16 @@ To invoke an action, run `ydodesk act ID ACTION` with its exact advertised name.
 | Read content or verify an outcome | `read`, `wait` | AT-SPI Text, Value and states |
 | Interact with a control | `act`, `focus`, `text`, `caret`, `select-text`, `set-value` | Supported widget interfaces |
 | List connected displays | `outputs` | Wayland `wl_output` |
-| Send global input with permission | `key`, `move`, `click`, `scroll` | XDG RemoteDesktop portal |
+| Send global input with permission | `key`, `type`, `gesture`, `move`, `drag`, `click`, `scroll` | XDG RemoteDesktop portal |
+| Find and position a window | `window-search`, `window-geometry`, `window-state`, `pointer` | Available fields depend on the compositor |
+| Match an image on explicit request | `template`, `locate`, `screenshot` | Local PNG/JPEG or interactive Screenshot portal |
 | Control a running player | `players --actions`, `media` | Any compatible [MPRIS](https://specifications.freedesktop.org/mpris/latest/) instance |
 | List and manage compositor windows | `toplevels`, `window` | KWin 6, GNOME Shell extension, Sway IPC or Wayland protocols |
 | Inspect or switch workspaces | `workspaces`, `workspace` | KWin, GNOME Shell extension, Sway IPC or `ext-workspace-v1` |
 
 Use `ydodesk COMMAND --help` for arguments. `ydodesk --skill` prints the [embedded agent prompt](SKILL.md) offline.
+
+See [advanced automation](docs/en/AUTOMATION.md) for kdotool compatibility, timed drags, paired key and button events, and optional template matching. Only `screenshot` and `locate --screen` request screen capture. The portal may save a file. The optional local command `kde-compat -- ...` delegates to an installed kdotool and is excluded from MCP and JSON Lines.
 
 ## Windows and virtual workspaces
 

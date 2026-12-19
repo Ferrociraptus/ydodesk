@@ -4,7 +4,7 @@
 
 ## Choose the right ID
 
-`windows` lists top-level AT-SPI objects. Use their IDs to explore accessible controls. `toplevels` lists compositor windows. Use these IDs only with `window`. An application can have several windows. A PID or title alone may be ambiguous.
+`windows` lists top-level AT-SPI objects. Use their IDs to explore accessible controls. `toplevels` lists compositor windows. Use these IDs with `window`, `window-geometry`, `window-state` and `window-search --id`. See [placement, search and properties](AUTOMATION.md). An application can have several windows. A PID or title alone may be ambiguous.
 
 ```sh
 ydodesk status

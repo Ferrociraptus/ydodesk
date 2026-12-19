@@ -21,7 +21,7 @@ Use the single MCP tool `desktop` or the matching CLI commands. Identify a provi
 - **Linux session.** AT-SPI and MPRIS can operate independently of the compositor. Applications, accessibility bridges and sandboxes determine what is visible. A [Wayland registry](https://wayland.freedesktop.org/docs/html/apa.html) describes globals available to this client. It cannot provide a universal tree of other clients' widgets.
 - **Screen state.** The client asks registered ScreenSaver services for `GetActive` using the freedesktop and GNOME paths and the published interfaces of [Xfce](https://github.com/xfce-mirror/xfce4-screensaver/blob/master/src/gs-listener-dbus.c), [MATE](https://github.com/mate-desktop/mate-screensaver/blob/master/src/gs-listener-dbus.c) and [Cinnamon](https://github.com/linuxmint/cinnamon-screensaver/blob/master/src/constants.py). A positive report blocks protected commands. When no supported provider confirms inactivity, `read`, `inspect`, `wait` and changes fail closed. A screen saver can be active without a password lock.
 - **Workspaces.** The [window guide](WINDOWS.md) documents KDE, GNOME, Sway and protocol-based providers. Window listing, focus and workspace activation are independent capabilities. Missing interfaces leave general AT-SPI operations available.
-- **Portals.** Backend support, permission prompts and device grants vary independently. Never infer control from screen sharing support. There is no root, raw input or screenshot backend.
+- **Portals.** Backend support, permission prompts and device grants vary independently. Never infer control from screen sharing support. [Explicit captures](AUTOMATION.md) use the separate Screenshot portal. No operation requires root or raw devices.
 
 ## Build for another machine
 

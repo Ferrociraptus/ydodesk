@@ -8,13 +8,14 @@
 |---|---|---|
 | Find an application and window | AT-SPI registry, connection owner's PID, application root children | Complete compositor window list and frame geometry |
 | Control playback | MPRIS | Applications without media services |
-| [Control windows and workspaces](WINDOWS.md) | KWin, GNOME Shell bridge, Sway IPC and optional Wayland protocols | Arbitrary placement and guaranteed feature parity between compositors |
+| [Control windows and workspaces](WINDOWS.md) | KWin, GNOME Shell bridge, Sway IPC and optional Wayland protocols | Guaranteed placement or identical capabilities on every compositor |
 | Press a button, focus a control, replace a field | AT-SPI Action, Component, EditableText | Widgets without semantics and confirmation of final outcomes |
 | Read and verify a single element | AT-SPI Text, Value, state queries and bounded local `wait` polling | Event history and atomic check-and-act guarantees |
 | Inspect displays | Wayland registry, `wl_output`, current mode | Frames, pointer coordinates and fractional scale |
-| Send a shortcut or motion | RemoteDesktop portal and `Notify*` with user consent | Absolute positioning, touch, screen recording and background input interception |
+| Send a shortcut or motion | RemoteDesktop portal and `Notify*` with user consent | Touch, screen recording and background input interception |
+| [Locate a template](AUTOMATION.md) | Explicit portal captures or files, bounded parallel RGB comparison | Continuous video and GPU acceleration |
 
-A regular Wayland client has no unified tree of other clients' windows and widgets. The core therefore has no KWin dependency. For future geometry control, use an optional compositor adapter that reports available capabilities. Matching on title alone is unreliable. See the [research notes](RESEARCH.md) for limitations and protocol references.
+A regular Wayland client has no unified tree of other clients' windows and widgets. The core therefore has no KWin dependency. Geometry and absolute pointer targets require a capable adapter. The latter use a measured delta and a second cursor read. Matching on title alone is unreliable. See the [research notes](RESEARCH.md) for limitations and protocol references.
 
 ## Request flow
 
@@ -51,7 +52,7 @@ Client -> Y : find PID
 @enduml
 ```
 
-CLI and JSON Lines share one command type. The single MCP tool `desktop` accepts a `command` wrapper, publishes a schema and returns a structured result. Arguments remain consistent across modes. See the [MCP tools specification](https://modelcontextprotocol.io/specification/latest/server/tools) and [Rust SDK](https://github.com/modelcontextprotocol/rust-sdk).
+CLI and JSON Lines share one command type. The single MCP tool `desktop` accepts a `command` wrapper, publishes a schema and returns a structured result. Only the local `kde-compat` command forwards unrestricted arguments. It is absent from both transports. See the [MCP tools specification](https://modelcontextprotocol.io/specification/latest/server/tools) and [Rust SDK](https://github.com/modelcontextprotocol/rust-sdk).
 
 ## Latency and concurrency
 

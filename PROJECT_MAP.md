@@ -9,6 +9,7 @@
 | Applications and windows | [src/accessibility.rs](src/accessibility.rs) — `app_roots`, `list` | PID from the accessibility bus. A top-level accessible object need not be a compositor window |
 | Desktop inventory and media | [src/services.rs](src/services.rs) — `execute`, `player`, `player_info`, `player_actions` | Discover running services and exact MPRIS instances. Pin the owner and recheck each requested action. Snapshot reads top-level AT-SPI states through `list` |
 | Compositor windows and workspaces | [src/wm/mod.rs](src/wm/mod.rs) — `Provider::detect`, `inventory`, `change`, `execute` | One provider per operation. Keep compositor IDs separate, validate actions and verify changes without redispatch |
+| Detailed windows and cursor | [src/wm/tools.rs](src/wm/tools.rs) — `search`, `place`, `properties`, `pointer` | Check frame units and backend fields. Native kdotool pass-through is CLI-only in `run` |
 | Desktop bridges | [bridge.rs](src/wm/bridge.rs), [KWin](src/wm/kwin.js), [GNOME](bridges/gnome/ydodesk@local/extension.js) | Pin the D-Bus owner. Transient KWin script, opt-in GNOME Shell extension. Only fixed operations |
 | wlroots and Sway | [protocol.rs](src/wm/protocol.rs), [sway.rs](src/wm/sway.rs) | Bind advertised Wayland interfaces. Sway IPC uses numeric IDs only. Reject duplicate Wayland fingerprints |
 | Compositor verification | [Fixtures](tests/wm.rs), [Wayland server](tests/wm/wayland.rs), [Isolated sessions](tests/sessions/check.py) | Private sockets, disposable test profiles. See [matrix](docs/en/WINDOWS.md) for live versus simulated services |
@@ -18,6 +19,8 @@
 | Outcome verification | [src/accessibility.rs](src/accessibility.rs) — `Condition::observed`, `wait_for` | Check one exact condition locally with bounded backoff. Revalidate the same owner, ID and lock on each retry. Never repeat an action |
 | Display capabilities | [src/display.rs](src/display.rs) — `outputs`, `Display` | Two registry round trips on a blocking worker, current mode only |
 | Permission and input | [src/input.rs](src/input.rs) — `SCREEN_SAVERS`, `status`, `locked`, `request`, `Session`, `send` | Probe running lock providers. Subscribe before portal requests. Require an unlocked desktop, verify grants, release in reverse order |
+| Keyboard and pointer gestures | [src/input/plan.rs](src/input/plan.rs) — `Plan::build`, `validate` | Compute required device bits and check balanced input before portal negotiation |
+| Optional visual search | [src/vision.rs](src/vision.rs) — `Templates`, `scan`, [tests](tests/desktop/vision.rs) | Read a specified image or explicitly request `input::screenshot`. Bound decoding and matching, verify mapping and uniqueness before input. See [automation](docs/en/AUTOMATION.md) |
 | Help and agent prompt | [SKILL.md](SKILL.md), `Cli` | Embedded at build time. Keep CLI flags and MCP JSON aligned |
 | Integration fixtures | [tests/desktop.rs](tests/desktop.rs), [tests/common](tests/common), [tests/desktop](tests/desktop) | A private D-Bus daemon without service activation, fake AT-SPI and portal objects, temporary Wayland socket |
 | Real Qt verification | [tests/kcalc.rs](tests/kcalc.rs) | Opt-in private KWin and KCalc. Drop inherited session variables. Assert each intermediate display value via ydodesk |

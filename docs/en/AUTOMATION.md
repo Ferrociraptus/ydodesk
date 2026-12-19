@@ -1,0 +1,130 @@
+# Window queries, gestures and optional image matching
+
+[Русский](../ru/AUTOMATION.md) · [Guide](GUIDE.md) · [Window providers](WINDOWS.md)
+
+Start with `snapshot`, `find`, `inspect`, `read` and `wait`. Use the compositor for window placement, the input portal for global gestures and visual search only for content you are authorized to inspect. Direct CLI commands run immediately. Batch and MCP require `--control` for changes and all image commands. For MCP wrap each JSON example in a `command` field.
+
+## Find a window and inspect its frame
+
+```sh
+ydodesk window-search --active
+ydodesk window-search --pid 1234 --workspace 2
+ydodesk window-search '^editor' --field class,app_id --limit 4
+ydodesk window-search --id ID --titles
+ydodesk pointer
+```
+
+Replace 1234 and ID with observed values. Each search returns up to 32 rows by default, configurable from 1 to 256. Check `truncated`. Search combines all metadata filters and an optional [Rust regular expression](https://docs.rs/regex/latest/regex/) across `title`, `class`, `class_name`, `app_id` and `role`. Use `--field` to select fields, `--all` to require every selected field and `--case-sensitive` to preserve case. A title can be matched without returning it. Providers limit titles to 160 characters or fewer. Missing fields cannot match. A window on all workspaces matches any workspace number.
+
+Use `window-search` when you need PID, class, ID, role, frame, output geometry or `properties`. The lighter `toplevels` omits detailed fields. `pointer` returns compositor coordinates, monitor and an optional window ID. GNOME estimates the hit from visible frame rectangles. For pixel modes and integer scale use `outputs`.
+
+## Position and change one verified target
+
+```sh
+ydodesk window ID raise
+ydodesk window-geometry ID --x 25% --y 20 --width 50%
+ydodesk window-geometry ID --relative --x -40
+ydodesk window-state ID --add above --remove below
+ydodesk window-state ID --toggle fullscreen
+```
+
+Coordinates describe the outer frame in logical units. An omitted axis is preserved. Percentages use the current output dimensions and, for absolute positions, its origin. `--relative` offsets X and Y only. Specify dimensions as positive values. JSON geometry arguments are strings. Field and property lists are arrays.
+
+```jsonl
+{"cmd":"window-search","pattern":"editor","field":["class","app_id"],"active":true}
+{"cmd":"window-geometry","id":"ID","width":"50%","y":"20"}
+{"cmd":"window-state","id":"ID","add":["above"],"remove":["below"]}
+```
+
+| Provider | Supported detail |
+|---|---|
+| KWin 6 | Pointer, raise, geometry and advertised flags including `above`, `below`, `skip_taskbar`, `skip_pager`, `fullscreen`, `minimized`, `demands_attention`, `no_border`, `maximized`, `maximized_vert`, `maximized_horz`, `all_workspaces` and `shaded` only if exposed |
+| GNOME Shell with the [extension](WINDOWS.md) | Pointer, frame, raise where available, `above`, `minimized`, `fullscreen`, `maximized`, `all_workspaces` |
+| Sway IPC | Geometry with output percentages and [decoration correction](https://github.com/swaywm/sway/blob/1.10.1/sway/ipc-json.c), `fullscreen`. Prefer floating windows for exact placement |
+| Generic Wayland | Search the fields exposed by the compositor. Use the advertised `window` actions. No general pointer or placement interface |
+
+Use only reported properties. Avoid conflicting flags. Changes are checked by reading the same ID again. Tiling, size increments and application constraints may change the result. If you see `outcome_unknown`, inspect the frame and properties before another action. A group of property changes can partially succeed.
+
+### kdotool compatibility
+
+[Upstream kdotool](https://github.com/jinliu/kdotool) uses KWin scripts. Search and getters map to `window-search` and `pointer`. Activation, raise, minimize, close and moving to another desktop use `window ID ACTION`. Use `workspaces` for current number and count, `workspace N` to switch, and `all_workspaces` to pin a window. For exact upstream syntax, window stacks, saved selections, shortcuts and trusted scripts use the optional local adapter in Plasma 6.
+
+```sh
+cargo install kdotool --version 0.3.0 --locked
+ydodesk kde-compat -- getactivewindow getwindowpid
+```
+
+The CLI checks the lock and executes the installed binary from PATH. Its output and exit status follow kdotool. It can execute native scripts. Never pass untrusted arguments. Batch and MCP exclude this command. Ordinary ydodesk operations need no kdotool installation.
+
+## Keyboard and pointer
+
+```sh
+ydodesk type 'Hello'
+ydodesk key ctrl+shift+s
+ydodesk click left --count 2
+ydodesk scroll -2 --horizontal
+ydodesk move 40 -10 --duration-ms 250
+ydodesk move 600 400 --absolute
+ydodesk drag 80 15 --button left --duration-ms 350
+ydodesk gesture '[{"down":"shift"},{"key":"right"},{"up":"shift"}]'
+```
+
+```jsonl
+{"cmd":"gesture","sequence":[{"down":"ctrl"},{"button-down":"left"},{"move":[32,4]},{"wait":80},{"button-up":"left"},{"up":"ctrl"}]}
+{"cmd":"drag","dx":-40,"dy":15,"duration_ms":200}
+{"cmd":"scroll","steps":2,"horizontal":true}
+```
+
+- [RemoteDesktop](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.RemoteDesktop.html) grants keyboard and pointer independently. Focus can change during consent. `type` sends 1–256 characters as keysyms. Layout and Unicode support vary. Prefer `text ID VALUE` for an editable field and keep secrets out of arguments.
+- A gesture has up to 128 steps. Pair every `down` with `up` and every `button-down` with `button-up` within the same request. Use `key` for a complete chord, `move` for relative offsets and `wait` for milliseconds. Total waits are limited to 5000 ms. Invalid sequences fail before input. On a dispatch failure the client attempts reverse release.
+- Click 1–4 times with `left`, `middle` or `right`. Positive scroll goes down or right, negative goes up or left. Move and drag duration is 0–5000 ms. Travel uses smooth acceleration and deceleration. With `--absolute`, X and Y are a destination. The client measures the cursor, sends relative motion and checks the final position. This needs KWin or the GNOME bridge. Acceleration or constraints can prevent an exact result. `sent` alone confirms portal delivery. Verify application effects separately.
+
+## Optional image search
+
+[RustAutoGUI](https://github.com/DavorMar/rustautogui) supplies useful patterns for reusable templates, regions, repeated searches, timed movement and dragging. Its [Linux implementation](https://docs.rs/crate/rustautogui/2.5.0/source/src/) depends on X11. ydodesk implements these operations with Wayland services and CPU matching. It does not expose OpenCL devices, FFT selection or the library's debug controls.
+
+### Search a local image
+
+```sh
+ydodesk locate icon.png --source frame.png
+ydodesk locate icon.png --source frame.png --region 20,40,640,480 --threshold 0.98 --limit 3
+ydodesk locate icon.png --source frame.png --timeout-ms 1500
+```
+
+Use a PNG or JPEG file, or a `data:image/png;base64,...` or `data:image/jpeg;base64,...` string. Files and base64 payloads have a 32 MiB cap. Template sides are limited to 1024 pixels and source sides to 8192. `--region` takes X,Y,width,height within the source. A changing file can be polled after a miss for up to 5000 ms with `--timeout-ms`. Use complete frames. A missing or malformed file stops the search.
+
+### Request a portal capture
+
+```sh
+ydodesk screenshot
+ydodesk locate icon.png --screen
+ydodesk locate icon.png --screen --captures 2
+```
+
+The [Screenshot portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Screenshot.html) receives an interactive request in an unlocked session. The portal may retain files. The response includes `path` for a screenshot or `paths` for a successful screen search. Only local file URIs are accepted. A region limits matching after capture. It does not crop the stored image. One capture is the default. Set `--captures` to 1–3 to stop at the first match or the stated limit. Cancellation stops immediately. The 90-second budget includes prompts.
+
+### Reuse templates and interpret matches
+
+Send these lines to `ydodesk batch --control` or issue each command on the same controlled MCP connection.
+
+```jsonl
+{"cmd":"template","name":"icon","path":"icon.png"}
+{"cmd":"locate","template":"@icon","source":"frame.png","region":"20,40,640,480"}
+{"cmd":"locate","template":"@icon","screen":true,"captures":1}
+```
+
+Store up to eight named templates per process. Names use 1–64 ASCII letters, digits, underscores or hyphens. Reusing the name replaces its image. A separate CLI invocation starts empty.
+
+Matching compares RGB channels at the original scale and ignores alpha. The score is one minus mean absolute channel error divided by 255. The default threshold 1 requires an exact match. Each scan compares rows in parallel with a three-second budget. `search_budget_exceeded` means the scan was incomplete. Narrow the region. Results contain template dimensions and up to 8 matches by default, adjustable from 1 to 32. Each has top-left `x` and `y`, a pixel `center` and a `score`. Best score comes first, then top to bottom and left to right. Overlaps count. Check `truncated`.
+
+### Move only with a known mapping
+
+```sh
+ydodesk locate icon.png --source frame.png --move-to --origin-x -1600 --origin-y 0 --scale 2
+```
+
+Use this example only when the image represents an unrotated output with logical origin (−1600, 0) and two pixels per logical unit. Supply the actual origin and scale (0.1–16). ydodesk divides the match center by scale, rounds and adds the origin. Zero or multiple matches return `unique_match_required` even with `--limit 1`. No click follows. Never reuse a stale frame or infer a single scale for a mixed-DPI screen.
+
+## Verification
+
+The [isolated tests](WINDOWS.md) exercise real compositors. The Sway test enables floating and disables terminal cell rounding for the test window. The [input](../../tests/desktop/input.rs) and [image](../../tests/desktop/vision.rs) tests use private D-Bus fixtures and synthetic PNGs. They verify portal messages, failed input cleanup, repeated captures, matching, mapping and ambiguity. They do not establish that a specific desktop portal will present a prompt or deliver every keysym.
