@@ -14,6 +14,9 @@ import time
 from PIL import Image
 
 desktops = {"kde": "KDE", "gnome": "GNOME", "sway": "sway"}
+benchmark = sys.argv.pop() if sys.argv[-1] in ("--before", "--after") else None
+if benchmark:
+    from drawing import draw
 if (
     len(sys.argv) != 4
     or sys.argv[1] not in desktops
@@ -407,6 +410,10 @@ def test():
     status = yd("status")
     print("STATUS", status, flush=True)
     assert status["locked"] is False
+    if benchmark:
+        batch = start(tool, "batch", "--control", stdin=sp.PIPE, stdout=sp.PIPE, text=True)
+        draw(benchmark, request, start, wait, yd, home, wm)
+        return
     if wm == "sway":
         assert not any(status["portal_versions"].values())
         print("CHECK capture", yd("outputs")["wayland_capture"], flush=True)
