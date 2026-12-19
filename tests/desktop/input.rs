@@ -232,7 +232,98 @@ async fn portal_grants_and_order() {
         assert_eq!(bus.run(&["key", key])["error"], "invalid_key");
     }
     assert_eq!(bus.run(&["click", "bad"])["error"], "invalid_button");
+    portal.log.lock().unwrap().clear();
+    for (args, error) in [
+        (vec!["click", "left", "--count", "0"], "invalid_count"),
+        (
+            vec!["move", "1", "2", "--duration-ms", "5001"],
+            "invalid_duration",
+        ),
+        (vec!["type", ""], "invalid_text"),
+        (vec!["type", "\x01"], "invalid_text"),
+        (vec!["gesture", r#"[{"down":"shift"}]"#], "unbalanced_input"),
+        (
+            vec!["gesture", r#"[{"button-up":"left"}]"#],
+            "unbalanced_input",
+        ),
+        (
+            vec!["gesture", r#"[{"key":"a"},{"wait":5001}]"#],
+            "invalid_sequence",
+        ),
+        (vec!["gesture", "[]"], "invalid_sequence"),
+    ] {
+        assert_eq!(bus.run(&args)["error"], error);
+    }
+    assert!(portal.log.lock().unwrap().is_empty());
+    let rows=bus.pipe(&["batch","--control"],r#"{"cmd":"gesture","sequence":[{"down":"ctrl"},{"key":"c"},{"up":"ctrl"},{"button-down":"left"},{"wait":1},{"move":[2,4]},{"button-up":"left"}]}
+{"cmd":"drag","dx":-8,"dy":2,"duration_ms":32,"button":"middle"}
+{"cmd":"click","button":"left","count":2}
+{"cmd":"scroll","steps":1,"horizontal":true}"#);
+    assert_eq!(rows.len(), 4, "{rows:?}");
+    assert!(rows.iter().all(|v| v["sent"] == true), "{rows:?}");
+    assert_eq!(
+        *portal.log.lock().unwrap(),
+        [
+            "select:3",
+            "key:65507:1",
+            "key:99:1",
+            "key:99:0",
+            "key:65507:0",
+            "button:272:1",
+            "move:2:4",
+            "button:272:0",
+            "select:2",
+            "button:274:1",
+            "move:-4:1",
+            "move:-4:1",
+            "button:274:0",
+            "button:272:1",
+            "button:272:0",
+            "button:272:1",
+            "button:272:0",
+            "scroll:1:1"
+        ]
+    );
+    portal.log.lock().unwrap().clear();
+    assert_eq!(bus.run(&["type", "Яa\n\t"])["sent"], true);
+    assert_eq!(
+        *portal.log.lock().unwrap(),
+        [
+            "select:1",
+            "key:16778287:1",
+            "key:16778287:0",
+            "key:97:1",
+            "key:97:0",
+            "key:65293:1",
+            "key:65293:0",
+            "key:65289:1",
+            "key:65289:0"
+        ]
+    );
+    assert_eq!(
+        bus.run(&["move", "20", "2", "--absolute"])["error"],
+        "pointer_unavailable"
+    );
+    conn.request_name("org.gnome.Shell").await.unwrap();
+    conn.object_server()
+        .at("/org/ydodesk/Windows", Cursor)
+        .await
+        .unwrap();
+    assert_eq!(
+        bus.run(&["move", "20", "2", "--absolute"])["verified"],
+        true
+    );
+    assert_eq!(
+        bus.run(&["drag", "30", "2", "--absolute"])["error"],
+        "outcome_unknown"
+    );
     for key in [
+        "home",
+        "end",
+        "pageup",
+        "pagedown",
+        "insert",
+        "plus",
         "enter",
         "tab",
         "esc",
@@ -276,4 +367,14 @@ async fn portal_grants_and_order() {
         bus.run(&["key", "shift+alt+super+F12"])["error"],
         "permission_denied"
     );
+}
+
+struct Cursor;
+
+#[zbus::interface(name = "org.ydodesk.Windows")]
+impl Cursor {
+    fn request(&self, data: &str) -> String {
+        assert!(data.contains("pointer"));
+        r#"{"x":20,"y":2}"#.into()
+    }
 }

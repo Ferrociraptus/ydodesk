@@ -160,19 +160,37 @@ enum Command {
     Text { id: String, value: String },
     /// Send a shortcut through the RemoteDesktop portal, e.g. ctrl+shift+s.
     Key { chord: String },
-    /// Move the pointer by a relative displacement through the portal.
-    Move {
-        #[arg(allow_negative_numbers = true)]
-        dx: i32,
-        #[arg(allow_negative_numbers = true)]
-        dy: i32,
+    /// Send up to 256 Unicode characters as keysyms to the focused surface.
+    Type { value: String },
+    /// Run one balanced JSON array of key, button, motion and wait steps.
+    Gesture {
+        #[arg(value_parser = input::parse_sequence)]
+        sequence: input::Sequence,
+    },
+    /// Move the pointer by a displacement or to a verified absolute position.
+    Move(input::Motion),
+    /// Hold a button while moving. Defaults to the left button.
+    Drag {
+        #[command(flatten)]
+        #[serde(flatten)]
+        motion: input::Motion,
+        #[arg(long)]
+        button: Option<String>,
     },
     /// Click at the current pointer location (left, middle or right).
-    Click { button: String },
-    /// Scroll the pointer by a signed vertical step count through the portal.
+    Click {
+        button: String,
+        /// Clicks in one sequence (1 to 4).
+        #[arg(long)]
+        count: Option<u8>,
+    },
+    /// Scroll by signed steps. Positive steps go down or right.
     Scroll {
         #[arg(allow_negative_numbers = true)]
         steps: i32,
+        #[arg(long)]
+        #[serde(default)]
+        horizontal: bool,
     },
     /// Run JSON Lines commands on stdin and stop on the first error.
     #[serde(skip)]
@@ -236,7 +254,16 @@ impl Desktop {
         } else {
             None
         };
-        let physical = matches!(cmd, Key { .. } | Move { .. } | Click { .. } | Scroll { .. });
+        let physical = matches!(
+            cmd,
+            Key { .. }
+                | Move(_)
+                | Drag { .. }
+                | Gesture { .. }
+                | Type { .. }
+                | Click { .. }
+                | Scroll { .. }
+        );
         let budget = if physical { 90 } else { 6 };
         timeout(Duration::from_secs(budget), async {
             match cmd {
@@ -263,7 +290,13 @@ impl Desktop {
                 Outputs {} => tokio::task::spawn_blocking(display::outputs)
                     .await
                     .map_err(|_| "wayland_failed")?,
-                Key { .. } | Move { .. } | Click { .. } | Scroll { .. } => {
+                Key { .. }
+                | Move(_)
+                | Drag { .. }
+                | Gesture { .. }
+                | Type { .. }
+                | Click { .. }
+                | Scroll { .. } => {
                     input::send(writer.as_deref_mut().ok_or("read_only")?, cmd).await
                 }
                 _ => {

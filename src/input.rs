@@ -180,57 +180,99 @@ impl Session {
         })
     }
 
-    async fn emit(&self, event: Event) -> Result<()> {
-        let empty = Options::new();
-        let reply: zbus::Result<()> = match event {
-            Event::Move(dx, dy) => {
-                self.portal
-                    .call("NotifyPointerMotion", &(&self.handle, empty, dx, dy))
-                    .await
+    async fn edge(&self, method: &str, code: i32, down: bool) -> Result<()> {
+        self.portal
+            .call(
+                method,
+                &(&self.handle, Options::new(), code, u32::from(down)),
+            )
+            .await
+            .map_err(|_| "outcome_unknown")
+    }
+
+    async fn emit(
+        &self,
+        event: Event,
+        origin: (i32, i32),
+        held: &mut Vec<(&'static str, i32)>,
+    ) -> Result<()> {
+        match event {
+            Event::Pause(ms) => tokio::time::sleep(std::time::Duration::from_millis(ms)).await,
+            Event::Edge(method, code, down) => {
+                if down {
+                    held.push((method, code));
+                }
+                self.edge(method, code, down).await?;
+                if !down {
+                    held.retain(|pair| *pair != (method, code));
+                }
             }
-            Event::Scroll(steps) => {
+            Event::Move(x, y, ms) => {
+                let (dx, dy) = (
+                    f64::from(x) - f64::from(origin.0),
+                    f64::from(y) - f64::from(origin.1),
+                );
+                let steps = ms.div_ceil(16).max(1);
+                let start = tokio::time::Instant::now();
+                let mut last = 0.0;
+                for i in 1..=steps {
+                    if ms > 0 {
+                        tokio::time::sleep_until(
+                            start + std::time::Duration::from_millis(i * ms / steps),
+                        )
+                        .await;
+                        if i % 16 == 0 {
+                            check_unlocked().await?;
+                        }
+                    }
+                    // Smoothstep, using cumulative differences to preserve the total distance.
+                    let t = i as f64 / steps as f64;
+                    let fraction = t * t * (3.0 - 2.0 * t);
+                    let d = fraction - last;
+                    self.portal
+                        .call::<_, _, ()>(
+                            "NotifyPointerMotion",
+                            &(&self.handle, Options::new(), dx * d, dy * d),
+                        )
+                        .await
+                        .map_err(|_| "outcome_unknown")?;
+                    last = fraction;
+                }
+            }
+            Event::Scroll(axis, steps) => {
                 self.portal
-                    .call(
+                    .call::<_, _, ()>(
                         "NotifyPointerAxisDiscrete",
-                        &(&self.handle, empty, 0u32, steps),
+                        &(&self.handle, Options::new(), axis, steps),
                     )
                     .await
+                    .map_err(|_| "outcome_unknown")?;
             }
-            Event::Press(method, codes) => {
-                let mut pressed = Vec::new();
-                let mut failed = false;
-                for code in codes {
-                    pressed.push(code);
-                    let result: zbus::Result<()> = self
-                        .portal
-                        .call(method, &(&self.handle, &empty, code, 1u32))
-                        .await;
-                    if result.is_err() {
-                        failed = true;
-                        break;
-                    }
-                }
-                for code in pressed.into_iter().rev() {
-                    let result: zbus::Result<()> = self
-                        .portal
-                        .call(method, &(&self.handle, &empty, code, 0u32))
-                        .await;
-                    failed |= result.is_err();
-                }
-                if failed {
-                    return Err("outcome_unknown");
-                }
-                Ok(())
-            }
-        };
-        reply.map_err(|_| "outcome_unknown")
+        }
+        Ok(())
     }
 }
 
+mod plan;
+pub use plan::{Motion, Sequence, parse_sequence};
+
 enum Event {
-    Move(f64, f64),
-    Scroll(i32),
-    Press(&'static str, Vec<i32>),
+    Move(i32, i32, u64),
+    Scroll(u32, i32),
+    Edge(&'static str, i32, bool),
+    Pause(u64),
+}
+
+async fn cursor() -> Result<(i32, i32)> {
+    let v = crate::wm::execute(Command::Pointer {}).await?;
+    let pos = |key: &str| {
+        v[key]
+            .as_f64()
+            .filter(|n| n.is_finite())
+            .map(|n| n.round() as i32)
+            .ok_or("pointer_unavailable")
+    };
+    Ok((pos("x")?, pos("y")?))
 }
 
 fn keysym(name: &str) -> Result<i32> {
@@ -245,6 +287,12 @@ fn keysym(name: &str) -> Result<i32> {
         "space" => 0x20,
         "backspace" => 0xff08,
         "delete" => 0xffff,
+        "home" => 0xff50,
+        "end" => 0xff57,
+        "pageup" => 0xff55,
+        "pagedown" => 0xff56,
+        "insert" => 0xff63,
+        "plus" => 0x2b,
         "left" => 0xff51,
         "up" => 0xff52,
         "right" => 0xff53,
@@ -259,39 +307,46 @@ fn keysym(name: &str) -> Result<i32> {
 }
 
 pub async fn send(slot: &mut Option<Session>, cmd: Command) -> Result<Value> {
-    let (device, event) = match cmd {
-        Command::Key { chord } => {
-            let keys = chord
-                .to_ascii_lowercase()
-                .split('+')
-                .map(keysym)
-                .collect::<Result<Vec<_>>>()?;
-            if keys.len() > 5 {
-                return Err("invalid_key");
-            }
-            (1, Event::Press("NotifyKeyboardKeysym", keys))
-        }
-        Command::Click { button } => {
-            let code = match button.as_str() {
-                "left" => 272,
-                "right" => 273,
-                "middle" => 274,
-                _ => return Err("invalid_button"),
-            };
-            (2, Event::Press("NotifyPointerButton", vec![code]))
-        }
-        Command::Move { dx, dy } => (2, Event::Move(dx.into(), dy.into())),
-        Command::Scroll { steps } => (2, Event::Scroll(steps)),
-        _ => return Err("invalid_command"),
-    };
+    let plan = plan::Plan::build(cmd)?;
     check_unlocked().await?;
-    // Own the connection during injection. Cancellation or an error revokes it on drop.
     let session = match slot.take() {
-        Some(s) if s.device == device => s,
-        _ => Session::start(device).await?,
+        Some(s) if s.device == plan.device => s,
+        _ => Session::start(plan.device).await?,
     };
     check_unlocked().await?;
-    session.emit(event).await?;
+    let origin = if plan.target.is_some() {
+        cursor().await?
+    } else {
+        (0, 0)
+    };
+    let mut held = Vec::new();
+    let mut recheck = false;
+    for (i, event) in plan.events.into_iter().enumerate() {
+        let result = async {
+            if recheck || (i > 0 && i % 32 == 0) {
+                check_unlocked().await?;
+            }
+            recheck = matches!(event, Event::Pause(_));
+            session.emit(event, origin, &mut held).await
+        }
+        .await;
+        if result.is_err() {
+            for (method, code) in held.into_iter().rev() {
+                let _ = session.edge(method, code, false).await;
+            }
+            return Err("outcome_unknown");
+        }
+    }
+    if let Some(target) = plan.target {
+        for delay in [0, 40, 120] {
+            tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+            if cursor().await.ok() == Some(target) {
+                *slot = Some(session);
+                return Ok(json!({"sent":true,"verified":true}));
+            }
+        }
+        return Err("outcome_unknown");
+    }
     *slot = Some(session);
     Ok(json!({"sent":true}))
 }

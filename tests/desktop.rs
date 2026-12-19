@@ -139,6 +139,25 @@ fn check_mcp(target: Option<(&Bus, &str)>) {
         "params":{"name":"desktop","arguments":{"command":{"cmd":"window","id":"fake","action":"close"}}}})
     ).unwrap();
     assert_eq!(next()["result"]["structuredContent"]["error"], "read_only");
+    for command in [
+        json!({"cmd":"gesture","sequence":[{"key":"c"}]}),
+        json!({"cmd":"drag","dx":5,"dy":2}),
+        json!({"cmd":"window-state","id":"fake","add":["above"]}),
+    ] {
+        writeln!(
+            stdin,
+            "{}",
+            json!({"jsonrpc":"2.0","id":8,"method":"tools/call",
+            "params":{"name":"desktop","arguments":{"command":command}}})
+        )
+        .unwrap();
+        let value = next();
+        assert_eq!(
+            value["result"]["structuredContent"]["error"], "read_only",
+            "{value}"
+        );
+    }
+    assert!(!list.to_string().contains("kde-compat"));
     if let Some((_, id)) = target {
         writeln!(
             stdin,

@@ -1,0 +1,198 @@
+use super::{Event, keysym};
+use crate::{Command, Result};
+use rmcp::schemars::{self, JsonSchema};
+use serde::Deserialize;
+
+const KEY: &str = "NotifyKeyboardKeysym";
+const BUTTON: &str = "NotifyPointerButton";
+
+#[derive(Debug, clap::Args, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Motion {
+    #[arg(allow_negative_numbers = true)]
+    pub dx: i32,
+    #[arg(allow_negative_numbers = true)]
+    pub dy: i32,
+    /// Travel time in milliseconds, at most 5000.
+    #[arg(long)]
+    pub duration_ms: Option<u64>,
+    /// Treat the two arguments as global logical X and Y. Requires pointer readback.
+    #[arg(long)]
+    #[serde(default)]
+    pub absolute: bool,
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(transparent)]
+pub struct Sequence(Vec<Step>);
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+enum Step {
+    Key(String),
+    Down(String),
+    Up(String),
+    ButtonDown(String),
+    ButtonUp(String),
+    Move([i32; 2]),
+    Wait(u64),
+}
+
+pub fn parse_sequence(raw: &str) -> Result<Sequence> {
+    serde_json::from_str(raw).map_err(|_| "invalid_sequence")
+}
+
+fn button(name: &str) -> Result<i32> {
+    match name {
+        "left" => Ok(272),
+        "right" => Ok(273),
+        "middle" => Ok(274),
+        _ => Err("invalid_button"),
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Plan {
+    pub device: u32,
+    pub events: Vec<Event>,
+    pub target: Option<(i32, i32)>,
+}
+
+impl Plan {
+    fn edge(&mut self, method: &'static str, code: i32, down: bool) {
+        self.device |= if method == KEY { 1 } else { 2 };
+        self.events.push(Event::Edge(method, code, down));
+    }
+    fn chord(&mut self, name: &str) -> Result<()> {
+        let chord = name.to_ascii_lowercase();
+        let keys = chord
+            .split('+')
+            .take(6)
+            .map(keysym)
+            .collect::<Result<Vec<_>>>()?;
+        if keys.len() > 5 {
+            return Err("invalid_key");
+        }
+        for &code in &keys {
+            self.edge(KEY, code, true);
+        }
+        for code in keys.into_iter().rev() {
+            self.edge(KEY, code, false);
+        }
+        Ok(())
+    }
+    fn motion(&mut self, motion: Motion) -> Result<()> {
+        let ms = motion.duration_ms.unwrap_or(0);
+        if ms > 5000 {
+            return Err("invalid_duration");
+        }
+        self.device |= 2;
+        if motion.absolute {
+            self.target = Some((motion.dx, motion.dy));
+        }
+        self.events.push(Event::Move(motion.dx, motion.dy, ms));
+        Ok(())
+    }
+    fn validate(&self) -> Result<()> {
+        let mut held = Vec::new();
+        let mut delay = 0u64;
+        for event in &self.events {
+            match *event {
+                Event::Edge(method, code, down) => {
+                    let pos = held.iter().position(|k| *k == (method, code));
+                    match (down, pos) {
+                        (true, None) => held.push((method, code)),
+                        (false, Some(i)) => {
+                            held.remove(i);
+                        }
+                        _ => return Err("unbalanced_input"),
+                    }
+                }
+                Event::Pause(ms) => delay = delay.saturating_add(ms),
+                _ => {}
+            }
+        }
+        if !held.is_empty() {
+            return Err("unbalanced_input");
+        }
+        if delay > 5000 || self.device == 0 {
+            return Err("invalid_sequence");
+        }
+        Ok(())
+    }
+    pub fn build(cmd: Command) -> Result<Self> {
+        let mut p = Self::default();
+        match cmd {
+            Command::Type { value } => {
+                if value.is_empty() || value.chars().count() > 256 {
+                    return Err("invalid_text");
+                }
+                for c in value.chars() {
+                    let code = match c {
+                        '\n' | '\r' => 0xff0d,
+                        '\t' => 0xff09,
+                        c if c.is_control() => return Err("invalid_text"),
+                        c if c as u32 <= 255 => c as i32,
+                        c => 0x01000000 | c as i32,
+                    };
+                    p.edge(KEY, code, true);
+                    p.edge(KEY, code, false);
+                }
+            }
+            Command::Key { chord } => p.chord(&chord)?,
+            Command::Gesture { sequence } => {
+                if sequence.0.len() > 128 {
+                    return Err("invalid_sequence");
+                }
+                for step in sequence.0 {
+                    match step {
+                        Step::Key(s) => p.chord(&s)?,
+                        Step::Down(s) => p.edge(KEY, keysym(&s.to_ascii_lowercase())?, true),
+                        Step::Up(s) => p.edge(KEY, keysym(&s.to_ascii_lowercase())?, false),
+                        Step::ButtonDown(s) => p.edge(BUTTON, button(&s)?, true),
+                        Step::ButtonUp(s) => p.edge(BUTTON, button(&s)?, false),
+                        Step::Wait(ms) => p.events.push(Event::Pause(ms)),
+                        Step::Move([x, y]) => {
+                            p.device |= 2;
+                            p.events.push(Event::Move(x, y, 0));
+                        }
+                    }
+                }
+            }
+            Command::Click {
+                button: name,
+                count,
+            } => {
+                let code = button(&name)?;
+                let n = count.unwrap_or(1);
+                if !(1..=4).contains(&n) {
+                    return Err("invalid_count");
+                }
+                for i in 0..n {
+                    if i > 0 {
+                        p.events.push(Event::Pause(65))
+                    }
+                    p.edge(BUTTON, code, true);
+                    p.edge(BUTTON, code, false);
+                }
+            }
+            Command::Move(m) => p.motion(m)?,
+            Command::Drag {
+                motion,
+                button: name,
+            } => {
+                let code = button(name.as_deref().unwrap_or("left"))?;
+                p.edge(BUTTON, code, true);
+                p.motion(motion)?;
+                p.edge(BUTTON, code, false);
+            }
+            Command::Scroll { steps, horizontal } => {
+                p.device = 2;
+                p.events.push(Event::Scroll(horizontal.into(), steps));
+            }
+            _ => return Err("invalid_command"),
+        }
+        p.validate()?;
+        Ok(p)
+    }
+}
