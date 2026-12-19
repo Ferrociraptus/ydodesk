@@ -252,6 +252,7 @@ enum Transport {
     Wayland(native::Devices),
 }
 
+#[derive(Clone)]
 struct Portal {
     portal: Proxy<'static>,
     handle: OwnedObjectPath,
@@ -446,6 +447,7 @@ impl Portal {
                         )
                         .await;
                         if i % 16 == 0 {
+                            crate::agent::guard().await?;
                             check_unlocked().await?;
                         }
                     }
@@ -488,7 +490,7 @@ enum Event {
     Pause(u64),
 }
 
-async fn cursor() -> Result<(i32, i32)> {
+pub(crate) async fn cursor() -> Result<(i32, i32)> {
     let v = crate::wm::execute(Command::Pointer {}).await?;
     let pos = |key: &str| {
         v[key]
@@ -536,8 +538,26 @@ fn keysym(name: &str) -> Result<i32> {
     })
 }
 
+// A cancelled MCP call can drop the future while a button is held.
+// Keep the portal connection alive for a best-effort release on cancellation.
+struct Pressed<'a>(&'a Portal, Vec<(&'static str, i32)>);
+impl Drop for Pressed<'_> {
+    fn drop(&mut self) {
+        if !self.1.is_empty() {
+            let portal = self.0.clone();
+            let edges = std::mem::take(&mut self.1);
+            tokio::spawn(async move {
+                for (method, code) in edges.into_iter().rev() {
+                    let _ = portal.edge(method, code, false).await;
+                }
+            });
+        }
+    }
+}
+
 pub async fn send(slot: &mut Option<Session>, cmd: Command) -> Result<Value> {
     let plan = plan::Plan::build(cmd)?;
+    crate::agent::guard().await?;
     check_unlocked().await?;
     let session = match slot.take() {
         Some(s) if s.device & plan.device == plan.device => s,
@@ -557,24 +577,31 @@ pub async fn send(slot: &mut Option<Session>, cmd: Command) -> Result<Value> {
     } else {
         (0, 0)
     };
-    let mut held = Vec::new();
+    let mut held = Pressed(portal, Vec::new());
     let mut recheck = false;
     for (i, event) in plan.events.into_iter().enumerate() {
         let result = async {
+            crate::agent::guard().await?;
             if recheck || (i > 0 && i % 32 == 0) {
                 check_unlocked().await?;
             }
             recheck = matches!(event, Event::Pause(_));
-            portal.emit(event, origin, &mut held).await
+            portal.emit(event, origin, &mut held.1).await
         }
         .await;
-        if result.is_err() {
-            for (method, code) in held.into_iter().rev() {
+        if let Err(error) = result {
+            while let Some(&(method, code)) = held.1.last() {
                 let _ = portal.edge(method, code, false).await;
+                held.1.pop();
             }
-            return Err("outcome_unknown");
+            return Err(if error == "target_lost" {
+                error
+            } else {
+                "outcome_unknown"
+            });
         }
     }
+    drop(held);
     if let Some(target) = plan.target {
         for delay in [0, 40, 120] {
             tokio::time::sleep(std::time::Duration::from_millis(delay)).await;

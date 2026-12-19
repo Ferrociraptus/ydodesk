@@ -322,8 +322,7 @@ impl Session {
     }
 }
 
-pub(super) fn call(req: Request) -> Result<Value> {
-    let spaces = matches!(req.op, "spaces" | "switch");
+fn connect(spaces: bool) -> Result<(Connection, wayland_client::EventQueue<Session>, Session)> {
     let conn = Connection::connect_to_env().map_err(|_| {
         if spaces {
             "workspaces_unavailable"
@@ -344,6 +343,50 @@ pub(super) fn call(req: Request) -> Result<Value> {
         registry.bind::<Catalog, _, _>(*name, 1, &queue.handle(), ());
     }
     queue.roundtrip(&mut s).map_err(|_| "wayland_failed")?;
+    Ok((conn, queue, s))
+}
+
+// Follow the original handle, even if its title changes during the wait.
+pub(super) async fn observe(id: &str, closed: bool) -> Result<()> {
+    let bad = "wayland_failed";
+    let (conn, mut queue, mut state) = tokio::task::spawn_blocking(|| connect(false))
+        .await
+        .map_err(|_| bad)??;
+    let wlr = state.available;
+    if !wlr && (!closed || state.catalog.is_none()) {
+        return Err("unsupported_action");
+    }
+    let mut hits = state.items.iter().filter(|(_, info)| info.id() == id);
+    let handle = hits.next().map(|(h, _)| h.clone());
+    if hits.next().is_some() {
+        return Err("ambiguous_window");
+    }
+    let fd = crate::display::ready_socket(&conn)?;
+    loop {
+        queue.dispatch_pending(&mut state).map_err(|_| bad)?;
+        if wlr != state.available || (!wlr && state.catalog.is_none()) {
+            return Err("windows_unavailable");
+        }
+        let current = state.items.iter().find(|(h, _)| Some(h) == handle.as_ref());
+        let present = if wlr {
+            current.is_some()
+        } else {
+            state.entries.iter().any(|(_, _, key)| key == id)
+        };
+        if closed && !present || !closed && current.is_some_and(|(_, info)| info.flags.contains(&2))
+        {
+            return Ok(());
+        }
+        if !present {
+            return Err("stale_id");
+        }
+        crate::display::read_events(&fd, &queue).await?;
+    }
+}
+
+pub(super) fn call(req: Request) -> Result<Value> {
+    let spaces = matches!(req.op, "spaces" | "switch");
+    let (_, mut queue, mut s) = connect(spaces)?;
     let result = if spaces {
         s.workspaces(&req)?
     } else {

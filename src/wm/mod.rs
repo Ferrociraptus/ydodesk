@@ -279,6 +279,34 @@ fn lookup<'a>(list: &'a Value, id: &str) -> Result<Option<&'a Value>> {
     Ok(first)
 }
 
+pub(crate) async fn wait_window(id: &str, closed: bool) -> Result<()> {
+    let provider = Provider::detect().await?;
+    let prefix = provider.prefix();
+    let raw = id.strip_prefix(&prefix).ok_or("stale_id")?;
+    if matches!(provider, Provider::Wayland) {
+        return protocol::observe(raw, closed).await;
+    }
+    loop {
+        let list = provider.inventory(false).await?;
+        if list["truncated"] == true || prefix != provider.prefix() {
+            return Err("incomplete_inventory");
+        }
+        let row = lookup(&list, id)?;
+        if closed && row.is_none() || !closed && row.is_some_and(|w| w["active"] == true) {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(75)).await;
+    }
+}
+
+pub(crate) async fn inventory() -> Result<Vec<Value>> {
+    let mut list = Provider::detect().await?.inventory(false).await?;
+    if list["truncated"] == true {
+        return Err("incomplete_inventory");
+    }
+    serde_json::from_value(list["items"].take()).map_err(|_| "invalid_reply")
+}
+
 pub async fn execute(cmd: Command) -> Result<Value> {
     let provider = Provider::detect().await?;
     let number = match cmd {

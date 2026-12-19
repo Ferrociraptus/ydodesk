@@ -298,6 +298,7 @@ impl Devices {
         let pointer = || self.pointer.as_ref().unwrap();
         let mut recheck = false;
         for (i, event) in plan.events.into_iter().enumerate() {
+            crate::agent::guard().await?;
             if recheck || i % 32 == 0 {
                 check_unlocked().await.map_err(|_| "outcome_unknown")?;
             }
@@ -353,6 +354,7 @@ impl Devices {
                                     .await;
                             }
                             if i % 16 == 0 {
+                                crate::agent::guard().await?;
                                 check_unlocked().await.map_err(|_| "outcome_unknown")?;
                             }
                             let t = i as f64 / n as f64;

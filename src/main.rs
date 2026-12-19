@@ -1,9 +1,13 @@
 mod accessibility;
+mod agent;
+mod apps;
 mod capture;
 mod display;
 mod input;
+mod paths;
 mod services;
 mod vision;
+mod watch;
 mod wm;
 
 use std::io::{self, BufRead};
@@ -30,8 +34,8 @@ type Result<T, E = &'static str> = std::result::Result<T, E>;
 )]
 struct Cli {
     /// Print the agent instructions and exit.
-    #[arg(long, exclusive = true)]
-    skill: bool,
+    #[arg(long, exclusive = true, num_args=0..=1, require_equals=true, default_missing_value="core")]
+    skill: Option<String>,
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -39,6 +43,35 @@ struct Cli {
 #[derive(Debug, Subcommand, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "cmd", rename_all = "kebab-case", deny_unknown_fields)]
 enum Command {
+    /// Compact UI tree with session references. Use --diff after a snapshot.
+    Ui(agent::Ui),
+    /// Pin global input to the currently active window until cleared.
+    Target {
+        #[arg(long)]
+        window: Option<String>,
+        #[arg(long)]
+        pid: Option<u32>,
+        #[arg(long)]
+        #[serde(default)]
+        clear: bool,
+    },
+    /// Run up to 32 ordered JSON commands with local references and conditions.
+    Script {
+        #[arg(value_parser=agent::parse_steps)]
+        steps: VecSteps,
+    },
+    /// Discover installed desktop entries, launch, wait or focus.
+    App(apps::App),
+    /// Trace an absolute path, cubic Bezier, arc or ellipse.
+    Mouse(paths::Path),
+    /// Measure local image colors and changed pixels, optionally in a region.
+    Analyze {
+        source: String,
+        #[arg(long)]
+        compare: Option<String>,
+        #[arg(long)]
+        region: Option<String>,
+    },
     /// Run the sole swaylock supervisor from a fresh compositor session (CLI only).
     #[serde(skip)]
     SwaylockService {},
@@ -97,7 +130,7 @@ enum Command {
     Workspaces {},
     /// Activate a numbered workspace and verify the result.
     Workspace { number: u32 },
-    /// List Wayland outputs, pixel modes, integer scales and protocols.
+    /// List Wayland outputs, logical positions and sizes, pixel modes and protocols.
     Outputs {},
     /// List registered AT-SPI applications and their process IDs.
     Apps {},
@@ -144,16 +177,19 @@ enum Command {
     Inspect { id: String },
     /// Resolve a zero-based AT-SPI table cell without walking intermediate rows.
     Cell { id: String, row: i32, column: i32 },
-    /// Wait for one exact text, numeric value or present state without repeating an action.
+    /// Observe content, UI changes, dialogs or windows without repeating an action.
     Wait {
-        id: String,
+        id: Option<String>,
+        #[command(flatten)]
+        #[serde(flatten)]
+        watch: watch::Watch,
         #[arg(long)]
         text: Option<String>,
         #[arg(long, allow_negative_numbers = true)]
         value: Option<f64>,
         #[arg(long)]
         state: Option<String>,
-        /// Local observation deadline in milliseconds (default 1500, maximum 4000).
+        /// Local deadline in ms (default 1500, maximum 4000 for ID assertions or 10000 for observers).
         #[arg(long)]
         timeout_ms: Option<u64>,
     },
@@ -178,7 +214,14 @@ enum Command {
         value: f64,
     },
     /// Invoke an exact advertised action on a result ID.
-    Act { id: String, action: String },
+    Act {
+        id: String,
+        action: Option<String>,
+        /// Observe a newly active dialog in the same process, even if the action blocks.
+        #[arg(long)]
+        #[serde(default)]
+        expect_dialog: bool,
+    },
     /// Request keyboard focus via AT-SPI.
     Focus { id: String },
     /// Replace the contents of an editable non-password field.
@@ -257,7 +300,10 @@ struct Request {
     command: Command,
 }
 
+use agent::VecSteps;
 struct Desktop {
+    events: OnceCell<tokio::sync::watch::Receiver<()>>,
+    agent: agent::State,
     access: OnceCell<atspi_connection::AccessibilityConnection>,
     writes: Mutex<Option<input::Session>>,
     templates: vision::Templates,
@@ -266,10 +312,24 @@ struct Desktop {
 
 impl Desktop {
     async fn execute(&self, cmd: Command, control: bool) -> Result<Value> {
+        if let Command::Script { steps } = cmd {
+            let _guard = self.agent.serial.write().await;
+            return self.script(steps, control).await;
+        }
+        let _guard = self.agent.serial.read().await;
+        self.dispatch(cmd, control).await
+    }
+
+    async fn dispatch(&self, mut cmd: Command, control: bool) -> Result<Value> {
         use Command::*;
         let write = !matches!(
             cmd,
             Status {}
+                | Ui(_)
+                | App(apps::App {
+                    operation: apps::Op::List | apps::Op::Search | apps::Op::Wait,
+                    ..
+                })
                 | Capabilities {}
                 | Snapshot {}
                 | Players { .. }
@@ -312,77 +372,111 @@ impl Desktop {
                 | Type { .. }
                 | Click { .. }
                 | Scroll { .. }
+                | Mouse(_)
         );
-        let budget = if physical { 90 } else { 6 };
-        timeout(Duration::from_secs(budget), async {
-            match cmd {
-                Status {} => Ok(input::status().await),
-                InputSession { devices } => {
-                    input::configure(writer.as_deref_mut().ok_or("read_only")?, devices).await
+        let budget = if physical {
+            90
+        } else if matches!(cmd, Wait { .. } | App(_)) {
+            12
+        } else {
+            6
+        };
+        let target = self.agent.target.lock().await.clone();
+        timeout(
+            Duration::from_secs(budget),
+            agent::TARGET.scope(target, async {
+                self.agent.expand(&mut cmd).await?;
+                if let Move(m) | Drag { motion: m, .. } = &mut cmd {
+                    self.map_motion(m).await?;
                 }
-                Screenshot { output, region } => capture::save(output, region).await,
-                Template { name, path } => self.templates.store(name, path).await,
-                Locate(query) => {
-                    self.templates
-                        .locate(query, writer.as_deref_mut().ok_or("read_only")?)
+                match cmd {
+                    Ui(q) => self.ui(q).await,
+                    Target { window, pid, clear } => self.agent.bind(window, pid, clear).await,
+                    App(q) => apps::execute(q).await,
+                    Analyze {
+                        source,
+                        compare,
+                        region,
+                    } => vision::analyze(source, compare, region).await,
+                    Mouse(path) => {
+                        self.trace(path, writer.as_deref_mut().ok_or("read_only")?)
+                            .await
+                    }
+                    Wait {
+                        id,
+                        watch,
+                        text,
+                        value,
+                        state,
+                        timeout_ms,
+                    } if watch.enabled() => {
+                        if id.is_some() || text.is_some() || value.is_some() || state.is_some() {
+                            return Err("invalid_condition");
+                        }
+                        input::check_unlocked().await?;
+                        self.watch(watch, timeout_ms.unwrap_or(1500)).await
+                    }
+                    Status {} => Ok(input::status().await),
+                    InputSession { devices } => {
+                        input::configure(writer.as_deref_mut().ok_or("read_only")?, devices).await
+                    }
+                    Screenshot { output, region } => capture::save(output, region).await,
+                    Template { name, path } => self.templates.store(name, path).await,
+                    Locate(query) => {
+                        self.templates
+                            .locate(query, writer.as_deref_mut().ok_or("read_only")?)
+                            .await
+                    }
+                    Toplevels { .. }
+                    | Window { .. }
+                    | WindowSearch(_)
+                    | WindowState(_)
+                    | WindowGeometry(_)
+                    | Pointer {}
+                    | Workspaces {}
+                    | Workspace { .. } => {
+                        if write {
+                            input::check_unlocked().await?;
+                        }
+                        wm::execute(cmd).await
+                    }
+                    Capabilities {} | Players { .. } | Media { .. } => {
+                        if write {
+                            input::check_unlocked().await?;
+                        }
+                        services::execute(cmd).await
+                    }
+                    Outputs {} => tokio::task::spawn_blocking(display::outputs)
                         .await
-                }
-                Toplevels { .. }
-                | Window { .. }
-                | WindowSearch(_)
-                | WindowState(_)
-                | WindowGeometry(_)
-                | Pointer {}
-                | Workspaces {}
-                | Workspace { .. } => {
-                    if write {
-                        input::check_unlocked().await?;
+                        .map_err(|_| "wayland_failed")?,
+                    Key { .. }
+                    | Move(_)
+                    | Drag { .. }
+                    | Gesture { .. }
+                    | Type { .. }
+                    | Click { .. }
+                    | Scroll { .. } => {
+                        input::send(writer.as_deref_mut().ok_or("read_only")?, cmd).await
                     }
-                    wm::execute(cmd).await
-                }
-                Capabilities {} | Players { .. } | Media { .. } => {
-                    if write {
-                        input::check_unlocked().await?;
+                    _ => {
+                        if write
+                            || matches!(
+                                cmd,
+                                Read { .. }
+                                    | Inspect { .. }
+                                    | Wait { .. }
+                                    | Cell { .. }
+                                    | Find { bounds: true, .. }
+                            )
+                        {
+                            input::check_unlocked().await?;
+                        }
+                        let access = self.access().await?;
+                        accessibility::execute(access, cmd).await
                     }
-                    services::execute(cmd).await
                 }
-                Outputs {} => tokio::task::spawn_blocking(display::outputs)
-                    .await
-                    .map_err(|_| "wayland_failed")?,
-                Key { .. }
-                | Move(_)
-                | Drag { .. }
-                | Gesture { .. }
-                | Type { .. }
-                | Click { .. }
-                | Scroll { .. } => {
-                    input::send(writer.as_deref_mut().ok_or("read_only")?, cmd).await
-                }
-                _ => {
-                    if write
-                        || matches!(
-                            cmd,
-                            Read { .. }
-                                | Inspect { .. }
-                                | Wait { .. }
-                                | Cell { .. }
-                                | Find { bounds: true, .. }
-                        )
-                    {
-                        input::check_unlocked().await?;
-                    }
-                    let access = self
-                        .access
-                        .get_or_try_init(|| async {
-                            atspi_connection::AccessibilityConnection::new()
-                                .await
-                                .map_err(|_| "atspi_unavailable")
-                        })
-                        .await?;
-                    accessibility::execute(access, cmd).await
-                }
-            }
-        })
+            }),
+        )
         .await
         .map_err(|_| if write { "outcome_unknown" } else { "timeout" })?
     }
@@ -417,11 +511,13 @@ impl Server {
 
 async fn run() -> Result<()> {
     let args = Cli::parse();
-    if args.skill {
-        print!("{}", include_str!("../SKILL.md"));
+    if let Some(topic) = args.skill {
+        print!("{}", agent::skill(&topic)?);
         return Ok(());
     }
     let desktop = Desktop {
+        events: OnceCell::new(),
+        agent: agent::State::default(),
         access: OnceCell::new(),
         writes: Mutex::new(None),
         templates: vision::Templates::default(),

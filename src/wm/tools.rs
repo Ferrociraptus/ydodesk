@@ -8,7 +8,7 @@ use std::time::Duration;
 pub struct Search {
     pub pattern: Option<String>,
     #[arg(long)]
-    id: Option<String>,
+    pub(crate) id: Option<String>,
     #[arg(long)]
     pid: Option<u32>,
     #[arg(long)]
@@ -38,7 +38,7 @@ pub struct Search {
 #[schemars(crate = "rmcp::schemars")]
 #[serde(deny_unknown_fields)]
 pub struct Geometry {
-    id: String,
+    pub(crate) id: String,
     #[arg(long, allow_hyphen_values = true)]
     x: Option<String>,
     #[arg(long, allow_hyphen_values = true)]
@@ -56,7 +56,7 @@ pub struct Geometry {
 #[schemars(crate = "rmcp::schemars")]
 #[serde(deny_unknown_fields)]
 pub struct Properties {
-    id: String,
+    pub(crate) id: String,
     #[arg(long, value_delimiter = ',')]
     #[serde(default)]
     add: Vec<String>,

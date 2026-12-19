@@ -29,7 +29,13 @@ impl Node {
     // A cross-process freshness check, never an authorization credential.
     fn id(&self, pid: u32) -> String {
         let mut hash = DefaultHasher::new();
-        (&self.object, self.role, &self.name).hash(&mut hash);
+        let volatile = matches!(self.role, Role::Window | Role::Frame | Role::Dialog);
+        (
+            &self.object,
+            self.role,
+            if volatile { "" } else { &self.name },
+        )
+            .hash(&mut hash);
         format!("{pid}:{:016x}:{}", hash.finish(), self.object.path_as_str())
     }
 
@@ -287,7 +293,7 @@ async fn find(access: &AccessibilityConnection, cmd: Command) -> Result<Value> {
         ..
     } = cmd
     else {
-        return find_once(access, &cmd, &mut pinned).await;
+        return find_once(access, &cmd, &mut pinned, false).await;
     };
     if !(1..=4000).contains(&ms) {
         return Err("invalid_timeout");
@@ -295,7 +301,7 @@ async fn find(access: &AccessibilityConnection, cmd: Command) -> Result<Value> {
     timeout(Duration::from_millis(ms), async {
         let mut delay = 50;
         loop {
-            let result = find_once(access, &cmd, &mut pinned).await?;
+            let result = find_once(access, &cmd, &mut pinned, false).await?;
             if result["items"][0].is_object() {
                 return Ok(result);
             }
@@ -310,10 +316,11 @@ async fn find(access: &AccessibilityConnection, cmd: Command) -> Result<Value> {
     .map_err(|_| "condition_timeout")?
 }
 
-async fn find_once(
+pub(crate) async fn find_once(
     access: &AccessibilityConnection,
     cmd: &Command,
     pinned: &mut Option<VecDeque<Object>>,
+    tree: bool,
 ) -> Result<Value> {
     let Command::Find {
         pid,
@@ -338,7 +345,7 @@ async fn find_once(
         crate::input::check_unlocked().await?;
     }
     let limit = limit.unwrap_or(12);
-    if !(1..=50).contains(&limit) {
+    if limit == 0 || limit > if tree { 128 } else { 50 } {
         return Err("invalid_limit");
     }
     let bus = access.connection();
@@ -360,6 +367,7 @@ async fn find_once(
     } else {
         *pinned = Some(queue.clone());
     }
+    let mut parents = std::collections::HashMap::<Object, String>::new();
     let mut seen = HashSet::new();
     let mut items = Vec::new();
     let mut skipped = 0;
@@ -378,21 +386,36 @@ async fn find_once(
                 skipped += 1;
                 continue;
             };
+            let include = (!*exact || Some(&node.name) == name.as_ref())
+                && node.matches(name, role, state)
+                && (!tree
+                    || !node.name.is_empty()
+                    || !matches!(node.role, Role::Filler | Role::Panel | Role::Unknown));
+            let parent = parents.get(&node.object).cloned().unwrap_or_default();
             for child in children {
                 if queue.len() >= BUDGET {
                     truncated = true;
                     break;
                 }
                 if child.name() == node.object.name() && !seen.contains(&child) {
+                    if tree {
+                        parents.entry(child.clone()).or_insert_with(|| {
+                            if include {
+                                node.id(pid)
+                            } else {
+                                parent.clone()
+                            }
+                        });
+                    }
                     queue.push_back(child);
                 }
             }
-            if (!*exact || Some(&node.name) == name.as_ref()) && node.matches(name, role, state) {
+            if include {
                 if items.len() == limit {
                     truncated = true;
                     break;
                 }
-                items.push(node);
+                items.push((node, parent));
             }
         }
         if truncated && items.len() == limit {
@@ -400,7 +423,13 @@ async fn find_once(
         }
     }
     let items = stream::iter(items)
-        .map(|node| async move { describe(bus, &node, pid, false, *compact, *bounds).await })
+        .map(|(node, parent)| async move {
+            let mut row = describe(bus, &node, pid, false, *compact, *bounds).await?;
+            if tree {
+                row["parent"] = json!(parent);
+            }
+            Ok::<_, &'static str>(row)
+        })
         .buffered(FANOUT)
         .collect::<Vec<_>>()
         .await;
@@ -608,6 +637,53 @@ async fn cell(access: &AccessibilityConnection, id: &str, row: i32, column: i32)
     Ok(json!({"rows":rows,"columns":columns,"row":row,"column":column,"item":item}))
 }
 
+pub async fn screen_rect(access: &AccessibilityConnection, id: &str) -> Result<[i32; 4]> {
+    let n = resolve(access, id).await?;
+    let bad = "layout_unavailable";
+    let a = n
+        .object
+        .as_accessible_proxy(access.connection())
+        .await
+        .map_err(|_| bad)?;
+    let p = a.proxies().await.map_err(|_| bad)?;
+    let (x, y, w, h) = p
+        .component()
+        .await
+        .map_err(|_| bad)?
+        .get_extents(CoordType::Screen)
+        .await
+        .map_err(|_| bad)?;
+    Ok([x, y, w, h])
+}
+
+async fn dialogs(access: &AccessibilityConnection, pid: u32) -> Result<Vec<String>> {
+    let rows = list(
+        access,
+        &Command::Windows {
+            pid: Some(pid),
+            titles: false,
+        },
+    )
+    .await?;
+    if rows["skipped_apps"] != 0 {
+        return Err("incomplete_inventory");
+    }
+    Ok(rows["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|v| {
+            v["role"] == "dialog"
+                && v["states"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|s| s == "active")
+        })
+        .map(|v| v["id"].as_str().unwrap().to_owned())
+        .collect())
+}
+
 pub async fn execute(access: &AccessibilityConnection, cmd: Command) -> Result<Value> {
     if let Command::Wait {
         id,
@@ -615,6 +691,7 @@ pub async fn execute(access: &AccessibilityConnection, cmd: Command) -> Result<V
         value,
         state,
         timeout_ms,
+        ..
     } = cmd
     {
         let condition = match (text, value, state) {
@@ -623,7 +700,13 @@ pub async fn execute(access: &AccessibilityConnection, cmd: Command) -> Result<V
             (None, None, Some(s)) if !s.is_empty() => Condition::State(s),
             _ => return Err("invalid_condition"),
         };
-        return wait_for(access, &id, condition, timeout_ms.unwrap_or(1500)).await;
+        return wait_for(
+            access,
+            &id.ok_or("invalid_condition")?,
+            condition,
+            timeout_ms.unwrap_or(1500),
+        )
+        .await;
     }
     let id = match &cmd {
         Command::Apps {} | Command::Windows { .. } | Command::Snapshot {} => {
@@ -718,7 +801,11 @@ pub async fn execute(access: &AccessibilityConnection, cmd: Command) -> Result<V
                 .ok_or("outcome_unknown")?;
             return Ok(json!({"value":actual,"matched":actual==value}));
         }
-        Command::Act { action, .. } => {
+        Command::Act {
+            action,
+            expect_dialog,
+            id,
+        } => {
             let a = interfaces
                 .action()
                 .await
@@ -727,10 +814,30 @@ pub async fn execute(access: &AccessibilityConnection, cmd: Command) -> Result<V
             let mut matching = actions
                 .iter()
                 .enumerate()
-                .filter(|(_, item)| item.name == action);
+                .filter(|(_, item)| action.as_ref().is_none_or(|name| item.name == *name));
             let (index, _) = matching.next().ok_or("unsupported_action")?;
             if matching.next().is_some() {
                 return Err("ambiguous_action");
+            }
+            if expect_dialog {
+                let pid = parse_id(&id)?.0;
+                let before = dialogs(access, pid).await?;
+                let mut action = std::pin::pin!(a.do_action(index as i32));
+                let mut pending = true;
+                loop {
+                    tokio::select! {
+                        accepted=&mut action,if pending=>{
+                            if matches!(accepted,Ok(false)){return Err("action_rejected")}
+                            pending=false;
+                        }
+                        _=tokio::time::sleep(Duration::from_millis(80))=>{
+                            crate::input::check_unlocked().await?;
+                            if let Ok(rows)=dialogs(access,pid).await && let [new]=rows.as_slice() && !before.contains(new){
+                                return Ok(json!({"id":new,"verified":true}))
+                            }
+                        }
+                    }
+                }
             }
             a.do_action(index as i32).await
         }

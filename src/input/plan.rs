@@ -10,9 +10,11 @@ const BUTTON: &str = "NotifyPointerButton";
 #[serde(deny_unknown_fields)]
 pub struct Motion {
     #[arg(allow_negative_numbers = true)]
-    pub dx: i32,
+    pub dx: crate::paths::Coord,
     #[arg(allow_negative_numbers = true)]
-    pub dy: i32,
+    pub dy: crate::paths::Coord,
+    #[arg(long)]
+    pub space: Option<String>,
     /// Travel time in milliseconds, at most 5000.
     #[arg(long)]
     pub duration_ms: Option<u64>,
@@ -87,10 +89,11 @@ impl Plan {
             return Err("invalid_duration");
         }
         self.device |= 2;
+        let (x, y) = (motion.dx.integer()?, motion.dy.integer()?);
         if motion.absolute {
-            self.target = Some((motion.dx, motion.dy));
+            self.target = Some((x, y));
         }
-        self.events.push(Event::Move(motion.dx, motion.dy, ms));
+        self.events.push(Event::Move(x, y, ms));
         Ok(())
     }
     fn validate(&self) -> Result<()> {

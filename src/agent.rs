@@ -1,0 +1,361 @@
+use crate::{Command, Desktop, Result, accessibility, input, wm};
+use rmcp::schemars::{self, JsonSchema};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, HashMap};
+use tokio::sync::{Mutex, RwLock};
+
+pub fn skill(topic: &str) -> Result<&'static str> {
+    Ok(match topic {
+        "core" => include_str!("../SKILL.md"),
+        "accessibility" => include_str!("../skills/accessibility.md"),
+        "windows" => include_str!("../skills/windows.md"),
+        "input" => include_str!("../skills/input.md"),
+        "graphics" => include_str!("../skills/graphics.md"),
+        "vision" => include_str!("../skills/vision.md"),
+        "troubleshooting" => include_str!("../skills/troubleshooting.md"),
+        _ => return Err("unknown_skill"),
+    })
+}
+
+#[derive(Debug, clap::Args, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Ui {
+    #[arg(long)]
+    pub pid: Option<u32>,
+    #[arg(long)]
+    #[serde(default)]
+    active: bool,
+    #[arg(long)]
+    within: Option<String>,
+    #[arg(long)]
+    limit: Option<usize>,
+    #[arg(long)]
+    #[serde(default)]
+    diff: bool,
+    #[arg(long)]
+    #[serde(default)]
+    bounds: bool,
+    #[arg(long)]
+    #[serde(default)]
+    all: bool,
+}
+
+#[derive(Default)]
+struct Cache {
+    ids: Vec<String>,
+    last: Option<(String, BTreeMap<String, Value>)>,
+}
+impl Cache {
+    fn alias(&mut self, id: &str) -> Result<String> {
+        if id.is_empty() {
+            return Ok(String::new());
+        }
+        let n = match self.ids.iter().position(|v| v == id) {
+            Some(n) => n + 1,
+            None => {
+                if self.ids.len() >= 4096 {
+                    return Err("reference_limit");
+                }
+                self.ids.push(id.to_owned());
+                self.ids.len()
+            }
+        };
+        Ok(format!(
+            "@{}{n}",
+            if id.starts_with(|c: char| c.is_ascii_digit()) {
+                ""
+            } else {
+                "w"
+            }
+        ))
+    }
+    fn resolve(&self, id: &str) -> Result<String> {
+        let Some(n) = id.strip_prefix('@') else {
+            return Ok(id.to_owned());
+        };
+        let index = n
+            .trim_start_matches('w')
+            .parse::<usize>()
+            .ok()
+            .and_then(|n| n.checked_sub(1))
+            .ok_or("stale_id")?;
+        let raw = self.ids.get(index).ok_or("stale_id")?;
+        if n.starts_with('w') == raw.starts_with(|c: char| c.is_ascii_digit()) {
+            return Err("stale_id");
+        }
+        Ok(raw.clone())
+    }
+}
+#[derive(Default)]
+pub struct State {
+    cache: Mutex<Cache>,
+    pub serial: RwLock<()>,
+    pub target: Mutex<Option<String>>,
+}
+tokio::task_local! {pub static TARGET:Option<String>;}
+pub async fn active() -> Result<Value> {
+    let windows = wm::inventory().await?;
+    let mut rows = windows.iter().filter(|w| w["active"] == true);
+    let first = rows.next().ok_or("no_active_window")?;
+    if rows.next().is_some() || windows.iter().filter(|w| w["id"] == first["id"]).count() != 1 {
+        return Err("ambiguous_window");
+    }
+    Ok(first.clone())
+}
+pub async fn guard() -> Result<()> {
+    if let Some(id) = TARGET.try_with(Clone::clone).ok().flatten()
+        && active().await.map_err(|_| "target_lost")?["id"] != id
+    {
+        return Err("target_lost");
+    }
+    Ok(())
+}
+
+impl State {
+    pub async fn resolve(&self, id: &str) -> Result<String> {
+        self.cache.lock().await.resolve(id)
+    }
+    pub async fn bind(
+        &self,
+        window: Option<String>,
+        pid: Option<u32>,
+        clear: bool,
+    ) -> Result<Value> {
+        if window.is_some() as u8 + pid.is_some() as u8 + clear as u8 != 1 {
+            return Err("invalid_target");
+        }
+        let mut target = self.target.lock().await;
+        if clear {
+            *target = None;
+            return Ok(json!({"bound":false}));
+        }
+        input::check_unlocked().await?;
+        let row = active().await?;
+        if window.is_some_and(|id| row["id"] != id) || pid.is_some_and(|p| row["pid"] != p) {
+            return Err("target_lost");
+        }
+        *target = Some(row["id"].as_str().ok_or("invalid_reply")?.to_owned());
+        Ok(json!({"bound":true,"id":*target}))
+    }
+    pub async fn expand(&self, cmd: &mut Command) -> Result<()> {
+        use Command::*;
+        let id = match cmd {
+            Inspect { id }
+            | Read { id, .. }
+            | Act { id, .. }
+            | Focus { id }
+            | Text { id, .. }
+            | Cell { id, .. }
+            | Caret { id, .. }
+            | SelectText { id, .. }
+            | SetValue { id, .. }
+            | Window { id, .. } => Some(id),
+            Wait { id, watch, .. } => id.as_mut().or(watch.reference()),
+            Target { window, .. } => window.as_mut(),
+            Find { within, .. } => within.as_mut(),
+            Ui(q) => q.within.as_mut(),
+            WindowSearch(q) => q.id.as_mut(),
+            App(q) if matches!(q.operation, crate::apps::Op::Wait | crate::apps::Op::Focus) => {
+                q.query.as_mut()
+            }
+            WindowGeometry(q) => Some(&mut q.id),
+            WindowState(q) => Some(&mut q.id),
+            _ => None,
+        };
+        if let Some(id) = id {
+            *id = self.resolve(id).await?;
+        }
+        Ok(())
+    }
+}
+
+impl Desktop {
+    pub async fn access(&self) -> Result<&atspi_connection::AccessibilityConnection> {
+        self.access
+            .get_or_try_init(|| async {
+                atspi_connection::AccessibilityConnection::new()
+                    .await
+                    .map_err(|_| "atspi_unavailable")
+            })
+            .await
+    }
+    pub async fn ui(&self, q: Ui) -> Result<Value> {
+        input::check_unlocked().await?;
+        if q.pid.is_some() && q.active {
+            return Err("invalid_target");
+        }
+        let window = if q.pid.is_none() {
+            Some(active().await?)
+        } else {
+            None
+        };
+        let pid = q
+            .pid
+            .or_else(|| window.as_ref()?["pid"].as_u64()?.try_into().ok())
+            .ok_or("pid_unavailable")?;
+        let mut cache = self.agent.cache.lock().await;
+        let wid = window
+            .as_ref()
+            .and_then(|w| w["id"].as_str())
+            .map(|id| cache.alias(id))
+            .transpose()?;
+        let key = format!(
+            "{pid}:{wid:?}:{:?}:{}:{}:{:?}",
+            q.within, q.bounds, q.all, q.limit
+        );
+        let cmd = Command::Find {
+            pid,
+            name: None,
+            role: None,
+            state: (!q.all).then(|| "showing".into()),
+            within: q.within,
+            exact: false,
+            compact: false,
+            bounds: q.bounds,
+            timeout_ms: None,
+            limit: Some(q.limit.unwrap_or(64)),
+        };
+        let mut tree =
+            accessibility::find_once(self.access().await?, &cmd, &mut None, true).await?;
+        let mut rows = BTreeMap::new();
+        let mut items = Vec::new();
+        for row in tree["items"].as_array_mut().ok_or("invalid_reply")? {
+            let id = cache.alias(row["id"].as_str().ok_or("invalid_reply")?)?;
+            let parent = cache.alias(row["parent"].as_str().unwrap_or_default())?;
+            let mut item = json!([id, parent, row["role"], row["name"]]);
+            let mut details = json!({});
+            for field in ["actions", "window_rect", "editable", "readable"] {
+                if !row[field].is_null() {
+                    details[field] = row[field].take();
+                }
+            }
+            let flags: Vec<_> = row["states"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|s| {
+                    matches!(
+                        s.as_str(),
+                        Some(
+                            "focused" | "active" | "checked" | "selected" | "expanded" | "pressed"
+                        )
+                    )
+                })
+                .collect();
+            if !flags.is_empty() {
+                details["states"] = json!(flags);
+            }
+            if details != json!({}) {
+                item.as_array_mut().unwrap().push(details);
+            }
+            rows.insert(id, item.clone());
+            items.push(item);
+        }
+        let partial = tree["truncated"] == true || tree["skipped"] != 0;
+        let mut result = json!({"pid":pid,"window":wid,"partial":partial});
+        if q.diff {
+            let (_, old) = cache
+                .last
+                .as_ref()
+                .filter(|(k, _)| *k == key)
+                .ok_or("snapshot_required")?;
+            result["changed"] = json!(
+                items
+                    .iter()
+                    .filter(|v| old.get(v[0].as_str().unwrap()) != Some(*v))
+                    .collect::<Vec<_>>()
+            );
+            if !partial {
+                result["removed"] = json!(
+                    old.keys()
+                        .filter(|k| !rows.contains_key(*k))
+                        .collect::<Vec<_>>()
+                );
+            }
+        } else {
+            result["items"] = json!(items);
+        }
+        cache.last = Some((key, rows));
+        Ok(result)
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(transparent)]
+pub struct VecSteps(Vec<Value>);
+pub fn parse_steps(raw: &str) -> Result<VecSteps> {
+    serde_json::from_str(raw).map_err(|_| "invalid_script")
+}
+
+impl Desktop {
+    pub async fn script(&self, steps: VecSteps, control: bool) -> Result<Value> {
+        if !control {
+            return Err("read_only");
+        }
+        if !(1..=32).contains(&steps.0.len()) {
+            return Err("invalid_script");
+        }
+        let mut plan = Vec::new();
+        for mut step in steps.0 {
+            let map = step.as_object_mut().ok_or("invalid_script")?;
+            let bind = map.remove("as");
+            let condition = map.remove("if");
+            if map.get("cmd") == Some(&json!("script"))
+                || bind.iter().chain(&condition).any(|s| !s.is_string())
+            {
+                return Err("invalid_script");
+            }
+            serde_json::from_value::<Command>(step.clone()).map_err(|_| "invalid_command")?;
+            plan.push((step, bind, condition));
+        }
+        let mut vars = HashMap::<String, Value>::new();
+        let mut result = Value::Null;
+        let mut count = 0;
+        for (mut step, bind, condition) in plan {
+            if let Some(cond) = condition {
+                let v = vars
+                    .get(cond.as_str().unwrap().trim_start_matches('$'))
+                    .ok_or("unknown_variable")?;
+                if v["items"].as_array().is_some_and(Vec::is_empty) || v["matched"] == false {
+                    continue;
+                }
+            }
+            for field in [
+                "id",
+                "within",
+                "window",
+                "changed",
+                "closed",
+                "window_active",
+            ] {
+                if let Some(name) = step[field].as_str().and_then(|s| s.strip_prefix('$')) {
+                    let v = vars.get(name).ok_or("unknown_variable")?;
+                    let target = if let Some(items) = v["items"].as_array() {
+                        if items.len() != 1
+                            || v["truncated"] == true
+                            || v["partial"] == true
+                            || v["skipped"].as_u64().unwrap_or_default() > 0
+                        {
+                            return Err("ambiguous_target");
+                        }
+                        &items[0]
+                    } else {
+                        v
+                    };
+                    step[field] = target["id"]
+                        .as_str()
+                        .map(|s| json!(s))
+                        .ok_or("missing_target")?;
+                }
+            }
+            let cmd = serde_json::from_value(step).map_err(|_| "invalid_command")?;
+            result = self.dispatch(cmd, control).await?;
+            count += 1;
+            if let Some(key) = bind {
+                vars.insert(key.as_str().unwrap().to_owned(), result.clone());
+            }
+        }
+        Ok(json!({"executed":count,"result":result}))
+    }
+}

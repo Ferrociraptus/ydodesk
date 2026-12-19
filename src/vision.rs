@@ -110,6 +110,55 @@ pub(crate) fn region(spec: Option<&str>, w: u32, h: u32) -> Result<[u32; 4]> {
     Ok([x, y, a, b])
 }
 
+pub async fn analyze(
+    source: String,
+    compare: Option<String>,
+    spec: Option<String>,
+) -> Result<Value> {
+    tokio::task::spawn_blocking(move || {
+        let frame = decode(&source, 8192)?;
+        let reference = compare.map(|p| decode(&p, 8192)).transpose()?;
+        if reference
+            .as_ref()
+            .is_some_and(|r| r.dimensions() != frame.dimensions())
+        {
+            return Err("size_mismatch");
+        }
+        let [x, y, w, h] = region(spec.as_deref(), frame.width(), frame.height())?;
+        let mut total = [0u64; 3];
+        let mut count = 0;
+        let (mut l, mut t, mut r, mut b) = (x + w, y + h, x, y);
+        for j in y..y + h {
+            for i in x..x + w {
+                let p = frame.get_pixel(i, j);
+                for (sum, c) in total.iter_mut().zip(p.0) {
+                    *sum += u64::from(c);
+                }
+                if reference
+                    .as_ref()
+                    .is_some_and(|img| img.get_pixel(i, j) != p)
+                {
+                    count += 1;
+                    l = l.min(i);
+                    t = t.min(j);
+                    r = r.max(i);
+                    b = b.max(j);
+                }
+            }
+        }
+        let mut out = json!({"region":[x,y,w,h],"mean_rgb":total.map(|n|n/u64::from(w*h))});
+        if reference.is_some() {
+            out["changed"] = json!(count);
+            if count > 0 {
+                out["bounds"] = json!([l, t, r - l + 1, b - t + 1]);
+            }
+        }
+        Ok(out)
+    })
+    .await
+    .map_err(|_| "invalid_image")?
+}
+
 type Hit = (u64, u32, u32);
 
 fn scan(
@@ -300,8 +349,9 @@ impl Templates {
             let pos =
                 |n: u32, origin: i32| origin.saturating_add((n as f64 / scale).round() as i32);
             let motion = input::Motion {
-                dx: pos(x + w / 2, ox),
-                dy: pos(y + h / 2, oy),
+                dx: crate::paths::Coord::Px(pos(x + w / 2, ox)),
+                dy: crate::paths::Coord::Px(pos(y + h / 2, oy)),
+                space: None,
                 duration_ms: None,
                 absolute: true,
             };

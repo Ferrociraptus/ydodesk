@@ -1,0 +1,286 @@
+use crate::{Command, Desktop, Result, accessibility, display, input, wm};
+use rmcp::schemars::{self, JsonSchema};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum Coord {
+    Px(i32),
+    Percent(String),
+}
+impl std::str::FromStr for Coord {
+    type Err = &'static str;
+    fn from_str(s: &str) -> Result<Self> {
+        Ok(s.parse()
+            .map(Self::Px)
+            .unwrap_or_else(|_| Self::Percent(s.into())))
+    }
+}
+impl Coord {
+    pub fn integer(&self) -> Result<i32> {
+        match self {
+            Self::Px(n) => Ok(*n),
+            _ => Err("invalid_coordinate"),
+        }
+    }
+    fn local(&self, len: i32) -> Result<i32> {
+        let v = match self {
+            Self::Px(n) => *n,
+            Self::Percent(raw) => {
+                let pct = raw
+                    .strip_suffix('%')
+                    .and_then(|v| v.parse::<f64>().ok())
+                    .filter(|p| (0.0..=100.0).contains(p))
+                    .ok_or("invalid_coordinate")?;
+                ((len as f64 * pct / 100.).floor() as i32).min(len - 1)
+            }
+        };
+        (0..len).contains(&v).then_some(v).ok_or("outside_target")
+    }
+}
+
+#[derive(Debug, Clone, Copy, clap::ValueEnum, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+enum Kind {
+    Path,
+    Bezier,
+    Arc,
+    Ellipse,
+}
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(transparent)]
+struct Points(Vec<[i32; 2]>);
+fn points(raw: &str) -> Result<Points> {
+    serde_json::from_str(raw).map_err(|_| "invalid_points")
+}
+fn pair(raw: &str) -> Result<Vec<i32>> {
+    raw.split(',')
+        .map(|s| s.parse().map_err(|_| "invalid_coordinate"))
+        .collect()
+}
+#[derive(Debug, clap::Args, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Path {
+    kind: Kind,
+    #[arg(long,value_parser=points)]
+    points: Option<Points>,
+    /// X,Y in logical units.
+    #[arg(long, allow_hyphen_values = true)]
+    center: Option<String>,
+    /// Radius or horizontal,vertical radii.
+    #[arg(long)]
+    radius: Option<String>,
+    #[arg(long, allow_negative_numbers = true)]
+    from: Option<f64>,
+    #[arg(long, allow_negative_numbers = true)]
+    to: Option<f64>,
+    #[arg(long)]
+    button: Option<String>,
+    #[arg(long)]
+    duration_ms: Option<u64>,
+    #[arg(long)]
+    segments: Option<usize>,
+    #[arg(long)]
+    space: Option<String>,
+}
+impl Path {
+    fn samples(&self) -> Result<Vec<[i32; 2]>> {
+        let n = self.segments.unwrap_or(48);
+        if !(2..=60).contains(&n) || self.duration_ms.unwrap_or(600) > 4800 {
+            return Err("invalid_duration");
+        }
+        let bad = "invalid_path";
+        let mut out = Vec::new();
+        match self.kind {
+            Kind::Path | Kind::Bezier => {
+                let pts = &self.points.as_ref().ok_or(bad)?.0;
+                if !(2..=61).contains(&pts.len())
+                    || self.center.is_some()
+                    || self.radius.is_some()
+                    || self.from.is_some()
+                    || self.to.is_some()
+                {
+                    return Err(bad);
+                }
+                if matches!(self.kind, Kind::Path) {
+                    return Ok(pts.clone());
+                }
+                let [a, b, c, d] = pts.as_slice() else {
+                    return Err(bad);
+                };
+                for i in 0..=n {
+                    let t = i as f64 / n as f64;
+                    let s = 1. - t;
+                    out.push([0, 1].map(|j| {
+                        (s * s * s * a[j] as f64
+                            + 3. * s * s * t * b[j] as f64
+                            + 3. * s * t * t * c[j] as f64
+                            + t * t * t * d[j] as f64)
+                            .round() as i32
+                    }));
+                }
+            }
+            Kind::Ellipse | Kind::Arc => {
+                if self.points.is_some() {
+                    return Err(bad);
+                }
+                let center = pair(self.center.as_deref().ok_or(bad)?)?;
+                let [x, y] = center[..] else { return Err(bad) };
+                let radii = pair(self.radius.as_deref().ok_or(bad)?)?;
+                let (rx, ry) = match radii[..] {
+                    [r] => (r, r),
+                    [a, b] => (a, b),
+                    _ => return Err(bad),
+                };
+                let (from, to) = match (self.kind, self.from, self.to) {
+                    (Kind::Arc, Some(a), Some(b))
+                        if a.is_finite() && b.is_finite() && a != b && (a - b).abs() <= 360. =>
+                    {
+                        (a, b)
+                    }
+                    (Kind::Ellipse, None, None) => (0., 360.),
+                    _ => return Err(bad),
+                };
+                if rx <= 0 || ry <= 0 {
+                    return Err(bad);
+                }
+                for i in 0..=n {
+                    let t = (from + (to - from) * i as f64 / n as f64).to_radians();
+                    out.push([
+                        x.checked_add((rx as f64 * t.cos()).round() as i32)
+                            .ok_or(bad)?,
+                        y.checked_add((ry as f64 * t.sin()).round() as i32)
+                            .ok_or(bad)?,
+                    ]);
+                }
+            }
+        }
+        Ok(out)
+    }
+}
+
+fn rect(v: &Value) -> Result<[i32; 4]> {
+    let mut nums = [0; 4];
+    for (n, item) in nums.iter_mut().zip(["x", "y", "width", "height"]) {
+        *n = v[item]
+            .as_f64()
+            .filter(|n| n.is_finite())
+            .ok_or("layout_unavailable")?
+            .round() as i32;
+    }
+    Ok(nums)
+}
+impl Desktop {
+    async fn space(&self, space: &str) -> Result<[i32; 4]> {
+        let bad = "layout_unavailable";
+        let (kind, key) = space.split_once(':').ok_or("invalid_space")?;
+        let area = match kind {
+            "window" => {
+                let id = self.agent.resolve(key).await?;
+                let screens = wm::inventory().await?;
+                let mut hits = screens.iter().filter(|w| w["id"] == id);
+                let result = rect(&hits.next().ok_or(bad)?["geometry"])?;
+                if hits.next().is_some() {
+                    return Err("ambiguous_window");
+                }
+                result
+            }
+            "output" => {
+                let list = tokio::task::spawn_blocking(display::outputs)
+                    .await
+                    .map_err(|_| bad)??;
+                let mut hits = list["outputs"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|m| m["name"] == key);
+                let first = hits.next().ok_or(bad)?;
+                if hits.next().is_some() {
+                    return Err("ambiguous_output");
+                }
+                let [x, y]: [i32; 2] =
+                    serde_json::from_value(first["logical_position"].clone()).map_err(|_| bad)?;
+                let [w, h]: [i32; 2] =
+                    serde_json::from_value(first["logical_size"].clone()).map_err(|_| bad)?;
+                [x, y, w, h]
+            }
+            "element" => {
+                input::check_unlocked().await?;
+                accessibility::screen_rect(self.access().await?, &self.agent.resolve(key).await?)
+                    .await?
+            }
+            _ => return Err("invalid_space"),
+        };
+        if area[2] <= 0 || area[3] <= 0 || area[0] == i32::MIN || area[1] == i32::MIN {
+            return Err(bad);
+        }
+        Ok(area)
+    }
+    pub async fn map_motion(&self, m: &mut input::Motion) -> Result<()> {
+        if let Some(space) = m.space.take() {
+            m.absolute = true;
+            if space != "desktop" {
+                let [x, y, w, h] = self.space(&space).await?;
+                m.dx = Coord::Px(x.checked_add(m.dx.local(w)?).ok_or("invalid_coordinate")?);
+                m.dy = Coord::Px(y.checked_add(m.dy.local(h)?).ok_or("invalid_coordinate")?);
+            }
+        }
+        Ok(())
+    }
+    pub async fn trace(&self, p: Path, slot: &mut Option<input::Session>) -> Result<Value> {
+        let mut points = p.samples()?;
+        if let Some(space) = p.space.as_deref().filter(|s| *s != "desktop") {
+            let [x, y, w, h] = self.space(space).await?;
+            for pt in &mut points {
+                pt[0] = x
+                    .checked_add(Coord::Px(pt[0]).local(w)?)
+                    .ok_or("invalid_coordinate")?;
+                pt[1] = y
+                    .checked_add(Coord::Px(pt[1]).local(h)?)
+                    .ok_or("invalid_coordinate")?;
+            }
+        }
+        let n = (points.len() - 1) as u64;
+        let duration = p.duration_ms.unwrap_or(600);
+        let mut steps = vec![json!({"wait":40})];
+        if let Some(b) = &p.button {
+            if !matches!(b.as_str(), "left" | "right" | "middle") {
+                return Err("invalid_button");
+            }
+            steps.push(json!({"button-down":b}));
+        }
+        for (i, pair) in points.windows(2).enumerate() {
+            let i = i as u64;
+            let delta = [0, 1].map(|j| pair[1][j].saturating_sub(pair[0][j]));
+            if delta.iter().any(|d| d.unsigned_abs() > 8_000_000) {
+                return Err("invalid_motion");
+            }
+            steps.push(json!({"wait":duration*(i+1)/n-duration*i/n}));
+            steps.push(json!({"move":delta}));
+        }
+        if let Some(b) = &p.button {
+            steps.push(json!({"button-up":b}));
+        }
+        let sequence = input::parse_sequence(&json!(steps).to_string())?;
+        let [x, y] = points[0];
+        let first = input::send(
+            slot,
+            Command::Move(input::Motion {
+                dx: Coord::Px(x),
+                dy: Coord::Px(y),
+                absolute: true,
+                space: None,
+                duration_ms: None,
+            }),
+        )
+        .await?;
+        input::send(slot, Command::Gesture { sequence }).await?;
+        let [a, b] = *points.last().unwrap();
+        let verified = first["verified"] == true;
+        if verified && input::cursor().await? != (a, b) {
+            return Err("outcome_unknown");
+        }
+        Ok(json!({"sent":true,"verified":verified,"end":[a,b]}))
+    }
+}
