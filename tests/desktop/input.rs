@@ -66,7 +66,7 @@ async fn discover_screen_savers_without_desktop_environment_variables() {
 #[derive(Clone, Default)]
 pub(super) struct Portal {
     log: Arc<Mutex<Vec<String>>>,
-    denied: bool,
+    response_code: u32,
 }
 
 impl Portal {
@@ -90,7 +90,7 @@ impl Portal {
             &path,
             "org.freedesktop.portal.Request",
             "Response",
-            &(u32::from(self.denied), data),
+            &(self.response_code, data),
         )
         .await
         .unwrap();
@@ -103,6 +103,11 @@ impl Portal {
 
 #[zbus::interface(name = "org.freedesktop.portal.RemoteDesktop")]
 impl Portal {
+    #[zbus(property, name = "version")]
+    fn version(&self) -> u32 {
+        2
+    }
+
     #[zbus(property)]
     fn available_device_types(&self) -> u32 {
         3
@@ -201,6 +206,8 @@ async fn portal_grants_and_order() {
     let path = "/org/freedesktop/portal/desktop";
     conn.object_server().at(path, portal.clone()).await.unwrap();
     assert_eq!(bus.run(&["status"])["portal_device_mask"], 3);
+    assert_eq!(bus.run(&["status"])["portal_versions"]["remote_desktop"], 2);
+    assert!(portal.log.lock().unwrap().is_empty());
     let rows = bus.pipe(
         &["batch", "--control"],
         r#"{"cmd":"key","chord":"Ctrl+S"}
@@ -362,7 +369,7 @@ async fn portal_grants_and_order() {
         .at(
             path,
             Portal {
-                denied: true,
+                response_code: 1,
                 ..Portal::default()
             },
         )
@@ -372,6 +379,21 @@ async fn portal_grants_and_order() {
         bus.run(&["key", "shift+alt+super+F12"])["error"],
         "permission_denied"
     );
+    conn.object_server()
+        .remove::<Portal, _>(path)
+        .await
+        .unwrap();
+    conn.object_server()
+        .at(
+            path,
+            Portal {
+                response_code: 2,
+                ..Portal::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(bus.run(&["key", "a"])["error"], "portal_failed");
 }
 
 pub(super) struct Cursor;

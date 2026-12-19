@@ -78,7 +78,15 @@ pub async fn status() -> Value {
     let Ok(bus) = Connection::session().await else {
         return json!({"session_bus":false});
     };
-    let (lock, access, devices) = tokio::join!(
+    let version = async |interface: &'static str| {
+        Proxy::new(&bus, SERVICE, PATH, interface)
+            .await
+            .ok()?
+            .get_property::<u32>("version")
+            .await
+            .ok()
+    };
+    let (lock, access, devices, remote, screenshot) = tokio::join!(
         locked(&bus),
         async {
             Proxy::new(&bus, "org.a11y.Bus", "/org/a11y/bus", "org.a11y.Status")
@@ -96,8 +104,11 @@ pub async fn status() -> Value {
                 .await
                 .ok()
         },
+        version(REMOTE),
+        version("org.freedesktop.portal.Screenshot"),
     );
     json!({"session_bus":true, "locked":lock, "atspi_enabled":access,
+        "portal_versions":{"remote_desktop":remote,"screenshot":screenshot},
         "portal_device_mask":devices, "wayland_display":std::env::var_os("WAYLAND_DISPLAY").is_some()})
 }
 
@@ -154,10 +165,12 @@ async fn request(
     }
     let message = signals.next().await.ok_or("portal_closed")?;
     let (code, reply): (u32, Reply) = message.body().deserialize().map_err(|_| "portal_reply")?;
-    if code != 0 {
-        return Err("permission_denied");
+    match code {
+        0 => Ok(reply),
+        1 => Err("permission_denied"),
+        2 => Err("portal_failed"),
+        _ => Err("portal_reply"),
     }
-    Ok(reply)
 }
 
 pub async fn screenshot() -> Result<String> {

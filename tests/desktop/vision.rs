@@ -16,6 +16,10 @@ struct Capture(String);
 
 #[zbus::interface(name = "org.freedesktop.portal.Screenshot")]
 impl Capture {
+    #[zbus(property, name = "version")]
+    fn version(&self) -> u32 {
+        3
+    }
     async fn screenshot(
         &self,
         parent: &str,
@@ -177,6 +181,7 @@ async fn images_are_explicit_and_never_blindly_moved_to() {
         .await
         .unwrap();
     assert_eq!(bus.run(&["screenshot"])["path"], file);
+    assert_eq!(bus.run(&["status"])["portal_versions"]["screenshot"], 3);
     let repeated = bus.run(&[
         "locate",
         template,
