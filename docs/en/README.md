@@ -19,6 +19,8 @@ Choose the target PID from `apps`. Find a control using `ydodesk find PID --stat
 
 ## Using ydodesk
 
+- [Desktop sessions](SESSIONS.md) covers references, scripts, events, app launch, drawing and the Krita comparison.
+
 - [Real portal tests](PORTAL_TESTS.md) cover input and capture with KCalc in isolated KDE, GNOME and Sway sessions.
 
 - [Advanced automation](AUTOMATION.md) covers window search, placement, keyboard and pointer gestures, optional image matching and compatibility with kdotool and RustAutoGUI.

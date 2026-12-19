@@ -1,0 +1,119 @@
+# Working in a desktop session
+
+[Русский](../ru/SESSIONS.md) · [Guide](GUIDE.md)
+
+## Choose the application
+
+Load the short offline prompt with `ydodesk --skill`. Use `--skill=accessibility`, `windows`, `input`, `graphics`, `vision` or `troubleshooting` for one topic. Keep the requested method. For an in-app drawing use the application's tools.
+
+`apps` lists running accessible processes. `app list` and `app search` enumerate up to 256 visible applications from top-level .desktop files in the XDG data directories. Search ignores case. Launch uses an exact ID and the installed `gio launch` helper. It never accepts a shell command. A request can reuse an existing process. Confirm a unique compositor window with `app wait` or `app focus` using a PID, exact window ID or advertised app_id. An app_id can differ from a desktop file ID. Wait defaults to 3000 ms, maximum 10000. Substitute real identifiers in these examples.
+
+```sh
+ydodesk --skill=graphics
+ydodesk app search editor
+ydodesk app list
+ydodesk app launch org.example.Editor
+ydodesk app wait --pid 1234 --timeout-ms 3000
+ydodesk app focus --pid 1234
+ydodesk ui --active
+ydodesk batch --control
+```
+
+## Keep one session
+
+In batch send each JSON object on a separate line. MCP uses the same objects as the `command` argument of `desktop`. Use `serve --control` only for authorized changes. Batch exits on error. Keep one process for device grants, references, targets and snapshots. Independent CLI invocations need full IDs.
+
+`ui` defaults to the active application's PID. Rows are [reference, parent, role, name, optional details]. An empty parent denotes a root. Anonymous layout nodes may be collapsed. The tree spans the application, which may have several documents. Check the document before editing. Use `--within` for a subtree, `--all` to include hidden nodes, `--bounds` for window-relative rectangles and `--limit` for 1–128 rows (default 64). Each traversal visits at most 512 nodes. A partial response cannot establish absence.
+
+```jsonl
+{"cmd":"ui","active":true,"bounds":true}
+{"cmd":"inspect","id":"@3"}
+{"cmd":"act","id":"@3","action":"Press","expect_dialog":true}
+{"cmd":"ui","active":true,"bounds":true}
+```
+
+Replace @3 with the actual control. Use `act ID` without an action only when exactly one exists. `--expect-dialog` observes a newly active top-level AT-SPI dialog in the same process, including when a modal window blocks the action reply. Verify the dialog contents. On `outcome_unknown` inspect the current state before proceeding.
+
+Each process remembers up to 4096 short references. @w identifies a compositor window. AT-SPI references are revalidated against owner, path and role. A frame, window or dialog can change its title while retaining its ID. Other roles still check names. An object recreated with the same identifying properties may be indistinguishable. Refresh after structural changes. Use `--diff` with the same scope as the last snapshot for new or changed rows and removed references. Removals are omitted for partial scans.
+
+```jsonl
+{"cmd":"ui","pid":1234,"all":true}
+{"cmd":"ui","pid":1234,"all":true,"diff":true}
+```
+
+## Observe and combine operations
+
+```sh
+ydodesk wait --pid 1234 --dialog
+ydodesk wait --pid 1234 --appeared --role button --name Create
+ydodesk wait --changed ID --timeout-ms 2500
+ydodesk wait --closed ID
+ydodesk wait --window-active WINDOW_ID
+ydodesk wait --pid 1234 --idle 300
+```
+
+These waits default to 1500 ms and allow up to 10000. Appearance checks current presence, including a control already present. Names are exact. Narrow queries before using the returned ID. Change compares inspected metadata and available numeric or text content (up to 4096 characters) from the start of the wait. Idle means a stable sampled tree of up to 50 entries. Check `partial`. AT-SPI signals wake the observer with periodic checks as a fallback. With the native Wayland provider, window waits follow toplevel events. The wlroots handle remains pinned across title changes during the wait. The ext catalog reports closure only. Other adapters poll a pinned provider. A closed element requires evidence from a complete scan. For existing text, numeric or state assertions use the original `wait ID` syntax.
+
+```jsonl
+{"cmd":"script","steps":[{"cmd":"find","pid":1234,"role":"button","name":"Save","exact":true,"as":"save"},{"cmd":"act","id":"$save","action":"Press","if":"$save"}]}
+```
+
+`script` also accepts a JSON array as a single CLI argument. Each of 1–32 steps is a command with optional `as` and `if`. An empty result list or false matched flag skips a conditional step. Reference the ID of an earlier result with `$name` in id, within, window, changed, closed or window_active. A list must have one unambiguous entry. The response counts executed steps and returns the last result. Scripts run exclusively and stop at the first error. Completed steps remain in effect. Never retry a whole script blindly.
+
+## Draw and check the result
+
+```jsonl
+{"cmd":"input-session","devices":"pointer"}
+{"cmd":"target","window":"@w1"}
+{"cmd":"move","dx":"50%","dy":"50%","space":"window:@w1"}
+{"cmd":"mouse","kind":"arc","space":"window:@w1","center":"400,300","radius":"100,80","from":20,"to":160,"segments":30,"duration_ms":650,"button":"left"}
+{"cmd":"target","clear":true}
+{"cmd":"input-session","devices":"close"}
+```
+
+Obtain consent before binding the active window. Substitute the current window reference from `ui --active`. `target --pid` also pins the current window ID. Input checks focus before sending and during gestures. `target_lost` stops dispatch and attempts to release held inputs. A focus check cannot prevent every race or ensure a hit inside a document. Confirm the pointer location independently. End a binding before intentionally switching to another window. Always release the device grant.
+
+```sh
+ydodesk move 100 200 --space desktop
+ydodesk move 50% 50% --space element:ID
+ydodesk move 100 200 --space output:DP-1
+ydodesk mouse path --points '[[100,100],[200,150],[300,100]]'
+ydodesk mouse bezier --points '[[100,100],[140,250],[250,250],[300,100]]' --button left
+ydodesk mouse ellipse --center 500,500 --radius 240,200 --button left
+ydodesk analyze after.png --compare before.png --region 20,30,160,120
+```
+
+`--space` implies absolute motion. Desktop coordinates are signed logical units. Named spaces accept local coordinates, and move and drag accept percentages including 100% for the final pixel. Element coordinates require reliable AT-SPI screen extents. Do not assume a toolkit supports global coordinates on Wayland. A missing mapping returns an error.
+
+A path takes 2–61 points. A cubic Bézier takes four. Arc angles run clockwise from the right. Supply one radius or two separated by a comma. Curves use 2–60 segments (default 48). Duration distributes 0–4800 ms across segments, default 600. Input transport overhead adds time. Omitting the button moves without drawing. The start is absolute, followed by relative segments. Check endpoint verification where supported. Native Wayland cannot read back the global cursor.
+
+`analyze` reads local PNG/JPEG data. It reports mean RGB, and with an equal-sized comparison image, the changed pixel count and enclosing bounds. Its region uses image pixels. This cannot establish the meaning of the change.
+
+## Reproduce the Krita measurement
+
+Use a fresh checkout path and the [virtual KDE dependencies](PORTAL_TESTS.md) with Krita, Pillow, Python and the musl target. This isolated runner permits prompts only in the private lab. The normal session never receives input.
+
+```sh
+git worktree add --detach /tmp/ydodesk-reference 6bc350d
+cargo build --manifest-path /tmp/ydodesk-reference/Cargo.toml --release --locked --target x86_64-unknown-linux-musl
+cargo build --release --locked --target x86_64-unknown-linux-musl
+python3 -m venv --system-site-packages /tmp/ydodesk-meter
+/tmp/ydodesk-meter/bin/pip install tiktoken==0.14.0
+/tmp/ydodesk-meter/bin/python tests/sessions/measure.py /tmp/ydodesk-reference/target/x86_64-unknown-linux-musl/release/ydodesk target/x86_64-unknown-linux-musl/release/ydodesk --approve-test-dialogs
+```
+
+On the same machine the [runner](../../tests/sessions/drawing.py) used two fresh virtual KWin sessions and the real RemoteDesktop portal. It created a Krita document, selected the brush, drew an outline, eyes and smile with four strokes, saved a .kra file and checked image regions inside it. No drawing was imported.
+
+| | 6bc350d | Updated |
+|---|---:|---:|
+| JSON Lines | 28 | 8 |
+| Commands after expanding script | 28 | 22 |
+| Request tokens | 2124 | 516 |
+| Reply tokens | 1340 | 316 |
+| Total JSON tokens | 3464 | 832 |
+| --skill | 1517 | 358 |
+| Lab time, s | 25.34 | 27.10 |
+
+The [meter](../../tests/sessions/measure.py) sums o200k_base tokens for compact JSON requests and replies without line terminators from device acquisition to release. It excludes application startup, harness readiness and dialog probes, portal approval, artifact checks, MCP envelopes and model reasoning. The core prompt is counted separately. In this pair of runs calls fell by 71.4% and JSON tokens by 76.0%. Time includes lab startup and shutdown. This does not demonstrate a speedup. PIDs, paths, window IDs, timings and reply sizes may vary.
+
+A repeat on the final build used 28 versus 8 calls and 3453 versus 833 JSON tokens. The two runs took 24.95 and 25.01 seconds respectively.

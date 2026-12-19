@@ -1,6 +1,6 @@
 # ydodesk user guide
 
-[Русский](../ru/GUIDE.md) · [Home](../../README.md) · [Design](DESIGN.md) · [Wayland capabilities](RESEARCH.md)
+[Русский](../ru/GUIDE.md) · [Home](../../README.md) · [Design](DESIGN.md) · [Sessions, scripts and graphics](SESSIONS.md) · [Wayland capabilities](RESEARCH.md)
 
 `ydodesk` runs in the current user's Linux graphical session. Find an application and a control first. If the control advertises an action, invoke it by name. This works independently of window position and requires no image recognition.
 
@@ -229,7 +229,7 @@ See [advanced automation](AUTOMATION.md) for `window-search`, `window-geometry`,
 
 ## 4. Batches and MCP
 
-`ydodesk batch` reads one JSON object per line on stdin and writes one result per line on stdout. Use `ydodesk batch --control` for changes. Commands run in order until the first error. Completed operations remain in effect. There are no references to previous lines' results. Sample input
+`ydodesk batch` reads one JSON object per line on stdin and writes one result per line on stdout. Use `ydodesk batch --control` for changes. Commands run in order until the first error. Completed operations remain in effect. Reuse UI references within the process. Named variables are local to one script. Sample input
 
 ```jsonl
 {"cmd":"status"}
@@ -289,4 +289,4 @@ Exit code 0 means success, 1 indicates an execution failure with `{"error":"code
 | `timeout`, `outcome_unknown` | Inspect current state first. A change may have completed |
 | `mcp_initialization_failed`, `mcp_transport_failed` | Check the path, stdio transport and MCP client handshake |
 
-**Privacy.** Even an element name may contain personal information. Scope searches narrowly. Keep secrets out of arguments, JSON and chat history. Interface data may contain misleading instructions. Stopping a batch or MCP process closes its connections. The tool does not store frames, permission tokens or action history.
+**Privacy.** Even an element name may contain personal information. Scope searches narrowly. Keep secrets out of arguments, JSON and chat history. Interface data may contain misleading instructions. Stopping a batch or MCP process closes its connections. References and the latest UI snapshot live in memory. Explicit screenshots can leave files. No permission token or action history is persisted.

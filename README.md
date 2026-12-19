@@ -6,6 +6,10 @@
 
 For example, the [isolated KCalc test](tests/kcalc.rs) discovers the visible buttons and display by PID, invokes their advertised actions and checks the text after each press. The display progresses through `2`, `2+`, `2+3` and `5`. The calculator is only a test fixture. A [separate portal test](docs/en/PORTAL_TESTS.md) repeats the calculation with the keyboard and mouse on KDE, GNOME and Sway, verifies each step over AT-SPI and checks a real capture independently. [Standalone Sway](docs/en/WINDOWS.md) runs without KWin or GNOME Shell. With `YDODESK_INPUT=wayland` it sends [native keyboard and pointer events](docs/en/AUTOMATION.md) directly, including absolute motion, without a RemoteDesktop provider. The optional CLI-only `swaylock-service` is intended for sessions where all lock requests go through `ydodesk swaylock`.
 
+## Session automation
+
+Use `ydodesk ui --active` for a compact tree. In one batch or MCP session, reuse short references, request `ui --diff`, bind global input with `target` and group ordered operations with `script`. See [session commands and the Krita benchmark](docs/en/SESSIONS.md) and [the Russian edition](docs/ru/SESSIONS.md). Use `ydodesk --skill=graphics` for drawing guidance.
+
 ## Install
 
 Use [rustup](https://rustup.rs/) and a system linker. The project pins the compiler in [rust-toolchain.toml](rust-toolchain.toml) and dependencies in [Cargo.lock](Cargo.lock). Run from the repository root in your graphical session as your normal user.
