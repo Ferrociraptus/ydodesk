@@ -7,7 +7,8 @@
 | Task | Version 0.1 implementation | Outside the current scope |
 |---|---|---|
 | Find an application and window | AT-SPI registry, connection owner's PID, application root children | Complete compositor window list and frame geometry |
-| Control playback and workspaces | MPRIS, optional KWin D-Bus adapter | Universal cross-compositor workspace control |
+| Control playback | MPRIS | Applications without media services |
+| [Control windows and workspaces](WINDOWS.md) | KWin, GNOME Shell bridge, Sway IPC and optional Wayland protocols | Arbitrary placement and guaranteed feature parity between compositors |
 | Press a button, focus a control, replace a field | AT-SPI Action, Component, EditableText | Widgets without semantics and confirmation of final outcomes |
 | Read and verify a single element | AT-SPI Text, Value, state queries and bounded local `wait` polling | Event history and atomic check-and-act guarantees |
 | Inspect displays | Wayland registry, `wl_output`, current mode | Frames, pointer coordinates and fractional scale |

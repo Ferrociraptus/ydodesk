@@ -2,7 +2,7 @@
 
 [Русский](../ru/CONTROL.md) · [Interface survey](RESEARCH.md) · [Commands available today](GUIDE.md)
 
-**Research proposals for ydodesk.** The [guide](GUIDE.md) covers existing operations including `read`, `inspect`, `caret`, `select-text`, `set-value`, KWin workspace switching and portal input. The priorities below describe extensions to that baseline. Proposed names are illustrative. Cost estimates count protocol exchanges on an existing connection. They exclude discovery, human consent, application processing and time spent waiting for a condition. No desktop timings were measured.
+**Research proposals for ydodesk.** The [guide](GUIDE.md) covers existing element operations and portal input. The [window guide](WINDOWS.md) documents the implemented focus, state, move and workspace actions. Names below are illustrative. Cost estimates count protocol exchanges on an existing connection and exclude discovery, human consent, application processing and time spent waiting for a condition.
 
 The existing `wait` operation checks one element locally using bounded polling. See [measurements](PORTABILITY.md) for a reproducible example. The proposal below uses events and adds **verification in the same request as the action**. For example, an agent could request selection of one row and receive its verified selection state in the same MCP call. An application can still reorder rows between a check and a write.
 

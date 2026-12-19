@@ -49,9 +49,22 @@ To invoke an action, run `ydodesk act ID ACTION` with its exact advertised name.
 | List connected displays | `outputs` | Wayland `wl_output` |
 | Send global input with permission | `key`, `move`, `click`, `scroll` | XDG RemoteDesktop portal |
 | Control a running player | `players --actions`, `media` | Any compatible [MPRIS](https://specifications.freedesktop.org/mpris/latest/) instance |
-| Inspect or switch workspaces | `workspaces`, `workspace` | Optional KWin adapter |
+| List and manage compositor windows | `toplevels`, `window` | KWin 6, GNOME Shell extension, Sway IPC or Wayland protocols |
+| Inspect or switch workspaces | `workspaces`, `workspace` | KWin, GNOME Shell extension, Sway IPC or `ext-workspace-v1` |
 
 Use `ydodesk COMMAND --help` for arguments. `ydodesk --skill` prints the [embedded agent prompt](SKILL.md) offline.
+
+## Windows and virtual workspaces
+
+```sh
+ydodesk toplevels
+ydodesk workspaces
+ydodesk window ID focus
+ydodesk window ID move --workspace 2
+ydodesk workspace 2
+```
+
+Replace `ID` with an exact compositor ID from `toplevels`. Use only the actions listed for that window. The last three commands change your session. Window and workspace support are independent. GNOME requires the supplied opt-in Shell extension. KDE uses a transient KWin script for windows. For [setup, capabilities and isolated tests](docs/en/WINDOWS.md), see the window guide.
 
 ## JSON Lines and MCP
 

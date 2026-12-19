@@ -25,7 +25,7 @@ Cargo normally installs the executable in `~/.cargo/bin/ydodesk`. Use the absolu
 | `outputs` | A Wayland connection. WAYLAND_DISPLAY and XDG_RUNTIME_DIR usually locate the socket |
 | `key`, `move`, `click`, `scroll` | A confirmed unlocked session, an XDG Desktop Portal implementation with RemoteDesktop and user consent |
 
-Fedora KDE normally provides these via `at-spi2-core`, `xdg-desktop-portal` and `xdg-desktop-portal-kde`. Other environments need a compatible portal backend. No KWin script is required. Running from SSH, a container or a system service does not automatically grant desktop access.
+Fedora KDE normally provides these via `at-spi2-core`, `xdg-desktop-portal` and `xdg-desktop-portal-kde`. Other environments need a compatible portal backend. No permanent KWin script is required. Running from SSH, a container or a system service does not automatically grant desktop access.
 
 Sample `status` response without inspecting windows
 
@@ -48,8 +48,10 @@ Sample `status` response without inspecting windows
 | `ydodesk players` | Up to 32 MPRIS IDs and playback states without track metadata. An unresponsive player has a `null` status |
 | `ydodesk players --actions` | Also ask each instance which playback actions it advertises. An empty list means no control. `null` means the capability check was incomplete |
 | `ydodesk media PLAYER ACTION` | An exact ID from `players` and one of `play`, `pause`, `play-pause`, `stop`, `next`, `previous`. Verify with `players` |
-| `ydodesk workspaces` | Workspace count and current number when KWin provides the interface |
-| `ydodesk workspace NUMBER` | Switch by number from 1 to `count` and recheck. On other desktops `workspaces_unavailable` leaves other features operational |
+| `ydodesk toplevels [--titles]` | Compositor windows, IDs and actions. Use [the window guide](WINDOWS.md) for backend setup, including the GNOME extension |
+| `ydodesk window ID ACTION [--workspace NUMBER]` | Act on an exact compositor ID. Check `verified`. Use `--workspace` only with `move` |
+| `ydodesk workspaces` | Current virtual workspace, count and provider-specific details |
+| `ydodesk workspace NUMBER` | Activate a numbered workspace and verify. Sway can create missing numbers. Other providers require an existing target |
 
 ### Choosing a player
 

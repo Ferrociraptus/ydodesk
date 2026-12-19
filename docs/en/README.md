@@ -19,6 +19,8 @@ Choose the target PID from `apps`. Find a control using `ydodesk find PID --stat
 
 ## Using ydodesk
 
+- [Windows and workspaces](WINDOWS.md) explains per-desktop setup, available actions and isolated compositor tests.
+
 - [User guide](GUIDE.md) covers installation, command arguments, JSON Lines, MCP stdio, permissions and troubleshooting.
 - [Portability](PORTABILITY.md) covers Fedora releases, other Linux distributions, application support, musl builds and measured costs.
 - [Architecture](DESIGN.md) explains how the tool selects an interface, limits concurrency and verifies targets.

@@ -20,7 +20,7 @@ Use the single MCP tool `desktop` or the matching CLI commands. Identify a provi
 
 - **Linux session.** AT-SPI and MPRIS can operate independently of the compositor. Applications, accessibility bridges and sandboxes determine what is visible. A [Wayland registry](https://wayland.freedesktop.org/docs/html/apa.html) describes globals available to this client. It cannot provide a universal tree of other clients' widgets.
 - **Screen state.** The client asks registered ScreenSaver services for `GetActive` using the freedesktop and GNOME paths and the published interfaces of [Xfce](https://github.com/xfce-mirror/xfce4-screensaver/blob/master/src/gs-listener-dbus.c), [MATE](https://github.com/mate-desktop/mate-screensaver/blob/master/src/gs-listener-dbus.c) and [Cinnamon](https://github.com/linuxmint/cinnamon-screensaver/blob/master/src/constants.py). A positive report blocks protected commands. When no supported provider confirms inactivity, `read`, `inspect`, `wait` and changes fail closed. A screen saver can be active without a password lock.
-- **Workspaces.** Only `workspaces` and `workspace` need the KWin workspace interface. Other environments currently receive `workspaces_unavailable` on a connected session bus. This does not disable unrelated operations. See [workspace protocols](CONTROL.md) for alternatives and their limits.
+- **Workspaces.** The [window guide](WINDOWS.md) documents KDE, GNOME, Sway and protocol-based providers. Window listing, focus and workspace activation are independent capabilities. Missing interfaces leave general AT-SPI operations available.
 - **Portals.** Backend support, permission prompts and device grants vary independently. Never infer control from screen sharing support. There is no root, raw input or screenshot backend.
 
 ## Build for another machine
@@ -53,7 +53,7 @@ These observations apply to the tested x86-64 builds. They are separate checks o
 | Fedora 44, virtual KWin, KCalc 26.12.0, GNU and musl builds | Real Qt buttons, intermediate text and result `5` via `act`, `wait`, `read` on a private session bus | One application's accessibility implementation |
 | Fedora 42 and 43, Debian 13, Ubuntu 24.04.4 containers | Both binaries started. Version, help, skill and offline `status` and `capabilities` checks passed | No graphical session or network |
 | Alpine 3.23 container | Same checks for the static musl binary | No graphical session or GNU test |
-| Isolated D-Bus and Wayland test doubles | Five ScreenSaver interfaces, conflicting lock states, absent services, simultaneous player instances, AT-SPI, input grants and denials | Full GNOME, Cinnamon, MATE, Xfce and wlroots desktop sessions remain unverified |
+| Isolated D-Bus and Wayland test doubles | Five ScreenSaver interfaces, conflicting lock states, absent services, simultaneous player instances, AT-SPI, portal and compositor responses | Full desktop logins remain unverified. Separate [headless tests](WINDOWS.md) exercise real KWin, GNOME Shell, Sway and labwc |
 
 ## Reproduce the measurements
 
