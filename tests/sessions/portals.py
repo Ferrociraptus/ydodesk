@@ -320,6 +320,87 @@ def native_probe():
         print("CHECK wev", moves[-4:], "drag, scroll, Ctrl+A, Unicode", flush=True)
 
 
+def scaled_outputs():
+    def sway(command):
+        response = json.loads(run("swaymsg", "-r", command))
+        assert all(item["success"] for item in response), response
+
+    sway("create_output")
+    layout = [
+        ("HEADLESS-1", -1024, 64, 1280, 720, 1.25),
+        ("HEADLESS-2", 0, -32, 1440, 900, 1.5),
+    ]
+    for name, x, y, w, h, scale in layout:
+        sway(f"output {name} mode {w}x{h} scale {scale} pos {x} {y}")
+    time.sleep(0.5)
+    screens = {item["name"]: item for item in yd("outputs")["outputs"]}
+    print("CHECK layout", screens, flush=True)
+    assert len(screens) == 2
+    for name, x, y, w, h, scale in layout:
+        width, height = int(w / scale), int(h / scale)
+        assert screens[name]["logical_position"] == [x, y]
+        assert screens[name]["logical_size"] == [width, height]
+        assert screens[name]["pixels"] == [w, h]
+        sway(f"focus output {name}")
+        with tempfile.TemporaryFile() as output:
+            client = start("stdbuf", "-oL", "wev", stdout=output)
+            pid = str(client.pid)
+            wait(lambda: yd("window-search", "--pid", pid)["items"])
+            sway(f"[pid={pid}] fullscreen enable")
+            time.sleep(0.4)
+            # Cross the seam in each direction without a compositor focus command.
+            request("move", dx=0 if x < 0 else -1, dy=100, absolute=True)
+            time.sleep(0.12)
+            seam = (width - 1 if x < 0 else 0, 100 - y)
+            points = [seam, (0, 0), (53, 67), (width // 2, height // 2), (width - 1, height - 1)]
+            for i, (u, v) in enumerate(points):
+                if i == 1:
+                    yd("move", str(x + u), str(y + v), "--absolute")
+                else:
+                    request("move", dx=x + u, dy=y + v, absolute=True)
+                time.sleep(0.12)
+            client.terminate()
+            client.wait(3)
+            output.seek(0)
+            events = output.read().decode()
+            moves = re.findall(r"(?:motion|enter): .*?x, y: ([\d.]+), ([\d.]+)", events)
+            pixels = [(int(float(a)), int(float(b))) for a, b in moves]
+            print("CHECK pointer", name, pixels, flush=True)
+            assert pixels[-len(points) :] == points, events[-1500:]
+            for a, b in moves[-len(points) :]:
+                assert all(abs(float(n) % 1 - 0.5) < 0.01 for n in (a, b))
+        # A non-periodic test pattern allows pixel-for-pixel comparisons at both edges.
+        path = home / (name + ".png")
+        Image.frombytes("RGB", (w, h), os.urandom(w * h * 3)).save(path)
+        start("swaybg", "-o", name, "-i", str(path), "-m", "stretch")
+        time.sleep(0.6)
+        full = request("screenshot", output=name)
+        with Image.open(full["path"]) as frame:
+            assert frame.size == (w, h)
+            for a, b, rw, rh in [
+                (0, 0, 80, 60),
+                (121, 213, 109, 71),
+                (width - 80, height - 60, 80, 60),
+            ]:
+                region = f"{a},{b},{rw},{rh}"
+                shot = request("screenshot", output=name, region=region)
+                with Image.open(shot["path"]) as crop:
+                    print("CHECK region", name, region, crop.size, flush=True)
+                    assert any(lo != hi for lo, hi in crop.getextrema())
+                    left, top = int(a * scale), int(b * scale)
+                    assert crop.size == (int(rw * scale), int(rh * scale))
+                    expected = frame.crop((left, top, left + crop.width, top + crop.height))
+                    assert crop.tobytes() == expected.tobytes()
+    for args, error in [
+        (("move", "-5", "0", "--absolute"), "outside_output"),
+        (("screenshot",), "ambiguous_output"),
+        (("screenshot", "--output", "HEADLESS-2", "--region", "959,599,2,2"), "invalid_region"),
+    ]:
+        reply = sp.run([tool, *args], capture_output=True, timeout=5)
+        assert reply.returncode == 1 and json.loads(reply.stdout)["error"] == error
+    print("CHECK fractional outputs passed", flush=True)
+
+
 def test():
     global batch
     launch()
@@ -348,8 +429,12 @@ def test():
     first = calculate("mouse")
     first.terminate()
     first.wait(3)
-    calculate("keyboard")
+    second = calculate("keyboard")
     capture()
+    if wm == "sway":
+        second.terminate()
+        second.wait(3)
+        scaled_outputs()
     assert request("input-session", devices="close")["open"] is False
     if wm == "sway":
         assert yd("swaylock")["locked"]
