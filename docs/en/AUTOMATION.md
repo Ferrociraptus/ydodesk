@@ -94,7 +94,7 @@ YDODESK_INPUT=wayland ydodesk serve --control
 
 Check `outputs.wayland_input`. Zero means the compositor does not advertise that interface. A single seat is required. Keyboard input uses [virtual-keyboard-v1](https://wayland.app/protocols/virtual-keyboard-unstable-v1) with an XKB map built from numeric keysyms. Mouse input uses [wlr-virtual-pointer-v1](https://wayland.app/protocols/wlr-virtual-pointer-unstable-v1) for relative and absolute moves, clicks, drags and scrolling. In batch or MCP, `input-session both` opens both devices. For this backend `granted` identifies bound devices. It conveys no portal permission.
 
-Absolute coordinates identify the center of a logical pixel. The client queries [xdg-output](https://wayland.app/protocols/xdg-output-unstable-v1) for positions and sizes and rejects gaps and off-screen points. Use zero duration for absolute moves and drags. Timed relative motion is supported. `{"backend":"wayland","sent":true,"verified":false}` means the request was synchronized with the compositor. The protocol provides no global cursor readback. Confirm effects via AT-SPI. Screen capture still uses the Screenshot portal. See the [Sway checks](PORTAL_TESTS.md).
+Absolute coordinates identify the center of a logical pixel. The client queries [xdg-output](https://wayland.app/protocols/xdg-output-unstable-v1) for positions and sizes and rejects gaps and off-screen points. Use zero duration for absolute moves and drags. Timed relative motion is supported. `{"backend":"wayland","sent":true,"verified":false}` means the request was synchronized with the compositor. The protocol provides no global cursor readback. Confirm effects via AT-SPI. See the [Sway checks](PORTAL_TESTS.md).
 
 ## Optional image search
 
@@ -109,6 +109,28 @@ ydodesk locate icon.png --source frame.png --timeout-ms 1500
 ```
 
 Use a PNG or JPEG file, or a `data:image/png;base64,...` or `data:image/jpeg;base64,...` string. Files and base64 payloads have a 32 MiB cap. Template sides are limited to 1024 pixels and source sides to 8192. `--region` takes X,Y,width,height within the source. A changing file can be polled after a miss for up to 5000 ms with `--timeout-ms`. Use complete frames. A missing or malformed file stops the search.
+
+### Direct capture on wlroots
+
+Check `status` and `outputs`. In an unlocked session with nonzero `wayland_capture.screencopy`, explicitly select [wlr-screencopy](https://wayland.app/protocols/wlr-screencopy-unstable-v1). Replace HEADLESS-1 with your exact output name. Multiple outputs require a name. The last command reads the sample JSON from stdin. MCP accepts the same fields in the `desktop` tool with `serve --control`.
+
+```sh
+ydodesk outputs
+YDODESK_CAPTURE=wayland ydodesk screenshot
+YDODESK_CAPTURE=wayland ydodesk screenshot --output HEADLESS-1 --region 121,213,509,351
+YDODESK_CAPTURE=wayland ydodesk locate icon.png --screen --output HEADLESS-1
+YDODESK_CAPTURE=wayland ydodesk batch --control
+```
+
+```jsonl
+{"cmd":"screenshot","output":"HEADLESS-1","region":"121,213,509,351"}
+```
+
+`screenshot` requests one output without the cursor. With `--region X,Y,WIDTH,HEIGHT` the compositor sends only that rectangle. Coordinates are logical units from the output’s top left. This requires the logical size from xdg-output. Out-of-bounds requests return `invalid_region`. The response contains `backend`, `path` and the actual pixel `width` and `height`, which may differ under scaling. Remove the private PNG (0600) from `$XDG_RUNTIME_DIR` after use.
+
+`locate --screen` reads the whole output into memory and returns `paths: []`. Its `--region` limits matching in image pixels. If permission covers only a region, take a regional `screenshot` and use the resulting file with `locate --source`.
+
+Direct mode has no prompt and needs no portal, PipeWire, grim or slurp. It is independent of `YDODESK_INPUT`. The default is `YDODESK_CAPTURE=portal`. There is no automatic fallback. The client binds protocol versions 1–2 and accepts 32-bit wl_shm XRGB, ARGB, XBGR and ABGR. Limits are 8192 pixels per side, 192 MiB including row padding and eight seconds to acquire a frame.
 
 ### Request a portal capture
 

@@ -283,6 +283,7 @@ Exit code 0 means success, 1 indicates an execution failure with `{"error":"code
 | `not_table`, `table_unavailable`, `invalid_cell`, `cell_unavailable` | Check the Table interface, indexes and current cell owner |
 | `virtual_keyboard_unavailable`, `virtual_pointer_unavailable`, `single_seat_required` | Check advertised interfaces and seat count. There is no automatic fallback |
 | `layout_unavailable`, `outside_output`, `absolute_duration_unsupported` | Check logical output positions and use zero duration for native absolute motion |
+| `screencopy_unavailable` | The compositor does not expose wlr-screencopy. Check `outputs`. See [wlroots capture](AUTOMATION.md). |
 | `portal_failed` | Portal response 2 indicates a backend failure. Check its logs and the Pictures directory for captures. Cancellation returns `permission_denied` |
 | `portal_unavailable`, `unsupported_portal`, `portal_reply`, `portal_closed`, `permission_denied` | Check RemoteDesktop support. Respect denied or revoked grants |
 | `timeout`, `outcome_unknown` | Inspect current state first. A change may have completed |

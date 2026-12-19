@@ -283,6 +283,7 @@ ydodesk outputs
 | `not_table`, `table_unavailable`, `invalid_cell`, `cell_unavailable` | Проверьте наличие интерфейса Table, индексы и текущего владельца ячейки |
 | `virtual_keyboard_unavailable`, `virtual_pointer_unavailable`, `single_seat_required` | Проверьте объявленные интерфейсы и число seat. Автоматического переключения нет |
 | `layout_unavailable`, `outside_output`, `absolute_duration_unsupported` | Проверьте логические позиции экранов и задайте нулевую длительность для нативного абсолютного перемещения |
+| `screencopy_unavailable` | Композитор не предоставляет wlr-screencopy. Проверьте `outputs`. См. [захват на wlroots](AUTOMATION.md). |
 | `portal_failed` | Код ответа 2 означает сбой портала. Проверьте его журнал и каталог изображений для снимков. Отмена возвращает `permission_denied` |
 | `portal_unavailable`, `unsupported_portal`, `portal_reply`, `portal_closed`, `permission_denied` | Проверьте поддержку RemoteDesktop. Уважайте отказ или отзыв разрешения |
 | `timeout`, `outcome_unknown` | Сначала проверьте состояние. Изменение могло успеть выполниться |

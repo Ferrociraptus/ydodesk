@@ -99,7 +99,7 @@ Disable access with `gnome-extensions disable ydodesk@local`. The manifest lists
 
 ## Standalone Sway and swaylock
 
-Run Sway directly on wlroots. It needs no KWin or GNOME Shell. The [isolated lab](PORTAL_TESTS.md) uses the virtual headless backend. For a regular desktop, keep the normal Sway output configuration. The Screenshot portal needs wlr and grim, plus slurp for interactive region selection. For [native input](AUTOMATION.md), set `YDODESK_INPUT=wayland` for the intended process. This path requires no RemoteDesktop provider.
+Run Sway directly on wlroots. It needs no KWin or GNOME Shell. The [isolated lab](PORTAL_TESTS.md) uses the virtual headless backend. For a regular desktop, keep the normal Sway output configuration. Use `YDODESK_CAPTURE=wayland` for output or region capture. For [native input](AUTOMATION.md), set `YDODESK_INPUT=wayland` for the intended process. This path requires no RemoteDesktop provider.
 
 **Use this optional mode only when you own the complete lock lifecycle.** Start in a fresh, unlocked session. Route every lock request, including idle and pre-suspend hooks, through `ydodesk swaylock`. Independent lockers are invisible to the supervisor. Keep your existing lock setup if you cannot ensure this. The service does not handle suspend, wake or idle timers. Never start or restart it to clear a lock error.
 

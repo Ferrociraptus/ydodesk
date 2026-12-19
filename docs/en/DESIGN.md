@@ -13,7 +13,7 @@
 | Read and verify a single element | AT-SPI Text, Value, state queries and bounded local `wait` polling | Event history and atomic check-and-act guarantees |
 | Inspect displays | Wayland registry, `wl_output`, current mode | Frames, pointer coordinates and fractional scale |
 | Send a shortcut or motion | RemoteDesktop `Notify*` or explicitly enabled native Wayland input | Touch, screen recording and background input interception |
-| [Locate a template](AUTOMATION.md) | Explicit portal captures or files, bounded parallel RGB comparison | Continuous video and GPU acceleration |
+| [Locate a template](AUTOMATION.md) | Portal captures, in-memory Wayland frames or files, bounded parallel RGB comparison | Continuous video and GPU acceleration |
 
 A regular Wayland client has no unified tree of other clients' windows and widgets. The core therefore has no KWin dependency. Geometry and absolute pointer targets require a capable adapter. The latter use a measured delta and a second cursor read. Matching on title alone is unreliable. See the [research notes](RESEARCH.md) for limitations and protocol references.
 
@@ -75,7 +75,7 @@ Changes require an unlocked desktop confirmed through a supported ScreenSaver in
 
 ## Verification and extensions
 
-The [real portal lab](PORTAL_TESTS.md) separately checks the effects of mouse and keyboard events on an application and decodes a fresh capture.
+The [real input and capture lab](PORTAL_TESTS.md) separately checks the effects of mouse and keyboard events on an application and decodes a fresh capture.
 
 Tests run the real executable with a local Wayland compositor and an isolated D-Bus without system service activation. Fixtures supply AT-SPI applications and a portal. They check responses, password omission, stale references, denied writes, cancellation, key order and MCP stdio. The [README](../../README.md) lists commands. The line threshold applies overall and to every production source file. Coverage cannot establish compatibility with every application.
 
