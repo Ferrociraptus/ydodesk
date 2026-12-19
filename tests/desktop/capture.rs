@@ -131,6 +131,11 @@ async fn native_screenshots() {
         "layout_unavailable"
     );
     h.create_global::<Fixture, Outputs, _>(3, ());
+    let inventory = run("wayland", &["outputs"]);
+    let monitor = &inventory["outputs"][0];
+    assert_eq!(monitor["logical_position"], serde_json::json!([-100, 20]));
+    assert_eq!(monitor["logical_size"], serde_json::json!([1920, 1080]));
+    assert_eq!(inventory["wayland_capture"]["screencopy"], 3);
     let shot = run("wayland", full);
     let file = shot["path"].as_str().unwrap();
     let img = image::open(file).unwrap().to_rgb8();

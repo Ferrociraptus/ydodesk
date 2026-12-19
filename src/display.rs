@@ -5,9 +5,15 @@ use wayland_client::{
     protocol::{wl_output, wl_registry},
 };
 
+use wayland_protocols::xdg::xdg_output::zv1::client::{
+    zxdg_output_manager_v1::ZxdgOutputManagerV1 as Layout, zxdg_output_v1 as logical,
+};
+
 #[derive(Default)]
 struct Display {
     outputs: Vec<Value>,
+    handles: Vec<wl_output::WlOutput>,
+    layout: Option<Layout>,
     toplevel_list: bool,
     keyboard: u32,
     pointer: u32,
@@ -34,12 +40,17 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Display {
                 "wl_output" => {
                     let index = state.outputs.len();
                     state.outputs.push(json!({"scale":1}));
-                    registry.bind::<wl_output::WlOutput, _, _>(name, version.min(4), queue, index);
+                    state
+                        .handles
+                        .push(registry.bind(name, version.min(4), queue, index));
                 }
                 "ext_foreign_toplevel_list_v1" => state.toplevel_list = true,
                 "zwp_virtual_keyboard_manager_v1" => state.keyboard = version,
                 "zwlr_virtual_pointer_manager_v1" => state.pointer = version,
-                "zxdg_output_manager_v1" => state.logical = version,
+                "zxdg_output_manager_v1" => {
+                    state.logical = version;
+                    state.layout = Some(registry.bind(name, version.min(3), queue, ()));
+                }
                 "zwlr_screencopy_manager_v1" => state.screencopy = version,
                 _ => {}
             }
@@ -74,15 +85,42 @@ impl Dispatch<wl_output::WlOutput, usize> for Display {
     }
 }
 
+wayland_client::delegate_noop!(Display: ignore Layout);
+
+impl Dispatch<logical::ZxdgOutputV1, usize> for Display {
+    fn event(
+        state: &mut Self,
+        _: &logical::ZxdgOutputV1,
+        event: logical::Event,
+        index: &usize,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let output = &mut state.outputs[*index];
+        match event {
+            logical::Event::Name { name } => output["name"] = json!(name),
+            logical::Event::LogicalPosition { x, y } => output["logical_position"] = json!([x, y]),
+            logical::Event::LogicalSize { width, height } if width > 0 && height > 0 => {
+                output["logical_size"] = json!([width, height]);
+            }
+            _ => {}
+        }
+    }
+}
+
 pub fn outputs() -> Result<Value> {
     let conn = Connection::connect_to_env().map_err(|_| "wayland_unavailable")?;
     let mut queue = conn.new_event_queue();
     conn.display().get_registry(&queue.handle(), ());
     let mut state = Display::default();
     // The first sync discovers globals. The second delivers the bound outputs' initial state.
-    for _ in 0..2 {
-        queue.roundtrip(&mut state).map_err(|_| "wayland_failed")?;
+    queue.roundtrip(&mut state).map_err(|_| "wayland_failed")?;
+    if let Some(layout) = &state.layout {
+        for (index, handle) in state.handles.iter().enumerate() {
+            layout.get_xdg_output(handle, &queue.handle(), index);
+        }
     }
+    queue.roundtrip(&mut state).map_err(|_| "wayland_failed")?;
     Ok(
         json!({"outputs":state.outputs, "ext_foreign_toplevel_list":state.toplevel_list,
         "wayland_capture":{"screencopy":state.screencopy},
