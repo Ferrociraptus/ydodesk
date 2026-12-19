@@ -62,6 +62,15 @@ async fn locked(bus: &Connection) -> Option<bool> {
             }
         }
     }
+    // Headless GNOME can run without a screen saver. Only trust the live Shell
+    // owner and a definite session mode. Never override a saver error or lock.
+    if result.is_none() && names.iter().any(|name| name.as_str() == "org.gnome.Shell") {
+        let owner = dbus
+            .get_name_owner("org.gnome.Shell".try_into().ok()?)
+            .await
+            .ok()?;
+        return crate::wm::shell_lock(bus, owner.as_str()).await;
+    }
     result
 }
 

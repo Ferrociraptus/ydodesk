@@ -8,8 +8,11 @@ const xml = `<node><interface name="org.ydodesk.Windows">
 </interface></node>`;
 
 function perform(req) {
-    if (Main.sessionMode.isLocked || Main.sessionMode.isGreeter)
+    if (Main.sessionMode.isLocked || Main.sessionMode.isGreeter || Main.screenShield?.locked)
         return {error: 'locked'};
+    if (req.op === 'lock') {
+        return {locked: Main.sessionMode.currentMode === 'user' ? false : null};
+    }
     const manager = global.workspace_manager;
     if (req.op === 'spaces')
         return {count: manager.n_workspaces, current: manager.get_active_workspace_index() + 1};

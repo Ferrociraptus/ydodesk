@@ -72,6 +72,26 @@ enum Provider {
     Wayland,
 }
 
+pub(crate) async fn shell_lock(bus: &Connection, owner: &str) -> Option<bool> {
+    let reply = bridge::gnome(
+        bus,
+        owner,
+        &Request {
+            op: "lock",
+            ..Default::default()
+        },
+    )
+    .await
+    .ok()?;
+    if reply["error"] == "locked" {
+        return Some(true);
+    }
+    if !reply["error"].is_null() {
+        return None;
+    }
+    reply["locked"].as_bool()
+}
+
 fn fingerprint(value: impl Hash) -> String {
     let mut hash = DefaultHasher::new();
     value.hash(&mut hash);

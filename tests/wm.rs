@@ -19,6 +19,7 @@ impl Shell {
         let r: Value = serde_json::from_str(data).unwrap();
         let n = r["number"].as_u64().unwrap() as u32;
         match r["op"].as_str().unwrap() {
+            "lock" => return self.row.to_string(),
             "list" => {
                 return json!({"items":if self.row.is_null(){vec![]} else {vec![self.row.clone()]}})
                     .to_string();
@@ -46,6 +47,38 @@ impl Shell {
         }
         "{}".into()
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shell_mode_is_used_only_without_an_active_saver() {
+    let bus = Bus::new();
+    let conn = bus.connect().await;
+    conn.request_name("org.gnome.Shell").await.unwrap();
+    assert!(bus.run(&["status"])["locked"].is_null());
+    let server = conn.object_server();
+    let path = "/org/ydodesk/Windows";
+    for (row, expected) in [
+        (json!({"error":"locked"}), json!(true)),
+        (json!({"error":"failed"}), Value::Null),
+        (json!({"locked":null}), Value::Null),
+        (json!({"locked":false}), json!(false)),
+    ] {
+        server.at(path, Shell { current: 1, row }).await.unwrap();
+        assert_eq!(bus.run(&["status"])["locked"], expected);
+        server.remove::<Shell, _>(path).await.unwrap();
+    }
+    server
+        .at(
+            path,
+            Shell {
+                current: 1,
+                row: json!({"locked":false}),
+            },
+        )
+        .await
+        .unwrap();
+    screen(&conn, true).await;
+    assert_eq!(bus.run(&["status"])["locked"], true);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
