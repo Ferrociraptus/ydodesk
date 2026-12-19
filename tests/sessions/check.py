@@ -90,6 +90,12 @@ def session():
         assert len(items) == 1 and "title" not in items[0]
         target = items[0]["id"]
         assert run("toplevels", "--titles")["items"][0]["title"]
+        assert run("window-search", "ydodesk-test", "--field", "app_id")["items"][0]["id"] == target
+        if MODE == "gnome":
+            assert "x" in run("pointer")
+            assert run("window-geometry", target, "--x", "60", "--y", "75")["verified"]
+            for flag in ["--add", "--remove"]:
+                assert run("window-state", target, flag, "above")["verified"]
         for action in ["focus", "fullscreen", "unfullscreen"]:
             assert run("window", target, action)["verified"]
         if MODE != "sway":

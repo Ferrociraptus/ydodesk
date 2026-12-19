@@ -2,6 +2,8 @@
 mod bridge;
 mod protocol;
 mod sway;
+mod tools;
+pub use tools::{Geometry, Properties, Search};
 
 use crate::{Command, Result};
 use serde::Serialize;
@@ -25,6 +27,7 @@ use zbus::{Connection, fdo::DBusProxy};
 #[serde(rename_all = "kebab-case")]
 pub enum Action {
     Focus,
+    Raise,
     Minimize,
     Restore,
     Maximize,
@@ -41,6 +44,7 @@ struct Request {
     id: String,
     number: u32,
     titles: bool,
+    patch: Value,
 }
 
 impl Request {
@@ -191,6 +195,7 @@ impl Provider {
         let row = lookup(&before, id)?.ok_or("stale_id")?;
         let action_name = match action {
             Focus => "focus",
+            Raise => "raise",
             Minimize => "minimize",
             Restore => "restore",
             Maximize => "maximize",
@@ -213,6 +218,7 @@ impl Provider {
             id: raw.into(),
             number,
             titles: false,
+            patch: Value::Null,
         })
         .await?;
         // Never repeat a mutation. A close request may trigger a confirmation dialog.
@@ -225,6 +231,7 @@ impl Provider {
             let verified = match (action, found) {
                 (Close, None) => after["truncated"] == false && !matches!(self, Self::Wayland),
                 (Focus, Some(r)) => r["active"] == true,
+                (Raise, Some(r)) => r["topmost"] == true,
                 (Minimize | Restore, Some(r)) => r["minimized"] == (action == Minimize),
                 (Maximize | Unmaximize, Some(r)) => r["maximized"] == (action == Maximize),
                 (Fullscreen | Unfullscreen, Some(r)) => r["fullscreen"] == (action == Fullscreen),
@@ -255,7 +262,29 @@ fn lookup<'a>(list: &'a Value, id: &str) -> Result<Option<&'a Value>> {
 pub async fn execute(cmd: Command) -> Result<Value> {
     let provider = Provider::detect().await?;
     let number = match cmd {
-        Command::Toplevels { titles } => return provider.inventory(titles).await,
+        Command::Toplevels { titles } => {
+            let mut list = provider.inventory(titles).await?;
+            for item in list["items"].as_array_mut().ok_or("invalid_reply")? {
+                if let Some(fields) = item.as_object_mut() {
+                    for field in [
+                        "properties",
+                        "screen",
+                        "geometry",
+                        "role",
+                        "class",
+                        "class_name",
+                        "topmost",
+                    ] {
+                        fields.remove(field);
+                    }
+                }
+            }
+            return Ok(list);
+        }
+        Command::WindowSearch(search) => return provider.search(search).await,
+        Command::WindowGeometry(geometry) => return provider.place(geometry).await,
+        Command::WindowState(state) => return provider.properties(state).await,
+        Command::Pointer {} => return provider.pointer().await,
         Command::Window {
             id,
             action,

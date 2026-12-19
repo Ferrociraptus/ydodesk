@@ -28,6 +28,14 @@ impl Shell {
             "switch" if n == 3 => {}
             "switch" => self.current = n,
             "move" => self.row["workspace"] = json!(n),
+            "raise" => self.row["topmost"] = json!(true),
+            "pointer" => return json!({"x":12,"y":14,"screen":0,"id":"42"}).to_string(),
+            "geometry" | "properties" => {
+                let key = r["op"].as_str().unwrap();
+                for (field, val) in r["patch"].as_object().unwrap() {
+                    self.row[key][field] = val.clone();
+                }
+            }
             "minimize" => self.row["minimized"] = json!(true),
             "restore" => self.row["minimized"] = json!(false),
             "maximize" => self.row["maximized"] = json!(true),
@@ -47,7 +55,10 @@ async fn shell_extension_is_optional_and_validates_replies() {
     screen(&conn, false).await;
     conn.request_name("org.gnome.Shell").await.unwrap();
     assert_eq!(bus.run(&["toplevels"])["error"], "gnome_extension_required");
-    let row = json!({"id":"42","title":"private","actions":["focus","minimize","restore","maximize","unmaximize","move","close"]});
+    let row = json!({"id":"42","pid":77,"class":"Sample","active":true,"workspace":1,"title":"private",
+        "screen":{"x":100,"y":0,"width":200,"height":120},
+        "geometry":{"x":10,"y":20,"width":100,"height":100},"properties":{"above":false,"below":false},
+        "actions":["focus","raise","minimize","restore","maximize","unmaximize","move","close"]});
     conn.object_server()
         .at("/org/ydodesk/Windows", Shell { current: 1, row })
         .await
@@ -55,6 +66,78 @@ async fn shell_extension_is_optional_and_validates_replies() {
     let list = bus.run(&["toplevels"]);
     let id = list["items"][0]["id"].as_str().unwrap();
     assert!(id.starts_with("gnome:"));
+    assert_eq!(bus.run(&["pointer"])["id"], id);
+    assert_eq!(bus.run(&["window", id, "raise"])["verified"], true);
+    let filtered = bus.run(&[
+        "window-search",
+        "^sam",
+        "--field",
+        "class",
+        "--all",
+        "--pid",
+        "77",
+        "--workspace",
+        "1",
+        "--active",
+        "--id",
+        id,
+    ]);
+    assert_eq!(filtered["items"][0]["id"], id, "{filtered}");
+    assert!(!filtered.to_string().contains("private"));
+    assert_eq!(
+        bus.run(&["window-search", "priv", "--titles"])["items"][0]["title"],
+        "private"
+    );
+    for (flag, value, err) in [
+        ("--limit", "0", "invalid_limit"),
+        ("--field", "bad", "invalid_field"),
+    ] {
+        assert_eq!(bus.run(&["window-search", flag, value])["error"], err);
+    }
+    assert_eq!(bus.run(&["window-search", "["])["error"], "invalid_pattern");
+    let place = bus.run(&[
+        "window-geometry",
+        id,
+        "--x",
+        "50%",
+        "--width",
+        "90%",
+        "--height",
+        "80",
+    ]);
+    assert_eq!(place["applied"], json!({"x":200,"width":180,"height":80}));
+    assert_eq!(
+        bus.run(&["window-geometry", id, "--relative", "--x", "-5"])["applied"]["x"],
+        195
+    );
+    for n in ["0", "-1", "bad", "10001%"] {
+        assert_eq!(
+            bus.run(&["window-geometry", id, &format!("--width={n}")])["error"],
+            "invalid_geometry"
+        );
+    }
+    assert_eq!(bus.run(&["window-geometry", id])["error"], "empty_change");
+    assert_eq!(
+        bus.run(&["window-state", id, "--add", "above,below"])["error"],
+        "conflicting_state"
+    );
+    assert_eq!(
+        bus.run(&["window-state", id, "--add", "above", "--toggle", "above"])["error"],
+        "conflicting_state"
+    );
+    assert_eq!(
+        bus.run(&["window-state", id, "--toggle", "above"])["applied"]["above"],
+        true
+    );
+    assert_eq!(
+        bus.run(&["window-state", id, "--remove", "above"])["applied"]["above"],
+        false
+    );
+    let request = json!({"cmd":"window-search","active":true});
+    assert_eq!(
+        bus.pipe(&["batch"], &request.to_string())[0]["items"][0]["id"],
+        id
+    );
     assert!(!list.to_string().contains("private"));
     assert_eq!(bus.run(&["workspace", "2"])["current"], 2);
     assert_eq!(bus.run(&["workspace", "4"])["error"], "invalid_workspace");
@@ -190,13 +273,14 @@ async fn sway_tree_and_numbered_workspaces() {
             let reply=match u32::from_ne_bytes(header[10..].try_into().unwrap()){
                 1=>json!([{"num":current,"focused":true},{"num":-1,"focused":false}]),
                 4=>{
-                    let nodes=if closed{vec![]}else{vec![json!({"pid":7,"id":5,"name":"Fixture","focused":true,"fullscreen_mode":fullscreen})]};
+                    let nodes=if closed{vec![]}else{vec![json!({"pid":7,"id":5,"name":"Fixture","focused":true,"fullscreen_mode":fullscreen,"rect":{"width":500,"height":100,"x":1,"y":5}})]};
                     json!({"type":"root","nodes":[{"type":"workspace","num":ws,"floating_nodes":nodes}]})
                 }
                 0=>{
                     match body.as_str(){
                         "workspace number 2"=>current=2,
                         "[con_id=5] focus"=>{},
+                        "[con_id=5] resize set 500 px 100 px, move absolute position 1 px 5 px"=>{},
                         "[con_id=5] fullscreen enable"=>fullscreen=1,
                         "[con_id=5] fullscreen disable"=>fullscreen=0,
                         "[con_id=5] move container to workspace number 2"=>ws=2,
@@ -224,6 +308,18 @@ async fn sway_tree_and_numbered_workspaces() {
     let list = run(&["toplevels", "--titles"]);
     let id = list["items"][0]["id"].as_str().unwrap();
     assert_eq!(list["items"][0]["title"], "Fixture");
+    assert_eq!(
+        run(&["window-geometry", id, "--width", "500", "--x", "1"])["verified"],
+        true
+    );
+    assert_eq!(
+        run(&["window-state", id, "--add", "fullscreen"])["verified"],
+        true
+    );
+    assert_eq!(
+        run(&["window-state", id, "--remove", "fullscreen"])["verified"],
+        true
+    );
     assert_eq!(run(&["workspaces"])["numbers"], json!([1, null]));
     assert_eq!(run(&["workspace", "2"])["current"], 2);
     assert_eq!(

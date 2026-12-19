@@ -39,6 +39,9 @@ fn collect(node: &Value, mut workspace: Option<i64>, titles: bool, rows: &mut Ve
         && let Some(id) = node["id"].as_u64()
     {
         let mut item = json!({"id":id.to_string(),"workspace":workspace,"pid":node["pid"],
+            "class":node["window_properties"]["class"],"class_name":node["window_properties"]["instance"],
+            "role":node["window_properties"]["window_role"], "geometry":node["rect"],
+            "properties":{"fullscreen":node["fullscreen_mode"].as_u64().unwrap_or(0)>0},
             "app_id":node["app_id"].as_str().or(node["window_properties"]["class"].as_str()),
             "active":node["focused"], "fullscreen":node["fullscreen_mode"].as_u64().unwrap_or(0)>0,
             "actions":["focus","fullscreen","unfullscreen","move","close"]});
@@ -99,6 +102,25 @@ pub(super) async fn call(path: &Path, req: &Request) -> Result<Value> {
                 "fullscreen" => "fullscreen enable".into(),
                 "unfullscreen" => "fullscreen disable".into(),
                 "move" => format!("move container to workspace number {n}"),
+                "properties" if req.patch["fullscreen"].is_boolean() => {
+                    if req.patch["fullscreen"] == true {
+                        "fullscreen enable".into()
+                    } else {
+                        "fullscreen disable".into()
+                    }
+                }
+                "geometry" => {
+                    let mut parts = Vec::new();
+                    if let (Some(w), Some(h)) =
+                        (req.patch["width"].as_i64(), req.patch["height"].as_i64())
+                    {
+                        parts.push(format!("resize set {w} px {h} px"));
+                    }
+                    if let (Some(x), Some(y)) = (req.patch["x"].as_i64(), req.patch["y"].as_i64()) {
+                        parts.push(format!("move absolute position {x} px {y} px"));
+                    }
+                    parts.join(", ")
+                }
                 "close" => "kill".into(),
                 _ => return Err("unsupported_action"),
             };
@@ -106,7 +128,10 @@ pub(super) async fn call(path: &Path, req: &Request) -> Result<Value> {
         }
     };
     let reply = ipc(path, 0, &command).await?;
-    if reply[0]["success"] != true {
+    if !reply
+        .as_array()
+        .is_some_and(|rows| !rows.is_empty() && rows.iter().all(|r| r["success"] == true))
+    {
         return Err("action_rejected");
     }
     Ok(json!({}))

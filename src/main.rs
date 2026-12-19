@@ -62,6 +62,20 @@ enum Command {
         #[serde(default)]
         titles: bool,
     },
+    /// Find compositor windows by regular expression and metadata, including geometry.
+    WindowSearch(wm::Search),
+    /// Set frame position and size in logical units or percentages.
+    WindowGeometry(wm::Geometry),
+    /// Change explicit window properties and verify them.
+    WindowState(wm::Properties),
+    /// Inspect compositor cursor coordinates and the window under it, where available.
+    Pointer {},
+    /// Local KDE compatibility mode. Pass native kdotool arguments after --.
+    #[serde(skip)]
+    KdeCompat {
+        #[arg(last = true, required = true)]
+        args: Vec<String>,
+    },
     /// Change one compositor window using its exact ID from toplevels.
     Window {
         id: String,
@@ -198,6 +212,8 @@ impl Desktop {
                 | Snapshot {}
                 | Players { .. }
                 | Toplevels { .. }
+                | WindowSearch(_)
+                | Pointer {}
                 | Workspaces {}
                 | Outputs {}
                 | Apps {}
@@ -225,7 +241,14 @@ impl Desktop {
         timeout(Duration::from_secs(budget), async {
             match cmd {
                 Status {} => Ok(input::status().await),
-                Toplevels { .. } | Window { .. } | Workspaces {} | Workspace { .. } => {
+                Toplevels { .. }
+                | Window { .. }
+                | WindowSearch(_)
+                | WindowState(_)
+                | WindowGeometry(_)
+                | Pointer {}
+                | Workspaces {}
+                | Workspace { .. } => {
                     if write {
                         input::check_unlocked().await?;
                     }
@@ -303,6 +326,12 @@ async fn run() -> Result<()> {
         readers: Semaphore::new(4),
     };
     match args.command.ok_or("missing_command")? {
+        Command::KdeCompat { args } => {
+            use std::os::unix::process::CommandExt;
+            input::check_unlocked().await?;
+            let _error = std::process::Command::new("kdotool").args(args).exec();
+            return Err("kdotool_unavailable");
+        }
         Command::Serve { control } => {
             Server {
                 desktop: Arc::new(desktop),

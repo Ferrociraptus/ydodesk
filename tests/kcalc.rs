@@ -150,7 +150,30 @@ fn two_plus_three() {
     });
     assert!(window.get("title").is_none());
     let wid = window["id"].as_str().unwrap();
+    assert_eq!(
+        run(&["window-search", "--pid", &pid])["items"][0]["id"],
+        wid
+    );
+    assert!(run(&["pointer"])["x"].is_number());
+    assert_eq!(
+        run(&["window-geometry", wid, "--x", "10", "--y", "20"])["verified"],
+        true
+    );
+    for mode in ["--add", "--remove"] {
+        assert_eq!(run(&["window-state", wid, mode, "above"])["verified"], true);
+    }
+    if let Some(dir) = std::env::var_os("YDODESK_KDOTOOL_BIN_DIR") {
+        let out = desktop(env!("CARGO_BIN_EXE_ydodesk"))
+            .env("PATH", dir)
+            .env("KDE_SESSION_VERSION", "6")
+            .args(["kde-compat", "--", "getactivewindow", "getwindowpid"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), pid);
+    }
     for action in [
+        "raise",
         "minimize",
         "restore",
         "focus",
