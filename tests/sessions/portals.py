@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 from pathlib import Path
 import select
 import shutil
@@ -89,10 +90,7 @@ def launch():
         run("dbus-update-activation-environment", "WAYLAND_DISPLAY", "SWAYSOCK")
         os.environ["YDODESK_LOCKER"] = "swaylock"
         start(tool, "swaylock-service")
-        start(
-            "/tmp/backend/xdg-desktop-portal-hyprland-input",
-            env={**os.environ, "HYPRINPUT_POINTER_SCALE": "1", "HYPRINPUT_LAYOUT": "us"},
-        )
+        os.environ["YDODESK_INPUT"] = "wayland"
         start(helper("xdg-desktop-portal-wlr"), "-l", "ERROR")
     wait(lambda: (home / os.environ["WAYLAND_DISPLAY"]).is_socket())
     start(helper("at-spi-bus-launcher"), "--launch-immediately", "--a11y=1")
@@ -228,12 +226,8 @@ def calculate(mode):
             x += w // 2
             y += h // 2
             assert 0 < x < geom["width"] and 0 < y < geom["height"]
-            if wm == "sway":
-                # Sway has no global pointer readback. Clamp on this virtual output.
-                request("move", dx=-2048, dy=-2048)
-                request("move", dx=x, dy=y)
-            else:
-                assert request("move", absolute=True, dx=x, dy=y)["verified"]
+            move = request("move", absolute=True, dx=x, dy=y)
+            assert move["verified"] == (wm != "sway")
             time.sleep(0.15)
             assert request("click", button="left")["sent"]
         else:
@@ -259,9 +253,9 @@ def capture():
             request("key", chord="enter")
         else:
             run("pgrep", "-x", "slurp")
-            request("move", dx=-2048, dy=-2048)
-            request("move", dx=8, dy=8)
-            request("drag", dx=800, dy=600, duration_ms=400)
+            request("move", dx=8, dy=8, absolute=True)
+            # slurp includes both endpoints in the selected rectangle.
+            request("drag", dx=807, dy=607, absolute=True)
         img = json.loads(cap.communicate(timeout=10)[0])
         assert cap.returncode == 0, img
     path = Path(img["path"]).resolve()
@@ -271,8 +265,41 @@ def capture():
         assert shot.format == "PNG" and min(shot.size) > 100
         if wm == "gnome":
             assert shot.size == (1024, 768)
+        if wm == "sway":
+            assert shot.size == (800, 600), shot.size
         assert any(lo != hi for lo, hi in shot.convert("RGB").getextrema())
         print("SHOT", shot.size, flush=True)
+
+
+def native_probe():
+    with tempfile.TemporaryFile() as output:
+        client = start("stdbuf", "-oL", "wev", stdout=output)
+        time.sleep(0.6)
+        (window,) = yd("window-search", "--pid", str(client.pid))["items"]
+        assert yd("window", window["id"], "fullscreen")["verified"]
+        time.sleep(0.3)
+        assert yd("move", "103", "207", "--absolute")["backend"] == "wayland"
+        time.sleep(0.1)
+        request("move", dx=10, dy=-4)
+        time.sleep(0.1)
+        request("move", absolute=True, dx=703, dy=411)
+        time.sleep(0.1)
+        request("scroll", steps=2)
+        request("key", chord="ctrl+a")
+        request("type", value="Ж!")
+        time.sleep(0.3)
+        client.terminate()
+        client.wait(3)
+        output.seek(0)
+        events = output.read().decode()
+        moves = re.findall(r"motion: .*?x, y: ([\d.]+), ([\d.]+)", events)
+        pixels = [(int(float(x)), int(float(y))) for x, y in moves]
+        assert pixels[-3:] == [(103, 207), (113, 203), (703, 411)], pixels
+        assert all(
+            s in events
+            for s in ("discrete: 2", "00000004: Control", "sym: a ", "utf8: 'Ж'", "utf8: '!'")
+        )
+        print("CHECK wev", moves[-3:], "scroll, Ctrl+A, Unicode", flush=True)
 
 
 def test():
@@ -280,11 +307,20 @@ def test():
     launch()
     status = yd("status")
     print("STATUS", status, flush=True)
-    assert status["locked"] is False and status["portal_device_mask"] & 3 == 3
-    assert all(status["portal_versions"].values())
+    assert status["locked"] is False and status["portal_versions"]["screenshot"]
+    if wm == "sway":
+        assert not status["portal_versions"]["remote_desktop"]
+        advertised = yd("outputs")["wayland_input"]
+        assert all(advertised[k] for k in ("virtual_pointer", "virtual_keyboard", "xdg_output"))
+        print("CHECK protocols", advertised, flush=True)
+    else:
+        assert status["portal_device_mask"] & 3 == 3
     batch = start(tool, "batch", "--control", stdin=sp.PIPE, stdout=sp.PIPE, text=True)
     grant = request("input-session", devices="both")
     assert grant["open"] and grant["granted"] & 3 == 3
+    if wm == "sway":
+        assert grant["backend"] == "wayland"
+        native_probe()
     if wm == "gnome":
         # Bring up Mutter's virtual input devices before the Qt client connects.
         request("move", dx=8, dy=8)
