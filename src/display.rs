@@ -1,4 +1,34 @@
 use crate::Result;
+use std::os::fd::AsFd;
+use tokio::{io::Interest, net::UnixStream};
+
+pub fn ready_socket(conn: &Connection) -> Result<UnixStream> {
+    // Register a duplicate for readiness only. libwayland owns all message I/O.
+    let socket = conn
+        .as_fd()
+        .try_clone_to_owned()
+        .map_err(|_| "wayland_failed")?;
+    let socket = std::os::unix::net::UnixStream::from(socket);
+    socket.set_nonblocking(true).map_err(|_| "wayland_failed")?;
+    UnixStream::from_std(socket).map_err(|_| "wayland_failed")
+}
+pub async fn read_events<S>(fd: &UnixStream, queue: &wayland_client::EventQueue<S>) -> Result<()> {
+    let bad = "wayland_failed";
+    if let Some(read) = queue.prepare_read() {
+        fd.readable().await.map_err(|_| bad)?;
+        match fd.try_io(Interest::READABLE, || {
+            read.read().map_err(|e| match e {
+                wayland_backend::client::WaylandError::Io(e) => e,
+                e => std::io::Error::other(e),
+            })
+        }) {
+            Ok(_) => (),
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => (),
+            Err(_) => return Err(bad),
+        }
+    }
+    Ok(())
+}
 use serde_json::{Value, json};
 use wayland_client::{
     Connection, Dispatch, QueueHandle, WEnum,

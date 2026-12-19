@@ -7,7 +7,7 @@ use std::{
     os::fd::AsFd,
     time::Duration,
 };
-use tokio::{io::Interest, net::UnixStream};
+use tokio::net::UnixStream;
 use wayland_client::{
     Connection, Dispatch, EventQueue, QueueHandle, WEnum, delegate_noop,
     protocol::{
@@ -207,19 +207,7 @@ async fn wait(
         if done(s) {
             return Ok(());
         }
-        if let Some(read) = queue.prepare_read() {
-            fd.readable().await.map_err(|_| bad)?;
-            match fd.try_io(Interest::READABLE, || {
-                read.read().map_err(|e| match e {
-                    wayland_backend::client::WaylandError::Io(e) => e,
-                    e => std::io::Error::other(e),
-                })
-            }) {
-                Ok(_) => (),
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => (),
-                Err(_) => return Err(bad),
-            }
-        }
+        crate::display::read_events(fd, queue).await?;
     }
 }
 
@@ -234,14 +222,7 @@ pub async fn image(output: Option<&str>, region: Option<&str>) -> Result<RgbImag
 
 async fn grab(output: Option<&str>, region: Option<&str>) -> Result<RgbImage> {
     let conn = Connection::connect_to_env().map_err(|_| "wayland_unavailable")?;
-    // Register a duplicate for readiness only. libwayland owns all message I/O.
-    let socket = conn
-        .as_fd()
-        .try_clone_to_owned()
-        .map_err(|_| "wayland_failed")?;
-    let socket = std::os::unix::net::UnixStream::from(socket);
-    socket.set_nonblocking(true).map_err(|_| "wayland_failed")?;
-    let fd = UnixStream::from_std(socket).map_err(|_| "wayland_failed")?;
+    let fd = crate::display::ready_socket(&conn)?;
     let mut queue = conn.new_event_queue();
     let q = queue.handle();
     let mut s = State::default();
