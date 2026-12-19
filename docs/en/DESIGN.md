@@ -60,15 +60,17 @@ CLI and JSON Lines share one command type. The single MCP tool `desktop` accepts
 - AT-SPI opens lazily and reuses a connection. Automatic per-application peer connections are disabled. Bus calls use bounded concurrency through [StreamExt::buffered](https://docs.rs/futures-util/latest/futures_util/stream/trait.StreamExt.html#method.buffered) to retain traversal order.
 - Breadth-first traversal deduplicates nodes and stays with the same D-Bus owner. Individual application or node polls have a 450 ms internal deadline. Output caps element names at 120 characters and actions at 16 names. A single application's `GetChildren` reply can exceed the remaining traversal budget.
 - [Blocking Wayland work](https://docs.rs/tokio/latest/tokio/task/fn.spawn_blocking.html) runs outside Tokio's async workers. Monitor discovery takes two synchronization round trips. An expired await timeout cannot stop an already running blocking task.
-- Batches execute sequentially. Physical input of the same type reuses the process's grant. Changing device type requests a new grant. Separate CLI calls start separate processes. Do not rely on grants carrying across processes.
+- Batches execute sequentially. A gesture reuses an open grant when all required devices were requested. `input-session both` covers either device. A different explicit selection starts a new session. Separate CLI calls start separate processes. Do not rely on grants carrying across processes.
 
 ## Authority and correctness
 
 IDs contain a PID, a fingerprint of the object, role and complete name, and an AT-SPI path. These references are revalidated on use. They are neither secrets nor proof of authority. A recreated object with identical metadata and address may appear identical. Validation and action are separate operations. Verify both the target and the result of consequential changes.
 
-Changes require an unlocked desktop confirmed through a supported ScreenSaver interface. Physical input requires a separate portal grant. A failed dispatch triggers an attempt to release keys in reverse order. A disconnect may leave the outcome unknown. There is no elevated-privilege backend.
+Changes require an unlocked desktop confirmed through a supported ScreenSaver interface or, if none reports state, the optional GNOME Shell bridge in user mode. Physical input requires a separate portal grant. A failed dispatch triggers an attempt to release keys in reverse order. A disconnect may leave the outcome unknown. There is no elevated-privilege backend.
 
 ## Verification and extensions
+
+The [real portal lab](PORTAL_TESTS.md) separately checks the effects of mouse and keyboard events on an application and decodes a fresh capture.
 
 Tests run the real executable with a local Wayland compositor and an isolated D-Bus without system service activation. Fixtures supply AT-SPI applications and a portal. They check responses, password omission, stale references, denied writes, cancellation, key order and MCP stdio. The [README](../../README.md) lists commands. The line threshold applies overall and to every production source file. Coverage cannot establish compatibility with every application.
 

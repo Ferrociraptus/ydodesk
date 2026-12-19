@@ -21,23 +21,23 @@ Cargo normally installs the executable in `~/.cargo/bin/ydodesk`. Use the absolu
 | Capability | Requirements |
 |---|---|
 | `apps`, `windows`, `find` | User D-Bus, the AT-SPI service and an application exposing an accessibility tree |
-| `inspect`, `read`, `wait`, `act`, `text`, `focus`, `caret`, `select-text`, `set-value` | A supported element interface and confirmation through ScreenSaver that the session is unlocked |
+| `inspect`, `cell`, `read`, `wait`, `act`, `text`, `focus`, `caret`, `select-text`, `set-value` | A supported element interface and an unlocked session |
 | `outputs` | A Wayland connection. WAYLAND_DISPLAY and XDG_RUNTIME_DIR usually locate the socket |
-| `key`, `type`, `gesture`, `move`, `drag`, `click`, `scroll` | A confirmed unlocked session, an XDG Desktop Portal implementation with RemoteDesktop and user consent |
+| `input-session`, `key`, `type`, `gesture`, `move`, `drag`, `click`, `scroll` | A confirmed unlocked session, an XDG Desktop Portal implementation with RemoteDesktop and user consent |
 
 Fedora KDE normally provides these via `at-spi2-core`, `xdg-desktop-portal` and `xdg-desktop-portal-kde`. Other environments need a compatible portal backend. No permanent KWin script is required. Running from SSH, a container or a system service does not automatically grant desktop access.
 
 Sample `status` response without inspecting windows
 
 ```json
-{"session_bus":true,"atspi_enabled":true,"locked":false,"portal_device_mask":7,"wayland_display":true}
+{"session_bus":true,"atspi_enabled":true,"locked":false,"portal_device_mask":7,"portal_versions":{"remote_desktop":2,"screenshot":2},"wayland_display":true}
 ```
 
 - When the session bus is unavailable the diagnostic result is just `{"session_bus":false}`.
 - `null` indicates an unknown state. `wayland_display` reports the presence of the environment variable. Use `outputs` to test connectivity.
 - Device bits are 1 for keyboard, 2 for pointer and 4 for touchscreen. The mask reports portal capabilities. Input requires a separate grant. Version 0.1 uses keyboard and pointer.
 - `atspi_enabled` reflects a bus setting. Check `apps` to see which applications are actually available.
-- The lock check discovers running freedesktop, GNOME, Xfce, MATE and Cinnamon ScreenSaver interfaces on the session bus. Any active report blocks access to `inspect`, `read`, `wait` and all writes. An unknown lock state also blocks those commands. A registered service may implement only idle inhibition. Check `status` for the actual result.
+- The lock check discovers running freedesktop, GNOME, Xfce, MATE and Cinnamon ScreenSaver interfaces on the session bus. Any active report blocks access to `inspect`, `cell`, `find --bounds`, `read`, `wait` and all writes. An unknown lock state also blocks those commands. A registered service may implement only idle inhibition. If none reports a state, the optional GNOME extension can confirm an unlocked user session. Check `status` for the actual result. `portal_versions` reports advertised interface versions without starting an input session. A missing version is `null`.
 
 ### Quick overview and direct operations
 
@@ -94,8 +94,23 @@ Sample `find` response
 | `--state STATE` | One state such as `focused`, `enabled` or `checked` |
 | `--within ID` | Restrict traversal to the subtree including the referenced element. The PID must match |
 | `--limit N` | Between 1 and 50 results, default 12 |
+| `--exact` | Require the full case-sensitive `--name` |
+| `--compact` | Return only ID, name and role for each match. Use `inspect` on your chosen ID |
+| `--bounds` | Include available window-relative rectangles in an unlocked session, also with `--compact` |
+| `--timeout-ms N` | Wait 1–4000 ms for a nonempty result under the same application roots. Without the flag, search once |
 
-Filters combine with AND. `visited` counts nodes scheduled for traversal, including concurrently requested nodes. `skipped` counts omitted or unavailable nodes including password fields. `truncated` indicates a result or traversal limit. Each search visits at most 512 unique nodes. Repeat with `--within` on a relevant branch. An empty partial result cannot establish absence.
+```sh
+ydodesk find 1234 --role button --name Save --exact --compact --timeout-ms 1500
+ydodesk find 1234 --within ID --role button --compact --bounds
+ydodesk cell TABLE_ID 99 2
+ydodesk read CELL_ID --limit 80
+```
+
+Wait for a new control in an existing application. Check `items`, `truncated` and `skipped` before using a result. Multiple matches require a narrower query. An incomplete empty search can return `search_truncated`. A changed root can produce `stale_id`. The time limit applies to all attempts combined. GTK controls can report `sensitive` without `enabled`.
+
+For a table with the AT-SPI Table interface, `cell` returns `rows`, `columns`, zero-based `row` and `column`, and the selected element as `item`. Use its `item.id` as CELL_ID. The example selects row 100, column 3 without walking previous rows. Use the same command in MCP with `{"command":{"cmd":"cell","id":"TABLE_ID","row":99,"column":2}}`.
+
+Filters combine with AND. `visited` counts nodes scheduled for traversal, including concurrently requested nodes. `skipped` counts omitted or unavailable nodes including password fields. `truncated` indicates a result or traversal limit. Each traversal visits at most 512 unique nodes. A timed search reports counters from the final traversal. Repeat with `--within` on a relevant branch. An empty partial result cannot establish absence.
 
 Copy the complete ID from a recent result. Check the PID, role, name and state. Narrow the search when multiple targets match. The commands below cause real changes.
 
@@ -181,6 +196,16 @@ This opt-in test creates temporary HOME and XDG_RUNTIME_DIR directories, a priva
 
 ## 3. Monitors and portal input
 
+In `batch --control` or `serve --control`, use `input-session` to request devices before choosing the target. For example, send these objects in order, as separate lines in batch. For MCP wrap each object in `{"command":OBJECT}` with OBJECT replaced by the command.
+
+```jsonl
+{"cmd":"input-session","devices":"both"}
+{"cmd":"window-search","active":true}
+{"cmd":"input-session","devices":"close"}
+```
+
+Choose `keyboard` (1), `pointer` (2) or `both` (3). A successful response such as `{"open":true,"requested":3,"granted":3}` confirms a grant. No key or button has been pressed. Recheck focus before sending input. Subsequent gestures can use any subset of the requested devices. A new device selection may prompt again. `close` drops this process's session. A standalone `ydodesk input-session keyboard` ends on exit. See the [real portal tests](PORTAL_TESTS.md).
+
 ```sh
 ydodesk outputs
 ```
@@ -252,6 +277,9 @@ Exit code 0 means success, 1 indicates an execution failure with `{"error":"code
 | `disabled`, `unsupported_action`, `ambiguous_action`, `not_focusable`, `not_editable`, `action_rejected` | Check state, interfaces and advertised actions. Avoid blind retries |
 | `read_only`, `locked`, `lock_state_unknown` | Check launch mode, screen lock and a supported ScreenSaver interface. Unknown lock state blocks writes |
 | `invalid_key`, `invalid_button`, `invalid_command`, `invalid_input` | Check key and button names, UTF-8 and the JSON Lines format |
+| `missing_name`, `search_truncated` | Provide a name with `--exact`, or narrow the search to a subtree |
+| `not_table`, `table_unavailable`, `invalid_cell`, `cell_unavailable` | Check the Table interface, indexes and current cell owner |
+| `portal_failed` | Portal response 2 indicates a backend failure. Check its logs and the Pictures directory for captures. Cancellation returns `permission_denied` |
 | `portal_unavailable`, `unsupported_portal`, `portal_reply`, `portal_closed`, `permission_denied` | Check RemoteDesktop support. Respect denied or revoked grants |
 | `timeout`, `outcome_unknown` | Inspect current state first. A change may have completed |
 | `mcp_initialization_failed`, `mcp_transport_failed` | Check the path, stdio transport and MCP client handshake |

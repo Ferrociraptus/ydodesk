@@ -1,0 +1,30 @@
+# Linux desktop automation tools and MCP servers
+
+[Русский](../ru/ALTERNATIVES.md) · [Guide](GUIDE.md) · [Window controls](WINDOWS.md) · [Input and image search](AUTOMATION.md)
+
+**Use `find --timeout-ms` when a dialog has no ID yet.** Once it appears, use `wait ID` to verify its state. If only one value matters, `cell` can skip a large accessibility tree.
+
+This comparison is based on upstream code and documentation. It compares techniques and makes no performance ranking. The [portal lab](PORTAL_TESTS.md) tests ydodesk itself.
+
+## What other tools do
+
+| Project | Useful technique | Constraint for ydodesk |
+|---|---|---|
+| MCP · [linux-desktop-mcp](https://github.com/lotnikov/linux-desktop-mcp#tools) | Short references such as `e1`, subtree searches and direct access to cells or rectangular table regions | References expire with the widget or server process. A large grid can exhaust a tree walk before the desired row |
+| MCP · [kwin-mcp](https://github.com/isac322/kwin-mcp) | `wait_for_element` polls by query and expected states. A virtual KWin session isolates graphical tests | Its input path relies on a private KWin interface. The wait pattern is portable wherever applications expose AT-SPI |
+| MCP · [wayland-mcp](https://github.com/alex-oleshkevich/wayland-mcp) | `doctor` checks support without prompting. A `shot_id` ties pixel coordinates to a capture and lets the server reject a changed layout | The ID expires across separate CLI calls. Even a valid layout cannot prove that the same widget still occupies a point |
+| Python · [dogtail](https://github.com/vhumpa/dogtail/blob/master/dogtail/tree.py) | A descendant search can combine role, name and associated label. Ancestor queries add context | Labels depend on the toolkit and locale. Require a unique match within the chosen scope |
+| CLI · [kdotool](https://github.com/jinliu/kdotool) | Window queries produce a stack for subsequent KWin commands | Several windows can match. Keep compositor IDs separate from widget references |
+| CLI · [wdotool](https://github.com/cushycush/wdotool/blob/main/README.md) | Uses portal-backed libei input alongside separate window adapters. Also supports Wayland virtual input protocols | Input follows focus. A successful window lookup cannot guarantee where the next key will land |
+| CLI · [wtype](https://github.com/atx/wtype/blob/master/main.c) | Checks the Wayland registry for `zwp_virtual_keyboard_manager_v1` before typing | Support depends on what the compositor advertises to the client |
+| Rust · [RustAutoGUI](https://github.com/DavorMar/rustautogui/blob/main/README.md) | Limits template matching to a region and offers segmented and FFT search | Its Linux backend uses X11. Reuse the search strategy only with explicit capture permission and a verified coordinate mapping |
+
+## What changed in ydodesk
+
+1. **Wait for the target.** Following kwin-mcp, `find PID --timeout-ms 1500` observes an existing application for a new element. The root must remain the same. Each attempt has the normal traversal limits. Check for multiple matches, skipped nodes and truncation. A new dialog can be a sibling of the old window, so search the application in that case.
+2. **Read less.** Inspired by linux-desktop-mcp, `cell TABLE_ID 99 2` uses [AT-SPI Table](https://gnome.pages.gitlab.gnome.org/at-spi2-core/libatspi/method.Table.get_accessible_at.html) to resolve row 100, column 3 directly. `find --compact` omits extra interface lookups. Add `--bounds` to fetch available rectangles for several controls at once. Full IDs still work across CLI calls.
+3. **Separate discovery, consent and effect.** Like wayland-mcp's diagnostics, `status` checks portal versions without opening an input session. Borrowing the separation of input and window control from wdotool, `input-session both` lets a controlled client negotiate before it focuses a target. Verify the effect in the application via AT-SPI.
+
+## Remaining trade-offs
+
+Short aliases require a bounded cache and revalidation across requests. Full IDs preserve independent CLI use. A screenshot reference cannot guarantee that the widget at a point has stayed the same. We keep image matching opt-in. The [RemoteDesktop protocol](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.RemoteDesktop.html) distinguishes advertised devices from grants. Version 2 offers EIS. A client that connects to EIS must use it for all subsequent input in that session. ydodesk uses the [Notify methods](RESEARCH.md) and never mixes these paths.

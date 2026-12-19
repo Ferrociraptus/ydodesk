@@ -19,6 +19,8 @@ Choose the target PID from `apps`. Find a control using `ydodesk find PID --stat
 
 ## Using ydodesk
 
+- [Real portal tests](PORTAL_TESTS.md) cover input and capture with KCalc in isolated KDE, GNOME and Sway sessions.
+
 - [Advanced automation](AUTOMATION.md) covers window search, placement, keyboard and pointer gestures, optional image matching and compatibility with kdotool and RustAutoGUI.
 
 - [Windows and workspaces](WINDOWS.md) explains per-desktop setup, available actions and isolated compositor tests.
@@ -28,6 +30,8 @@ Choose the target PID from `apps`. Find a control using `ydodesk find PID --stat
 - [Architecture](DESIGN.md) explains how the tool selects an interface, limits concurrency and verifies targets.
 
 ## Research and proposed extensions
+
+- [Linux tools and MCP servers](ALTERNATIVES.md) compares eight projects and explains which techniques ydodesk adopted.
 
 - [Wayland capabilities](RESEARCH.md) compares desktop environments, protocols and portal grants.
 - [Desktop control](CONTROL.md) examines events, scoped searches, tables, workspaces and input.

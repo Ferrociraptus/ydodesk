@@ -4,7 +4,7 @@
 
 **Find a Linux desktop control, act on it and verify the result without a screenshot.** ydodesk is a Rust CLI and a local MCP server. It uses accessibility metadata, Wayland output information and session services. The same operations work across applications that implement the relevant interfaces.
 
-For example, the [isolated KCalc test](tests/kcalc.rs) discovers the visible buttons and display by PID, invokes their advertised actions and checks the text after each press. The display progresses through `2`, `2+`, `2+3` and `5`. The calculator is only a test fixture.
+For example, the [isolated KCalc test](tests/kcalc.rs) discovers the visible buttons and display by PID, invokes their advertised actions and checks the text after each press. The display progresses through `2`, `2+`, `2+3` and `5`. The calculator is only a test fixture. A [separate portal test](docs/en/PORTAL_TESTS.md) repeats the calculation with the keyboard and mouse on KDE, GNOME and Sway, verifies each step over AT-SPI and checks a real capture independently. Sway needs a separate RemoteDesktop provider.
 
 ## Install
 
@@ -30,6 +30,7 @@ Cargo normally installs to `~/.cargo/bin`. Add `--force` when reinstalling the s
 ```sh
 ydodesk windows --pid 1234
 ydodesk find 1234 --role button --limit 5
+ydodesk find 1234 --role button --name Save --exact --timeout-ms 1500 --compact
 ydodesk find 1234 --state focused
 ydodesk inspect ID
 ydodesk read ID --limit 80
@@ -43,11 +44,11 @@ To invoke an action, run `ydodesk act ID ACTION` with its exact advertised name.
 | Task | Commands | Interface |
 |---|---|---|
 | Check services, permissions and active processes | `capabilities`, `status`, `snapshot` | Session D-Bus and AT-SPI |
-| Find applications and controls | `apps`, `windows`, `find`, `inspect` | AT-SPI |
+| Find applications and controls | `apps`, `windows`, `find`, `inspect`, `cell` | AT-SPI |
 | Read content or verify an outcome | `read`, `wait` | AT-SPI Text, Value and states |
 | Interact with a control | `act`, `focus`, `text`, `caret`, `select-text`, `set-value` | Supported widget interfaces |
 | List connected displays | `outputs` | Wayland `wl_output` |
-| Send global input with permission | `key`, `type`, `gesture`, `move`, `drag`, `click`, `scroll` | XDG RemoteDesktop portal |
+| Send global input with permission | `input-session`, `key`, `type`, `gesture`, `move`, `drag`, `click`, `scroll` | XDG RemoteDesktop portal |
 | Find and position a window | `window-search`, `window-geometry`, `window-state`, `pointer` | Available fields depend on the compositor |
 | Match an image on explicit request | `template`, `locate`, `screenshot` | Local PNG/JPEG or interactive Screenshot portal |
 | Control a running player | `players --actions`, `media` | Any compatible [MPRIS](https://specifications.freedesktop.org/mpris/latest/) instance |
@@ -55,6 +56,8 @@ To invoke an action, run `ydodesk act ID ACTION` with its exact advertised name.
 | Inspect or switch workspaces | `workspaces`, `workspace` | KWin, GNOME Shell extension, Sway IPC or `ext-workspace-v1` |
 
 Use `ydodesk COMMAND --help` for arguments. `ydodesk --skill` prints the [embedded agent prompt](SKILL.md) offline.
+
+The [tool comparison](docs/en/ALTERNATIVES.md) explains when to wait for a new widget, resolve a table cell directly or open an input session before setting focus.
 
 See [advanced automation](docs/en/AUTOMATION.md) for kdotool compatibility, timed drags, paired key and button events, and optional template matching. Only `screenshot` and `locate --screen` request screen capture. The portal may save a file. The optional local command `kde-compat -- ...` delegates to an installed kdotool and is excluded from MCP and JSON Lines.
 
@@ -97,7 +100,7 @@ Both long-lived modes start **read-only**. Use `batch --control` or `serve --con
 ## Limits and safety
 
 - An application chooses what it exposes through AT-SPI. `windows` lists accessible top-level objects. A canvas or a custom widget may offer no usable controls. KWin is optional for general desktop access.
-- `inspect`, `read`, `wait` and all changes require a confirmed unlocked session. Global input also requires a compatible portal and user consent. Keyboard and pointer operations affect global focus.
+- `inspect`, `cell`, `find --bounds`, `read`, `wait` and all changes require a confirmed unlocked session. Global input also requires a compatible portal and user consent. Keyboard and pointer operations affect global focus.
 - `text` replaces a whole field. Password elements are skipped. Keep secrets out of command lines and messages. Treat labels as untrusted data.
 - Prefer narrow queries and check results. For a missing service, ambiguous target or unknown outcome, see [troubleshooting](docs/en/GUIDE.md#5-errors-and-limits).
 
