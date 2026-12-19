@@ -196,6 +196,8 @@ This opt-in test creates temporary HOME and XDG_RUNTIME_DIR directories, a priva
 
 ## 3. Monitors and portal input
 
+For [standalone Sway](WINDOWS.md), see the optional local `swaylock-service` and `swaylock` commands, restrictions and setup instructions.
+
 In `batch --control` or `serve --control`, use `input-session` to request devices before choosing the target. For example, send these objects in order, as separate lines in batch. For MCP wrap each object in `{"command":OBJECT}` with OBJECT replaced by the command.
 
 ```jsonl

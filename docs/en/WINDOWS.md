@@ -97,12 +97,32 @@ ydodesk toplevels
 
 Disable access with `gnome-extensions disable ydodesk@local`. The manifest lists versions 45–50. The isolated test used Shell 48.7. Other versions remain unverified.
 
+## Standalone Sway and swaylock
+
+Run Sway directly on wlroots. It needs no KWin or GNOME Shell. The [isolated lab](PORTAL_TESTS.md) uses the virtual headless backend. For a regular desktop, keep the normal Sway output configuration. The Screenshot portal needs wlr and grim, plus slurp for interactive region selection. Input needs a trusted RemoteDesktop provider. Stock wlr alone cannot grant input. Check `ydodesk status` before requesting devices. Relative pointer motion works without global pointer readback.
+
+**Use this optional mode only when you own the complete lock lifecycle.** Start in a fresh, unlocked session. Route every lock request, including idle and pre-suspend hooks, through `ydodesk swaylock`. Independent lockers are invisible to the supervisor. Keep your existing lock setup if you cannot ensure this. The service does not handle suspend, wake or idle timers. Never start or restart it to clear a lock error.
+
+Set the environment before launching Sway. The second block belongs in the Sway config. Adapt the binding to your setup. Both commands are local CLI operations outside MCP and batch.
+
+```sh
+export YDODESK_LOCKER=swaylock
+exec sway
+```
+
+```text
+exec ydodesk swaylock-service
+bindsym $mod+Shift+l exec ydodesk swaylock
+```
+
+Use a trusted swaylock with [ready-fd](https://github.com/swaywm/swaylock/blob/v1.8.2/main.c). The service runs it in the foreground with an empty config to avoid daemonization. It blocks access before spawning, confirms readiness and only restores access after a confirmed locker exits successfully. A failed launch or crash leaves control blocked. A missing service produces unknown state. `lock_unconfirmed` does **not** establish that the screen is protected. Check the physical session immediately. The service is scoped to the current Wayland socket and has no unlock command.
+
 ## Troubleshooting
 
 - `gnome_extension_required` means the bridge is absent. `script_unavailable` means KWin could not load its temporary script. Check local policy and the installed compositor version.
 - `backend_unavailable`, `windows_unavailable` and `workspaces_unavailable` indicate missing services, sockets or protocols. Check the session and selected provider. `invalid_backend` indicates an invalid override.
 - `stale_id`, `ambiguous_window`, `ambiguous_workspace` and `unsupported_action` require a new observation or a different supported operation. Never substitute a similar title.
-- All changes need an unlocked session confirmed through a supported ScreenSaver service or, when no saver reports state, the GNOME extension in user mode. See the [real portal lab](PORTAL_TESTS.md). Minimal wlroots sessions may lack one. In that case `lock_state_unknown` blocks writes. The test fixture below is for disposable sessions only.
+- All changes need an unlocked session confirmed through the configured swaylock service, a supported ScreenSaver service or, when no saver reports state, the GNOME extension in user mode. See the [real portal lab](PORTAL_TESTS.md). Minimal wlroots sessions may lack one. In that case `lock_state_unknown` blocks writes. The test fixture below is for disposable sessions only.
 
 ## Reproduce the isolated tests
 

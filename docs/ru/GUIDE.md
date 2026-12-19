@@ -196,6 +196,8 @@ cargo test --locked --test kcalc -- --ignored --nocapture
 
 ## 3. Мониторы и ввод через портал
 
+Для [самостоятельного Sway](WINDOWS.md) доступны локальные команды `swaylock-service` и `swaylock`. Перед настройкой изучите ограничения этого режима.
+
 В `batch --control` или `serve --control` можно запросить устройства через `input-session` до выбора цели. В batch передавайте объекты по очереди отдельными строками. В MCP оберните каждый объект в `{"command":OBJECT}`, заменив OBJECT самой командой.
 
 ```jsonl

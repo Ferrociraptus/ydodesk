@@ -4,7 +4,7 @@
 
 **Find a Linux desktop control, act on it and verify the result without a screenshot.** ydodesk is a Rust CLI and a local MCP server. It uses accessibility metadata, Wayland output information and session services. The same operations work across applications that implement the relevant interfaces.
 
-For example, the [isolated KCalc test](tests/kcalc.rs) discovers the visible buttons and display by PID, invokes their advertised actions and checks the text after each press. The display progresses through `2`, `2+`, `2+3` and `5`. The calculator is only a test fixture. A [separate portal test](docs/en/PORTAL_TESTS.md) repeats the calculation with the keyboard and mouse on KDE, GNOME and Sway, verifies each step over AT-SPI and checks a real capture independently. Sway needs a separate RemoteDesktop provider.
+For example, the [isolated KCalc test](tests/kcalc.rs) discovers the visible buttons and display by PID, invokes their advertised actions and checks the text after each press. The display progresses through `2`, `2+`, `2+3` and `5`. The calculator is only a test fixture. A [separate portal test](docs/en/PORTAL_TESTS.md) repeats the calculation with the keyboard and mouse on KDE, GNOME and Sway, verifies each step over AT-SPI and checks a real capture independently. [Standalone Sway](docs/en/WINDOWS.md) runs without KWin or GNOME Shell. It needs a separate RemoteDesktop provider for input. The optional CLI-only `swaylock-service` is intended for sessions where all lock requests go through `ydodesk swaylock`.
 
 ## Install
 

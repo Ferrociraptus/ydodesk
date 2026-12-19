@@ -8,7 +8,7 @@
 |---|---|---|---|---|
 | Fedora 44, виртуальный KWin 6.8.4, KCalc 26.12.0 | xdg-desktop-portal 1.22.1, KDE 6.8.4 | 5 / 5 | 1024 × 768 | 4747 / 2327 |
 | Debian 13, GNOME Shell 48.7 без монитора, KCalc 25.04.0 | xdg-desktop-portal 1.20.3, GNOME 48.0 | 5 / 5 | 1024 × 768 | 4659 / 2283 |
-| Debian 13, Sway 1.10.1 внутри виртуального KWin 6.3.6, KCalc 25.04.0 | xdg-desktop-portal 1.20.3, hyprland-input и wlr 0.7.1 | 5 / 5 | область 800 × 600 | 4659 / 2283 |
+| Debian 13, Sway 1.10.1 на wlroots 0.18.2 без монитора, KCalc 25.04.0 | xdg-desktop-portal 1.20.3, hyprland-input и wlr 0.7.1 | 5 / 5 | область 800 × 600 | 4615 / 2261 |
 
 **Как читать результаты.** Оба интерфейса портала сообщили версию 2. Маски доступных устройств равны 7, 7 и 3. Во всех сеансах предоставлены оба запрошенных бита. Сценарий сравнил одни и те же 22 ID для `find PID --role button --state showing --limit 50` с флагом `--compact` и без него. Размер UTF-8 учитывает перевод строки. Длина PID влияет на итог. Сокращение примерно на 51% относится к этому ответу.
 
@@ -16,7 +16,7 @@
 
 - На стенде один экран с масштабом 1 и полноэкранное окно с началом координат в нуле. Перед использованием центров кнопок из `find --compact --bounds` проверяются активный PID, ID и геометрия окна. KDE и GNOME проверяют абсолютное перемещение. В Sway используется относительное перемещение от края виртуального экрана. Переносить координаты на другую конфигурацию нельзя.
 - В GNOME расширение проекта в контейнере сообщает состояние окон и пользовательский режим, если службы блокировки не сообщили состояние. Виртуальные устройства инициализируются до запуска Qt. Для выбора всего экрана и подтверждения используются [сочетания GNOME 48](https://github.com/GNOME/gnome-shell/blob/gnome-48/js/ui/screenshot.js).
-- [xdg-desktop-portal-wlr](https://github.com/emersion/xdg-desktop-portal-wlr) предоставляет только Screenshot и ScreenCast. Сценарий выделяет область в slurp перетаскиванием через портал. Внешний KWin предоставляет настоящую службу блокировки. Окно KCalc и ввод обрабатывает Sway. Отдельный [поставщик hyprland-input](https://github.com/sophronesis/xdg-desktop-portal-hyprland-input/tree/8c935f790539074f18a4c422dae12a4dc83d59cd) автоматически разрешает ввод клиентам шины. **Используйте его только в отдельном одноразовом контейнере.** На стандартной связке Sway и wlr без дополнительного поставщика проверка ввода не пройдёт.
+- [xdg-desktop-portal-wlr](https://github.com/emersion/xdg-desktop-portal-wlr) предоставляет только Screenshot и ScreenCast. Сценарий выделяет область в slurp перетаскиванием через портал. Сценарий проверяет отсутствие KWin и GNOME Shell. После подтверждения реальной блокировки от swaylock 1.8.2 ydodesk обязан отклонить ввод с клавиатуры, клик и захват экрана. Окно KCalc и ввод обрабатывает Sway. Отдельный [поставщик hyprland-input](https://github.com/sophronesis/xdg-desktop-portal-hyprland-input/tree/8c935f790539074f18a4c422dae12a4dc83d59cd) автоматически разрешает ввод клиентам шины. **Используйте его только в отдельном одноразовом контейнере.** На стандартной связке Sway и wlr без дополнительного поставщика проверка ввода не пройдёт.
 
 ## Fedora KDE
 
@@ -29,7 +29,7 @@ python3 tests/sessions/portals.py kde target/release/ydodesk --approve-test-dial
 
 ## GNOME в Podman без прав root на хосте
 
-Используйте новый контейнер без монтирования каталогов хоста, проброса дисплея или шины. Сначала установите [целевую платформу musl](PORTABILITY.md). Для проверки Sway оставьте тот же терминал. Настройки GNOME находятся в [gnome-portals.conf](../../tests/sessions/gnome-portals.conf).
+Используйте новый контейнер без монтирования каталогов хоста, проброса дисплея или шины. Сначала установите [целевую платформу musl](PORTABILITY.md). Для Sway создайте отдельный контейнер. Настройки GNOME находятся в [gnome-portals.conf](../../tests/sessions/gnome-portals.conf).
 
 ```sh
 cargo build --release --locked --target x86_64-unknown-linux-musl
@@ -41,7 +41,6 @@ podman exec -e DEBIAN_FRONTEND=noninteractive "$box" apt-get install -y --no-ins
   systemd systemd-sysv libpam-systemd libgl1-mesa-dri libglib2.0-bin \
   fonts-dejavu-core python3-pil at-spi2-core kcalc qt6-wayland pipewire wireplumber \
   xdg-desktop-portal xdg-desktop-portal-gnome xdg-desktop-portal-gtk \
-  sway kwin-wayland libcap2-bin xdg-desktop-portal-wlr grim slurp procps \
   pkg-config cmake ninja-build g++ libsdbus-c++-dev libxkbcommon-dev libwayland-dev wayland-protocols
 podman exec "$box" useradd -m tester
 podman exec "$box" mkdir -p /run/dbus /etc/xdg/xdg-desktop-portal /usr/share/gnome-shell/extensions
@@ -55,11 +54,26 @@ podman cp tests/sessions/gnome-portals.conf "$box":/etc/xdg/xdg-desktop-portal/
 podman exec -u tester "$box" python3 /opt/portals.py gnome /ydodesk --approve-test-dialogs
 ```
 
-## Sway в том же одноразовом контейнере
+## Самостоятельный Sway в новом контейнере
 
-Изучите закреплённую версию поставщика ввода перед сборкой. [sway-portals.conf](../../tests/sessions/sway-portals.conf) направляет нужные интерфейсы выбранным службам. В Debian атрибут `cap_sys_nice=ep` у исполняемого файла KWin мешал запуску в этом контейнере. Ниже он удаляется только у копии внутри контейнера. Если `getcap` ничего не выводит, пропустите `setcap`.
+Используйте [musl](PORTABILITY.md) и Podman без прав root на хосте. KCalc служит только тестовым клиентом. Композитор запускается с виртуальным экраном и программным рендерингом без родительского композитора и сокетов хоста. Изучите закреплённую версию поставщика ввода перед сборкой. [sway-portals.conf](../../tests/sessions/sway-portals.conf) предназначен только для одноразового стенда. Если проверяли GNOME, удалите его тестовый контейнер перед повторным использованием переменной.
 
 ```sh
+cargo build --release --locked --target x86_64-unknown-linux-musl
+box="ydodesk-sway-$"
+podman run -d --name "$box" docker.io/library/debian:trixie-slim sleep 5400
+podman exec "$box" apt-get update
+podman exec -e DEBIAN_FRONTEND=noninteractive "$box" apt-get install -y --no-install-recommends \
+  sway swaylock dbus-daemon dbus-x11 dbus-system-bus-common systemd libgl1-mesa-dri \
+  libglib2.0-bin fonts-dejavu-core python3-pil at-spi2-core kcalc qt6-wayland pipewire \
+  wireplumber xdg-desktop-portal xdg-desktop-portal-gtk xdg-desktop-portal-wlr grim slurp procps \
+  pkg-config cmake ninja-build g++ libsdbus-c++-dev libxkbcommon-dev libwayland-dev wayland-protocols
+podman exec "$box" useradd -m tester
+podman exec "$box" mkdir -p /run/dbus /etc/xdg/xdg-desktop-portal
+podman exec "$box" dbus-uuidgen --ensure=/etc/machine-id
+podman exec "$box" dbus-daemon --system --fork --nopidfile
+podman cp target/x86_64-unknown-linux-musl/release/ydodesk "$box":/ydodesk
+podman cp tests/sessions/portals.py "$box":/opt/portals.py
 src=$(mktemp -d)
 git clone https://github.com/sophronesis/xdg-desktop-portal-hyprland-input.git "$src"
 git -C "$src" checkout --detach 8c935f790539074f18a4c422dae12a4dc83d59cd
@@ -69,8 +83,6 @@ podman exec -u tester "$box" cmake -S /opt/hyprinput -B /tmp/backend -G Ninja -D
 podman exec -u tester "$box" cmake --build /tmp/backend -j 3
 podman cp "$src"/data/hyprland-input.portal "$box":/usr/share/xdg-desktop-portal/portals/
 podman cp tests/sessions/sway-portals.conf "$box":/etc/xdg/xdg-desktop-portal/
-podman exec "$box" getcap /usr/bin/kwin_wayland
-podman exec "$box" setcap -r /usr/bin/kwin_wayland
 podman exec -u tester "$box" python3 /opt/portals.py sway /ydodesk --approve-test-dialogs
 ```
 
