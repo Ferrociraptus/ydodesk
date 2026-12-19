@@ -1699,9 +1699,11 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "wayland-backend",
  "wayland-client",
  "wayland-protocols",
  "wayland-protocols-wlr",
+ "wayland-scanner",
  "wayland-server",
  "zbus",
 ]
