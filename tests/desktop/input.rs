@@ -228,7 +228,7 @@ async fn portal_grants_and_order() {
             "button:274:0"
         ]
     );
-    for key in ["a+b+c+d+e+f", "F13", "ctrl+unknown"] {
+    for key in ["a+b+c+d+e+f", "F36", "ctrl+unknown"] {
         assert_eq!(bus.run(&["key", key])["error"], "invalid_key");
     }
     assert_eq!(bus.run(&["click", "bad"])["error"], "invalid_button");
@@ -318,6 +318,11 @@ async fn portal_grants_and_order() {
         "outcome_unknown"
     );
     for key in [
+        "control_r+shift_r+alt_r+super_r+f20",
+        "ctrl_l+shift_l+alt_l+super_l+f35",
+        "caps_lock",
+        "F13",
+        "winleft+left_arrow",
         "home",
         "end",
         "pageup",
