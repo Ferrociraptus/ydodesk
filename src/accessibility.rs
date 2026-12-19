@@ -653,7 +653,12 @@ pub async fn execute(access: &AccessibilityConnection, cmd: Command) -> Result<V
         )
         .await;
     }
-    if !matches!(cmd, Command::Read { .. }) && !node.states.contains(State::Enabled) {
+    // GTK can expose interactive controls with only SENSITIVE. Qt also
+    // exposes ENABLED. Keep rejecting nodes that advertise neither.
+    if !matches!(cmd, Command::Read { .. })
+        && !node.states.contains(State::Enabled)
+        && !node.states.contains(State::Sensitive)
+    {
         return Err("disabled");
     }
     let proxy = node

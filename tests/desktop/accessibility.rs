@@ -43,6 +43,7 @@ impl Widget {
             Role::Entry => StateSet::new(State::Enabled | State::Focused | State::Editable),
             Role::Window => StateSet::new(State::Enabled | State::Active),
             Role::Label => StateSet::empty(),
+            Role::Button => StateSet::new(State::Sensitive),
             _ => StateSet::new(State::Enabled),
         }
     }
@@ -586,6 +587,7 @@ async fn search_and_act_across_processes() {
     );
     let label = all["items"][4]["id"].as_str().unwrap();
     assert_eq!(bus.run(&["focus", label])["error"], "disabled");
+    assert_eq!(bus.run(&["act", label, "press"])["error"], "disabled");
     assert_eq!(*log.0.lock().unwrap(), ["press:0", "focus", "Привет"]);
 }
 
