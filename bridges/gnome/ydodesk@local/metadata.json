@@ -1,0 +1,7 @@
+{
+  "uuid": "ydodesk@local",
+  "name": "ydodesk window bridge",
+  "description": "Expose bounded window and workspace operations to local session bus clients.",
+  "shell-version": ["45", "46", "47", "48", "49", "50"],
+  "version": 1
+}
