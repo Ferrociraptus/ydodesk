@@ -25,10 +25,130 @@ pub const SCREEN_SAVERS: &[(&str, &[&str])] = &[
     ("org.cinnamon.ScreenSaver", &["/org/cinnamon/ScreenSaver"]),
 ];
 
+const LOCK_PATH: &str = "/org/ydodesk/Lock";
+const LOCK_INTERFACE: &str = "org.ydodesk.Lock";
+
+// A session bus may be shared by multiple displays. Scope the supervisor
+// to this Wayland socket, including across compositor restarts.
+fn locker_name() -> Option<String> {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    if std::env::var("YDODESK_LOCKER").as_deref() != Ok("swaylock")
+        || std::env::var_os("WAYLAND_SOCKET").is_some()
+    {
+        return None;
+    }
+    let path = std::path::PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?)
+        .join(std::env::var_os("WAYLAND_DISPLAY")?);
+    let meta = path.metadata().ok()?;
+    meta.file_type()
+        .is_socket()
+        .then(|| format!("org.ydodesk.Lock.d{}_{}", meta.dev(), meta.ino()))
+}
+
+#[derive(Default)]
+struct Locker(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+#[zbus::interface(name = "org.ydodesk.Lock")]
+impl Locker {
+    fn get_active(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+
+    async fn lock(&self) -> bool {
+        if self.0.swap(true, Ordering::SeqCst) {
+            return false;
+        }
+        let active = self.0.clone();
+        let (ready, rx) = tokio::sync::oneshot::channel();
+        tokio::task::spawn_blocking(move || {
+            use std::io::Read;
+            // Disable configuration that could daemonize the locker. Stay
+            // blocked on launch failure, crash, or loss of the ready signal.
+            let Ok(mut child) = std::process::Command::new("swaylock")
+                .args(["--config", "/dev/null", "--ready-fd", "1"])
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+            else {
+                return;
+            };
+            let mut byte = [0];
+            let confirmed =
+                child.stdout.take().unwrap().read_exact(&mut byte).is_ok() && byte == *b"\n";
+            let _ = ready.send(confirmed);
+            if child.wait().is_ok_and(|s| s.success()) && confirmed {
+                active.store(false, Ordering::SeqCst);
+            }
+        });
+        rx.await.unwrap_or(false)
+    }
+}
+
+pub async fn serve_locker() -> Result<()> {
+    let name = locker_name().ok_or("wayland_unavailable")?;
+    let bus = zbus::connection::Builder::session()
+        .map_err(|_| "no_session_bus")?
+        .name(name.as_str())
+        .map_err(|_| "invalid_name")?
+        .serve_at(LOCK_PATH, Locker::default())
+        .map_err(|_| "locker_unavailable")?
+        .build()
+        .await
+        .map_err(|_| "locker_unavailable")?;
+    let mut messages = zbus::MessageStream::from(&bus);
+    let mut tick = tokio::time::interval(std::time::Duration::from_secs(1));
+    loop {
+        tokio::select! {
+            _ = tick.tick() => if locker_name().as_ref() != Some(&name) { return Ok(()); },
+            message = messages.next() => if !matches!(message, Some(Ok(_))) { return Ok(()); },
+        }
+    }
+}
+
+pub async fn lock_screen() -> Result<()> {
+    let bus = Connection::session().await.map_err(|_| "no_session_bus")?;
+    let name = locker_name().ok_or("wayland_unavailable")?;
+    let proxy = Proxy::new(&bus, name, LOCK_PATH, LOCK_INTERFACE)
+        .await
+        .map_err(|_| "locker_unavailable")?;
+    match tokio::time::timeout(
+        std::time::Duration::from_secs(8),
+        proxy.call::<_, _, bool>("Lock", &()),
+    )
+    .await
+    {
+        Ok(Ok(true)) => Ok(()),
+        _ => Err("lock_unconfirmed"),
+    }
+}
+
 async fn locked(bus: &Connection) -> Option<bool> {
     let dbus = zbus::fdo::DBusProxy::new(bus).await.ok()?;
     let names = dbus.list_names().await.ok()?;
     let mut result = None;
+    if std::env::var_os("YDODESK_LOCKER").is_some() {
+        let name = locker_name()?;
+        let owner = dbus
+            .get_name_owner(name.as_str().try_into().ok()?)
+            .await
+            .ok()?;
+        let active = bus
+            .call_method(
+                Some(owner.as_str()),
+                LOCK_PATH,
+                Some(LOCK_INTERFACE),
+                "GetActive",
+                &(),
+            )
+            .await
+            .ok()?
+            .body()
+            .deserialize::<bool>()
+            .ok()?;
+        if active {
+            return Some(true);
+        }
+        result = Some(false);
+    }
     for &(service, paths) in SCREEN_SAVERS {
         if !names.iter().any(|name| name.as_str() == service) {
             continue;

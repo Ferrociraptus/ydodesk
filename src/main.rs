@@ -38,6 +38,12 @@ struct Cli {
 #[derive(Debug, Subcommand, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "cmd", rename_all = "kebab-case", deny_unknown_fields)]
 enum Command {
+    /// Run the sole swaylock supervisor from a fresh compositor session (CLI only).
+    #[serde(skip)]
+    SwaylockService {},
+    /// Ask this display's supervisor to start swaylock and wait for confirmation.
+    #[serde(skip)]
+    Swaylock {},
     /// Inspect capabilities without reading window titles.
     Status {},
     /// Show which supported desktop services are running, without launching them.
@@ -414,6 +420,11 @@ async fn run() -> Result<()> {
         readers: Semaphore::new(4),
     };
     match args.command.ok_or("missing_command")? {
+        Command::SwaylockService {} => return input::serve_locker().await,
+        Command::Swaylock {} => {
+            input::lock_screen().await?;
+            println!("{}", json!({"locked":true}));
+        }
         Command::KdeCompat { args } => {
             use std::os::unix::process::CommandExt;
             input::check_unlocked().await?;

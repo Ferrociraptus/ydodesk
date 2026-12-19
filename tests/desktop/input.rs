@@ -10,6 +10,72 @@ use zbus::{
 type Options = HashMap<String, OwnedValue>;
 const SESSION: &str = "/org/freedesktop/portal/desktop/session/test";
 
+#[test]
+fn locker_is_display_scoped_and_fails_closed() {
+    let bus = Bus::new();
+    let dir = tempfile::tempdir().unwrap();
+    let socket = |name| std::os::unix::net::UnixListener::bind(dir.path().join(name)).unwrap();
+    let _first = socket("wayland-0");
+    let _second = socket("wayland-1");
+    std::os::unix::fs::symlink("/bin/false", dir.path().join("swaylock")).unwrap();
+    let command = |display: &str, action: &str| {
+        let mut cmd = super::binary();
+        cmd.env("DBUS_SESSION_BUS_ADDRESS", &bus.address)
+            .env("XDG_RUNTIME_DIR", dir.path())
+            .env("YDODESK_LOCKER", "swaylock")
+            .env("WAYLAND_DISPLAY", display)
+            .env("PATH", dir.path())
+            .arg(action);
+        cmd
+    };
+    let call = |display, action| {
+        serde_json::from_slice::<serde_json::Value>(
+            &command(display, action).output().unwrap().stdout,
+        )
+        .unwrap()
+    };
+    assert_eq!(
+        call("absent", "swaylock-service")["error"],
+        "wayland_unavailable"
+    );
+    let mut service = command("wayland-0", "swaylock-service").spawn().unwrap();
+    for _ in 0..50 {
+        if call("wayland-0", "status")["locked"] == false {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(call("wayland-0", "status")["locked"], false);
+    let unconfigured = command("wayland-0", "status")
+        .env_remove("YDODESK_LOCKER")
+        .output()
+        .unwrap();
+    assert!(
+        serde_json::from_slice::<serde_json::Value>(&unconfigured.stdout).unwrap()["locked"]
+            .is_null()
+    );
+    assert!(call("wayland-1", "status")["locked"].is_null());
+    for _ in 0..2 {
+        assert_eq!(call("wayland-0", "swaylock")["error"], "lock_unconfirmed");
+        assert_eq!(call("wayland-0", "status")["locked"], true);
+    }
+    assert_eq!(
+        bus.pipe(&["batch", "--control"], r#"{"cmd":"swaylock-service"}"#)[0]["error"],
+        "invalid_command"
+    );
+    drop(bus);
+    for _ in 0..100 {
+        if let Some(status) = service.try_wait().unwrap() {
+            assert!(status.success());
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    service.kill().unwrap();
+    service.wait().unwrap();
+    panic!("locker survived the session bus");
+}
+
 struct Xfce;
 #[zbus::interface(name = "org.xfce.ScreenSaver")]
 impl Xfce {
