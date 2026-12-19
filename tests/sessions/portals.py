@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import select
+import shutil
 import subprocess as sp
 import sys
 import tempfile
@@ -78,27 +79,16 @@ def launch():
         run("gsettings", "set", "org.gnome.desktop.interface", "enable-animations", "false")
         start("gnome-shell", "--headless", "--wayland", "--no-x11", "--virtual-monitor", "1024x768")
     if wm == "sway":
-        start(
-            "kwin_wayland",
-            "--virtual",
-            "--no-global-shortcuts",
-            "--no-kactivities",
-            "--socket",
-            "outer",
-        )
-        wait(lambda: (home / "outer").is_socket())
-        start(
-            "sway",
-            "-c",
-            "/dev/null",
-            env={**os.environ, "WLR_BACKENDS": "wayland", "WAYLAND_DISPLAY": "outer"},
-        )
+        assert not any(shutil.which(exe) for exe in ("kwin_wayland", "gnome-shell"))
+        start("sway", "-c", "/dev/null")
         wait(lambda: list(home.glob("sway-ipc*.sock")))
         os.environ["SWAYSOCK"] = str(next(home.glob("sway-ipc*.sock")))
         os.environ["WAYLAND_DISPLAY"] = wait(
             lambda: next((s.name for s in home.glob("wayland-*") if s.is_socket()), None)
         )
         run("dbus-update-activation-environment", "WAYLAND_DISPLAY", "SWAYSOCK")
+        os.environ["YDODESK_LOCKER"] = "swaylock"
+        start(tool, "swaylock-service")
         start(
             "/tmp/backend/xdg-desktop-portal-hyprland-input",
             env={**os.environ, "HYPRINPUT_POINTER_SCALE": "1", "HYPRINPUT_LAYOUT": "us"},
@@ -306,6 +296,13 @@ def test():
     calculate("keyboard")
     capture()
     assert request("input-session", devices="close")["open"] is False
+    if wm == "sway":
+        assert yd("swaylock")["locked"]
+        assert yd("status")["locked"] is True
+        for args in (("key", "2"), ("click", "left"), ("screenshot",)):
+            blocked = sp.run([tool, *args], capture_output=True, timeout=4)
+            assert blocked.returncode == 1 and json.loads(blocked.stdout)["error"] == "locked"
+        print("CHECK swaylock confirmed, keyboard, mouse and capture blocked", flush=True)
     print("PASS", wm, flush=True)
 
 
