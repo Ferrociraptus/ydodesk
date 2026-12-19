@@ -70,6 +70,7 @@ async fn locks_and_fail_fast() {
     screen(&conn, true).await;
     assert_eq!(bus.run(&["click", "left"])["error"], "locked");
     assert_eq!(bus.run(&["read", "id"])["error"], "locked");
+    assert_eq!(bus.run(&["find", "123", "--bounds"])["error"], "locked");
     assert_eq!(bus.run(&["wait", "id", "--text", "5"])["error"], "locked");
 }
 
@@ -163,6 +164,13 @@ fn check_mcp(target: Option<(&Bus, &str)>) {
     }
     assert!(!list.to_string().contains("kde-compat"));
     if let Some((_, id)) = target {
+        let pid = id.split(':').next().unwrap().parse::<u32>().unwrap();
+        writeln!(stdin,"{}",json!({"jsonrpc":"2.0","id":9,"method":"tools/call",
+          "params":{"name":"desktop","arguments":{"command":{"cmd":"find","pid":pid,"name":"Message","exact":true,"bounds":true,"compact":true,"timeout_ms":1500}}}})).unwrap();
+        assert_eq!(
+            next()["result"]["structuredContent"]["items"][0]["window_rect"],
+            json!([4, 8, 100, 30])
+        );
         writeln!(
             stdin,
             "{}",

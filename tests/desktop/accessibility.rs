@@ -60,6 +60,7 @@ impl Widget {
     fn get_interfaces(&self) -> Vec<&str> {
         match self.0 {
             Role::Button => vec!["org.a11y.atspi.Action"],
+            Role::Table => vec!["org.a11y.atspi.Table"],
             Role::Entry => vec![
                 "org.a11y.atspi.Component",
                 "org.a11y.atspi.EditableText",
@@ -73,6 +74,72 @@ impl Widget {
 
 #[derive(Clone, Default)]
 struct Recorder(Arc<Mutex<Vec<String>>>);
+
+struct Grid;
+
+#[zbus::interface(name = "org.a11y.atspi.Table")]
+impl Grid {
+    #[zbus(property, name = "NRows")]
+    fn rows(&self) -> i32 {
+        10000
+    }
+    #[zbus(property, name = "NColumns")]
+    fn columns(&self) -> i32 {
+        3
+    }
+    fn get_accessible_at(
+        &self,
+        row: i32,
+        col: i32,
+        #[zbus(connection)] conn: &Connection,
+    ) -> ObjectRefOwned {
+        assert_eq!(row, 9999);
+        let owner = if col == 2 {
+            ":1.999999".try_into().unwrap()
+        } else {
+            conn.unique_name().unwrap().to_owned().into_inner()
+        };
+        ObjectRef::new_owned(
+            owner,
+            ObjectPath::try_from(if col == 1 { "/password" } else { "/editor" }).unwrap(),
+        )
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn direct_table_lookup_checks_owner_and_password() {
+    let bus = Bus::new();
+    let (conn, _) = fixture(&bus).await;
+    let server = conn.object_server();
+    server.remove::<Widget, _>("/label").await.unwrap();
+    server
+        .at("/label", Widget(Role::Table, "Grid", vec![]))
+        .await
+        .unwrap();
+    server.at("/label", Grid).await.unwrap();
+    let pid = std::process::id().to_string();
+    let grid = bus.run(&["find", &pid, "--role", "table"]);
+    let id = grid["items"][0]["id"].as_str().unwrap();
+    let found = bus.run(&["cell", id, "9999", "0"]);
+    assert_eq!(found["item"]["name"], "Message", "{found}");
+    assert_eq!(found["rows"], 10000);
+    assert_eq!(
+        bus.run(&["cell", found["item"]["id"].as_str().unwrap(), "0", "0"])["error"],
+        "not_table"
+    );
+    for (column, error) in [
+        ("1", "cell_unavailable"),
+        ("2", "cell_unavailable"),
+        ("3", "invalid_cell"),
+    ] {
+        assert_eq!(bus.run(&["cell", id, "9999", column])["error"], error);
+    }
+    let rows = bus.pipe(
+        &["batch"],
+        &serde_json::json!({"cmd":"cell","id":id,"row":9999,"column":0}).to_string(),
+    );
+    assert_eq!(rows[0], found);
+}
 
 #[zbus::interface(name = "org.a11y.atspi.Action")]
 impl Recorder {
@@ -447,6 +514,42 @@ async fn search_and_act_across_processes() {
     let found = bus.run(&["find", &pid, "--name", "СОХР", "--within", root]);
     let button = found["items"][0]["id"].as_str().unwrap();
     assert_eq!(found["items"][0]["actions"][0], "press");
+    let compact = bus.run(&[
+        "find",
+        &pid,
+        "--name",
+        "Сохранить",
+        "--exact",
+        "--compact",
+        "--timeout-ms",
+        "1500",
+    ]);
+    assert_eq!(
+        compact["items"][0],
+        serde_json::json!({"id":button,"name":"Сохранить","role":"button"})
+    );
+    assert_eq!(bus.run(&["find", &pid, "--exact"])["error"], "missing_name");
+    assert_eq!(
+        bus.run(&["find", &pid, "--timeout-ms", "0"])["error"],
+        "invalid_timeout"
+    );
+    assert_eq!(
+        bus.run(&[
+            "find",
+            &pid,
+            "--name",
+            "Сохр",
+            "--exact",
+            "--timeout-ms",
+            "180"
+        ])["error"],
+        "condition_timeout"
+    );
+    let rows=bus.pipe(&["batch"],&serde_json::json!({"cmd":"find","pid":std::process::id(),"role":"entry","compact":true,"bounds":true}).to_string());
+    assert_eq!(
+        rows[0]["items"][0]["window_rect"],
+        serde_json::json!([4, 8, 100, 30])
+    );
     let editors = bus.run(&["find", &pid, "--role", "entry", "--state", "focused"]);
     assert_eq!(editors["items"][0]["editable"], true, "{editors}");
     let editor = editors["items"][0]["id"].as_str().unwrap();
@@ -484,4 +587,32 @@ async fn search_and_act_across_processes() {
     let label = all["items"][4]["id"].as_str().unwrap();
     assert_eq!(bus.run(&["focus", label])["error"], "disabled");
     assert_eq!(*log.0.lock().unwrap(), ["press:0", "focus", "Привет"]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn wait_for_an_element_without_an_id() {
+    let bus = Bus::new();
+    let (conn, _) = fixture(&bus).await;
+    let server = conn.object_server();
+    server.remove::<Widget, _>("/button").await.unwrap();
+    let publisher = conn.clone();
+    let delayed = tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(160)).await;
+        publisher
+            .object_server()
+            .at("/button", Widget(Role::Button, "Ready", vec![]))
+            .await
+            .unwrap();
+    });
+    let found = bus.run(&[
+        "find",
+        &std::process::id().to_string(),
+        "--name",
+        "Ready",
+        "--timeout-ms",
+        "2000",
+        "--exact",
+    ]);
+    delayed.await.unwrap();
+    assert_eq!(found["items"][0]["name"], "Ready", "{found}");
 }

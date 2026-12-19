@@ -211,17 +211,39 @@ async fn resolve(access: &AccessibilityConnection, id: &str) -> Result<Node> {
     Err("stale_id")
 }
 
-async fn describe(bus: &Connection, node: &Node, pid: u32, detailed: bool) -> Result<Value> {
-    let mut out = node.summary(pid, true);
+async fn describe(
+    bus: &Connection,
+    node: &Node,
+    pid: u32,
+    detailed: bool,
+    compact: bool,
+    bounds: bool,
+) -> Result<Value> {
+    let mut out = if compact {
+        json!({"id":node.id(pid),"role":node.role.name(),"name":node.name.chars().take(120).collect::<String>()})
+    } else {
+        node.summary(pid, true)
+    };
+    if compact && !bounds {
+        return Ok(out);
+    }
     let proxy = node
         .object
         .as_accessible_proxy(bus)
         .await
         .map_err(|_| "stale_id")?;
-    let interfaces = proxy
-        .proxies()
-        .await
-        .map_err(|_| "interfaces_unavailable")?;
+    let Ok(interfaces) = proxy.proxies().await else {
+        if detailed {
+            return Err("interfaces_unavailable");
+        }
+        return Ok(out);
+    };
+    if bounds {
+        window_bounds(&interfaces, &mut out).await;
+    }
+    if compact {
+        return Ok(out);
+    }
     let mut readable = Vec::new();
     if interfaces.text().await.is_ok() {
         readable.push("text");
@@ -259,6 +281,40 @@ async fn describe(bus: &Connection, node: &Node, pid: u32, detailed: bool) -> Re
 }
 
 async fn find(access: &AccessibilityConnection, cmd: Command) -> Result<Value> {
+    let mut pinned = None;
+    let Command::Find {
+        timeout_ms: Some(ms),
+        ..
+    } = cmd
+    else {
+        return find_once(access, &cmd, &mut pinned).await;
+    };
+    if !(1..=4000).contains(&ms) {
+        return Err("invalid_timeout");
+    }
+    timeout(Duration::from_millis(ms), async {
+        let mut delay = 50;
+        loop {
+            let result = find_once(access, &cmd, &mut pinned).await?;
+            if result["items"][0].is_object() {
+                return Ok(result);
+            }
+            if result["truncated"] == true {
+                return Err("search_truncated");
+            }
+            tokio::time::sleep(Duration::from_millis(delay)).await;
+            delay = (delay * 2).min(250);
+        }
+    })
+    .await
+    .map_err(|_| "condition_timeout")?
+}
+
+async fn find_once(
+    access: &AccessibilityConnection,
+    cmd: &Command,
+    pinned: &mut Option<VecDeque<Object>>,
+) -> Result<Value> {
     let Command::Find {
         pid,
         name,
@@ -266,10 +322,21 @@ async fn find(access: &AccessibilityConnection, cmd: Command) -> Result<Value> {
         state,
         within,
         limit,
+        exact,
+        bounds,
+        compact,
+        ..
     } = cmd
     else {
         return Err("invalid_command");
     };
+    let pid = *pid;
+    if *exact && name.is_none() {
+        return Err("missing_name");
+    }
+    if *bounds && pinned.is_some() {
+        crate::input::check_unlocked().await?;
+    }
     let limit = limit.unwrap_or(12);
     if !(1..=50).contains(&limit) {
         return Err("invalid_limit");
@@ -277,14 +344,21 @@ async fn find(access: &AccessibilityConnection, cmd: Command) -> Result<Value> {
     let bus = access.connection();
     let mut queue = VecDeque::new();
     if let Some(id) = within {
-        if parse_id(&id)?.0 != pid {
+        if parse_id(id)?.0 != pid {
             return Err("wrong_app");
         }
-        queue.push_back(resolve(access, &id).await?.object);
+        queue.push_back(resolve(access, id).await?.object);
     } else {
         for (_, root) in app_roots(access, Some(pid)).await? {
             queue.push_back(root);
         }
+    }
+    if let Some(first) = pinned {
+        if *first != queue {
+            return Err("stale_id");
+        }
+    } else {
+        *pinned = Some(queue.clone());
     }
     let mut seen = HashSet::new();
     let mut items = Vec::new();
@@ -313,24 +387,32 @@ async fn find(access: &AccessibilityConnection, cmd: Command) -> Result<Value> {
                     queue.push_back(child);
                 }
             }
-            if node.matches(&name, &role, &state) {
+            if (!*exact || Some(&node.name) == name.as_ref()) && node.matches(name, role, state) {
                 if items.len() == limit {
                     truncated = true;
                     break;
                 }
-                items.push(
-                    describe(bus, &node, pid, false)
-                        .await
-                        .unwrap_or_else(|_| node.summary(pid, true)),
-                );
+                items.push(node);
             }
         }
         if truncated && items.len() == limit {
             break;
         }
     }
+    let items = stream::iter(items)
+        .map(|node| async move { describe(bus, &node, pid, false, *compact, *bounds).await })
+        .buffered(FANOUT)
+        .collect::<Vec<_>>()
+        .await;
+    let mut rows = Vec::new();
+    for item in items {
+        match item {
+            Ok(row) => rows.push(row),
+            Err(_) => skipped += 1,
+        }
+    }
     Ok(
-        json!({"items":items, "visited":seen.len(), "skipped":skipped,
+        json!({"items":rows, "visited":seen.len(), "skipped":skipped,
               "truncated":truncated || !queue.is_empty()}),
     )
 }
@@ -394,7 +476,7 @@ async fn read_content(interfaces: &Proxies<'_>, offset: i32, limit: i32) -> Resu
     Ok(out)
 }
 
-async fn detail(proxies: &Proxies<'_>, out: &mut Value) {
+async fn window_bounds(proxies: &Proxies<'_>, out: &mut Value) {
     if let Ok(component) = proxies.component().await
         && let Ok((x, y, w, h)) = component.get_extents(CoordType::Window).await
         && w > 0
@@ -404,6 +486,10 @@ async fn detail(proxies: &Proxies<'_>, out: &mut Value) {
     {
         out["window_rect"] = json!([x, y, w, h]);
     }
+}
+
+async fn detail(proxies: &Proxies<'_>, out: &mut Value) {
+    window_bounds(proxies, out).await;
     if let Ok(text) = proxies.text().await {
         let (caret, selections) = tokio::join!(text.caret_offset(), text.get_n_selections());
         out["caret"] = json!(caret.ok().filter(|n| *n >= 0));
@@ -490,6 +576,38 @@ async fn wait_for(
     .map_err(|_| "condition_timeout")?
 }
 
+async fn cell(access: &AccessibilityConnection, id: &str, row: i32, column: i32) -> Result<Value> {
+    let node = resolve(access, id).await?;
+    let bus = access.connection();
+    let proxy = node
+        .object
+        .as_accessible_proxy(bus)
+        .await
+        .map_err(|_| "stale_id")?;
+    let interfaces = proxy
+        .proxies()
+        .await
+        .map_err(|_| "interfaces_unavailable")?;
+    let table = interfaces.table().await.map_err(|_| "not_table")?;
+    let (rows, columns) =
+        tokio::try_join!(table.n_rows(), table.n_columns()).map_err(|_| "table_unavailable")?;
+    if !(0..rows).contains(&row) || !(0..columns).contains(&column) {
+        return Err("invalid_cell");
+    }
+    let object = table
+        .get_accessible_at(row, column)
+        .await
+        .map_err(|_| "cell_unavailable")?;
+    if object.name() != node.object.name() {
+        return Err("cell_unavailable");
+    }
+    let (target, _) = inspect(bus, object, false)
+        .await
+        .map_err(|_| "cell_unavailable")?;
+    let item = describe(bus, &target, parse_id(id)?.0, false, false, false).await?;
+    Ok(json!({"rows":rows,"columns":columns,"row":row,"column":column,"item":item}))
+}
+
 pub async fn execute(access: &AccessibilityConnection, cmd: Command) -> Result<Value> {
     if let Command::Wait {
         id,
@@ -512,6 +630,7 @@ pub async fn execute(access: &AccessibilityConnection, cmd: Command) -> Result<V
             return list(access, &cmd).await;
         }
         Command::Find { .. } => return find(access, cmd).await,
+        Command::Cell { id, row, column } => return cell(access, id, *row, *column).await,
         Command::Inspect { id }
         | Command::Caret { id, .. }
         | Command::SelectText { id, .. }
@@ -524,7 +643,15 @@ pub async fn execute(access: &AccessibilityConnection, cmd: Command) -> Result<V
     };
     let node = resolve(access, id).await?;
     if matches!(cmd, Command::Inspect { .. }) {
-        return describe(access.connection(), &node, parse_id(id)?.0, true).await;
+        return describe(
+            access.connection(),
+            &node,
+            parse_id(id)?.0,
+            true,
+            false,
+            false,
+        )
+        .await;
     }
     if !matches!(cmd, Command::Read { .. }) && !node.states.contains(State::Enabled) {
         return Err("disabled");

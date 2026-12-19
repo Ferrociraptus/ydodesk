@@ -114,12 +114,29 @@ enum Command {
         /// Search the subtree of this result ID.
         #[arg(long)]
         within: Option<String>,
+        /// Match the full, case-sensitive accessible name.
+        #[arg(long)]
+        #[serde(default)]
+        exact: bool,
+        /// Return only ID, name and role, plus bounds when requested.
+        #[arg(long)]
+        #[serde(default)]
+        compact: bool,
+        /// Include available window-relative rectangles. Requires an unlocked session.
+        #[arg(long)]
+        #[serde(default)]
+        bounds: bool,
+        /// Wait for a match to appear, from 1 to 4000 ms.
+        #[arg(long)]
+        timeout_ms: Option<u64>,
         /// Maximum results (default 12, maximum 50).
         #[arg(long)]
         limit: Option<usize>,
     },
     /// Inspect one element's interfaces, child count and window-relative bounds.
     Inspect { id: String },
+    /// Resolve a zero-based AT-SPI table cell without walking intermediate rows.
+    Cell { id: String, row: i32, column: i32 },
     /// Wait for one exact text, numeric value or present state without repeating an action.
     Wait {
         id: String,
@@ -246,6 +263,7 @@ impl Desktop {
                 | Windows { .. }
                 | Find { .. }
                 | Inspect { .. }
+                | Cell { .. }
                 | Wait { .. }
                 | Read { .. }
         );
@@ -318,7 +336,16 @@ impl Desktop {
                     input::send(writer.as_deref_mut().ok_or("read_only")?, cmd).await
                 }
                 _ => {
-                    if write || matches!(cmd, Read { .. } | Inspect { .. } | Wait { .. }) {
+                    if write
+                        || matches!(
+                            cmd,
+                            Read { .. }
+                                | Inspect { .. }
+                                | Wait { .. }
+                                | Cell { .. }
+                                | Find { bounds: true, .. }
+                        )
+                    {
                         input::check_unlocked().await?;
                     }
                     let access = self
