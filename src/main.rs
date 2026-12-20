@@ -700,6 +700,7 @@ async fn run() -> Result<(), Value> {
             let _error = std::process::Command::new("kdotool").args(args).exec();
             return Err("kdotool_unavailable".into());
         }
+        Command::Stream { .. } => return Err("batch_or_mcp_required".into()),
         Command::Serve { control } => {
             Server {
                 desktop: Arc::new(desktop),

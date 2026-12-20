@@ -131,6 +131,13 @@ def test_dialog(command):
     (pid,) = pids
     objects = yd("find", pid, "--limit", "50", "--state", "showing")["items"]
     names = {c["name"] for c in objects}
+    if wm == "gnome" and command == "stream" and "Share Screen" in names:
+        (share,) = [c for c in objects if c["name"] == "Share" and c["role"] == "button"]
+        (monitor,) = [c for c in objects if c["role"] == "toggle button"]
+        control = share if "sensitive" in share["states"] else monitor
+        assert yd("act", control["id"], control["actions"][0])["accepted"]
+        time.sleep(0.6)
+        return
     if wm == "gnome" and command == "input-session" and "Remote Desktop" in names:
         (share,) = [c for c in objects if c["name"] == "Share" and c["role"] == "button"]
         if "sensitive" in share["states"]:
@@ -191,7 +198,8 @@ def request(cmd, **options):
             assert "error" not in data, (cmd, data)
             return data
         if wm != "sway" and (
-            cmd == "screenshot" or (cmd == "input-session" and options["devices"] != "close")
+            cmd == "screenshot"
+            or (cmd == "input-session" and options["devices"] != "close")
             or (cmd == "stream" and options["operation"] == "open")
         ):
             assert client_connected(batch.pid)
@@ -472,7 +480,7 @@ def test():
     capture()
     if wm in ("kde", "sway"):
         element_capture(second.pid)
-    if wm == "kde" and shutil.which("gst-launch-1.0"):
+    if wm in ("kde", "gnome") and shutil.which("gst-launch-1.0"):
         assert request("stream", operation="open")["open"]
         first = request("pixel", x=1, y=1, screen=True)
         again = request("pixel", x=1, y=1, screen=True, compare=first["fingerprint"])

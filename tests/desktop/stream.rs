@@ -70,6 +70,10 @@ impl Stream {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn stream_and_pixels() {
     let bus = Bus::new();
+    assert_eq!(
+        bus.run(&["stream", "open"])["error"],
+        "batch_or_mcp_required"
+    );
     let conn = bus.connect().await;
     screen(&conn, false).await;
     conn.request_name("org.freedesktop.portal.Desktop")
