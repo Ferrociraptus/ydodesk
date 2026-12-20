@@ -638,6 +638,42 @@ async fn cell(access: &AccessibilityConnection, id: &str, row: i32, column: i32)
     Ok(json!({"rows":rows,"columns":columns,"row":row,"column":column,"item":item}))
 }
 
+pub async fn client_size(access: &AccessibilityConnection, pid: u32) -> Result<[i32; 2]> {
+    let bad = "layout_unavailable";
+    let bus = access.connection();
+    let mut size = None;
+    for (_, app) in app_roots(access, Some(pid)).await? {
+        let proxy = app.as_accessible_proxy(bus).await.map_err(|_| bad)?;
+        let children = proxy.get_children().await.map_err(|_| bad)?;
+        if children.len() > 64 {
+            return Err(bad);
+        }
+        for child in children {
+            if child.name() != app.name() {
+                return Err(bad);
+            }
+            let window = child.as_accessible_proxy(bus).await.map_err(|_| bad)?;
+            if !window
+                .get_state()
+                .await
+                .map_err(|_| bad)?
+                .contains(State::Active)
+            {
+                continue;
+            }
+            if size.is_some() {
+                return Err("ambiguous_window");
+            }
+            let mut out = json!({});
+            window_bounds(&window.proxies().await.map_err(|_| bad)?, &mut out).await;
+            let [_, _, w, h]: [i32; 4] =
+                serde_json::from_value(out["window_rect"].take()).map_err(|_| bad)?;
+            size = Some([w, h]);
+        }
+    }
+    size.ok_or(bad)
+}
+
 pub async fn screen_rect(access: &AccessibilityConnection, id: &str) -> Result<[i32; 4]> {
     let n = resolve(access, id).await?;
     let bad = "layout_unavailable";

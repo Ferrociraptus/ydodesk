@@ -61,6 +61,7 @@ impl Widget {
     fn get_interfaces(&self) -> Vec<&str> {
         match self.0 {
             Role::Button => vec!["org.a11y.atspi.Action"],
+            Role::Window => vec!["org.a11y.atspi.Component"],
             Role::Table => vec!["org.a11y.atspi.Table"],
             Role::Entry => vec![
                 "org.a11y.atspi.Component",
@@ -169,6 +170,47 @@ impl Editor {
         self.0.0.lock().unwrap().push(value.to_owned());
         true
     }
+}
+
+struct ClientWindow;
+
+#[zbus::interface(name = "org.ydodesk.Windows")]
+impl ClientWindow {
+    fn request(&self, _data: &str) -> String {
+        serde_json::json!({"items":[{
+            "id":"7","pid":std::process::id(),"active":true,"actions":[],
+            "client_geometry":{"x":-200,"y":28,"width":150,"height":45}
+        }]})
+        .to_string()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn client_coordinates() {
+    let bus = Bus::new();
+    let (conn, log) = fixture(&bus).await;
+    conn.request_name("org.gnome.Shell").await.unwrap();
+    let server = conn.object_server();
+    server
+        .at("/org/ydodesk/Windows", ClientWindow)
+        .await
+        .unwrap();
+    assert_eq!(bus.run(&["client-map"])["error"], "layout_unavailable");
+    server.at("/window", Focus(log)).await.unwrap();
+    let map = bus.run(&["client-map"]);
+    assert_eq!(map["offset"], serde_json::json!([-200, 28]), "{map}");
+    assert_eq!(map["scale"], serde_json::json!([1.5, 1.5]));
+    let rows = bus.pipe(
+        &["batch", "--control"],
+        r#"{"cmd":"client-map"}
+{"cmd":"mouse","kind":"path","points":[[1,2],[100,29]],"space":"client"}"#,
+    );
+    assert_eq!(rows[0], map);
+    assert_eq!(rows[1]["error"], "outside_target");
+    assert_eq!(
+        bus.run(&["move", "101%", "0", "--space", "client"])["error"],
+        "invalid_coordinate"
+    );
 }
 
 struct Focus(Recorder);

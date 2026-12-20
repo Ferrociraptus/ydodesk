@@ -45,6 +45,8 @@ struct Cli {
 enum Command {
     /// Compact UI tree with session references. Use --diff after a snapshot.
     Ui(agent::Ui),
+    /// Resolve active AT-SPI client coordinates to logical desktop coordinates.
+    ClientMap {},
     /// Pin global input to the currently active window until cleared.
     Target {
         #[arg(long)]
@@ -330,6 +332,7 @@ impl Desktop {
             cmd,
             Status {}
                 | Ui(_)
+                | ClientMap {}
                 | App(apps::App {
                     operation: apps::Op::List | apps::Op::Search | apps::Op::Wait,
                     ..
@@ -397,6 +400,7 @@ impl Desktop {
                 }
                 match cmd {
                     Ui(q) => self.ui(q).await,
+                    ClientMap {} => Ok(json!(self.client_map().await?)),
                     Target { window, pid, clear } => self.agent.bind(window, pid, clear).await,
                     App(q) => apps::execute(q).await,
                     Analyze {

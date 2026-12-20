@@ -81,7 +81,7 @@ pub struct Path {
     duration_ms: Option<u64>,
     #[arg(long)]
     segments: Option<usize>,
-    /// desktop, output:NAME, window:ID, element:ID or client:SCALE,DX,DY.
+    /// desktop, output:NAME, window:ID, element:ID, client (automatic) or client:SCALE,DX,DY.
     #[arg(long)]
     space: Option<String>,
 }
@@ -198,7 +198,59 @@ fn calibrate(raw: &str, points: &mut [[i32; 2]]) -> Result<()> {
     Ok(())
 }
 
+#[derive(serde::Serialize)]
+pub struct ClientMap {
+    window: String,
+    size: [i32; 2],
+    offset: [i32; 2],
+    scale: [f64; 2],
+}
+
+impl ClientMap {
+    fn project(&self, x: Coord, y: Coord) -> Result<[i32; 2]> {
+        let mut result = self.offset;
+        for (i, c) in [x, y].iter().enumerate() {
+            let local = c.local(self.size[i])?;
+            let distance = (f64::from(local) * self.scale[i]).round() as i32;
+            let last = (f64::from(self.size[i]) * self.scale[i]).round() as i32 - 1;
+            result[i] = result[i]
+                .checked_add(distance.min(last))
+                .ok_or("invalid_coordinate")?;
+        }
+        Ok(result)
+    }
+}
+
 impl Desktop {
+    pub async fn client_map(&self) -> Result<ClientMap> {
+        input::check_unlocked().await?;
+        let before = crate::agent::active().await?;
+        let bad = "layout_unavailable";
+        let window = before["id"].as_str().ok_or(bad)?.to_owned();
+        let pid = before["pid"]
+            .as_u64()
+            .and_then(|v| u32::try_from(v).ok())
+            .ok_or(bad)?;
+        let [x, y, w, h] = rect(&before["client_geometry"])?;
+        let [a, b] = accessibility::client_size(self.access().await?, pid).await?;
+        let scale = [f64::from(w) / f64::from(a), f64::from(h) / f64::from(b)];
+        if w <= 0 || h <= 0 || (scale[0] - scale[1]).abs() * f64::from(a.min(b)) > 2.0 {
+            return Err(bad);
+        }
+        let after = crate::agent::active().await?;
+        if ["id", "pid", "client_geometry"]
+            .iter()
+            .any(|k| before[*k] != after[*k])
+        {
+            return Err("target_lost");
+        }
+        Ok(ClientMap {
+            window,
+            size: [a, b],
+            offset: [x, y],
+            scale,
+        })
+    }
     async fn space(&self, space: &str) -> Result<[i32; 4]> {
         let bad = "layout_unavailable";
         let (kind, key) = space.split_once(':').ok_or("invalid_space")?;
@@ -247,7 +299,10 @@ impl Desktop {
     pub async fn map_motion(&self, m: &mut input::Motion) -> Result<()> {
         if let Some(space) = m.space.take() {
             m.absolute = true;
-            if let Some(raw) = space.strip_prefix("client:") {
+            if space == "client" {
+                let map = self.client_map().await?;
+                [m.dx, m.dy] = map.project(m.dx.clone(), m.dy.clone())?.map(Coord::Px);
+            } else if let Some(raw) = space.strip_prefix("client:") {
                 let mut point = [m.dx.integer()?, m.dy.integer()?];
                 calibrate(raw, std::slice::from_mut(&mut point))?;
                 [m.dx, m.dy] = point.map(Coord::Px);
@@ -262,7 +317,12 @@ impl Desktop {
     pub async fn trace(&self, p: Path, slot: &mut Option<input::Session>) -> Result<Value> {
         let mut points = p.samples()?;
         let space = p.space.as_deref().unwrap_or("desktop");
-        if let Some(raw) = space.strip_prefix("client:") {
+        if space == "client" {
+            let map = self.client_map().await?;
+            for pt in &mut points {
+                *pt = map.project(Coord::Px(pt[0]), Coord::Px(pt[1]))?;
+            }
+        } else if let Some(raw) = space.strip_prefix("client:") {
             calibrate(raw, &mut points)?;
         } else if space != "desktop" {
             let [x, y, w, h] = self.space(space).await?;
