@@ -1,5 +1,7 @@
 # Linux desktop automation tools and MCP servers
 
+[Playwright locators](https://playwright.dev/docs/locators) inspired strict role and name matching. ydodesk resolves an AT-SPI ID immediately. Repeat the lookup after a rebuild of the interface. [Boa](https://docs.rs/boa_engine/0.22.0/boa_engine/) evaluates synchronous expressions in a separate process with a [seccompiler](https://docs.rs/seccompiler/0.5.0/seccompiler/) syscall filter. [RemoteDesktop v2](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.RemoteDesktop.html) can restore an authorized device set at the portal's discretion.
+
 [Русский](../ru/ALTERNATIVES.md) · [Guide](GUIDE.md) · [Window controls](WINDOWS.md) · [Input and image search](AUTOMATION.md)
 
 **Use `find --timeout-ms` when a dialog has no ID yet.** Once it appears, use `wait ID` to verify its state. If only one value matters, `cell` can skip a large accessibility tree.

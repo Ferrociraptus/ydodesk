@@ -78,6 +78,8 @@ podman exec -u tester "$box" python3 /opt/portals.py sway /ydodesk --approve-tes
 
 ## Results and cleanup
 
+Check for `JS RESULT mouse 5` and `JS RESULT keyboard 5`. The JS worker reads the display using its AT-SPI ID. The separate element screenshot check on KDE and Sway resolves a button reference from `ui` and verifies crop dimensions and private file permissions. GNOME tests full capture only. The lab does not establish that a portal will restore grants across sessions.
+
 Expect eight `RESULT` lines, one `SHOT` and a final `PASS` for each desktop. A prompt timeout can mean changed dialog labels or an unavailable backend. Check the private session logs, the active window and the accessibility tree. For portal capture failures check Pictures, PipeWire and the selected backend. A successful send alone cannot verify input. Do not retry a mutation after an uncertain outcome.
 
 The temporary profile is removed on exit. The wlr backend can leave `/tmp/out.png` in the container. Discard the test container after inspection.

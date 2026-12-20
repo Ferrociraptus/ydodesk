@@ -4,7 +4,7 @@
 
 ## Choose the application
 
-Load the short offline prompt with `ydodesk --skill`. Use `--skill=accessibility`, `windows`, `input`, `graphics`, `vision` or `troubleshooting` for one topic. Keep the requested method. For an in-app drawing use the application's tools.
+Load the short offline prompt with `ydodesk --skill`. Use `--skill=accessibility`, `js`, `windows`, `input`, `graphics`, `vision` or `troubleshooting` for one topic. Keep the requested method. For an in-app drawing use the application's tools.
 
 `apps` lists running accessible processes. `app list` and `app search` enumerate up to 256 visible applications from top-level .desktop files in the XDG data directories. Search ignores case. Launch uses an exact ID and the installed `gio launch` helper. It never accepts a shell command. A request can reuse an existing process. Confirm a unique compositor window with `app wait` or `app focus` using a PID, exact window ID or advertised app_id. An app_id can differ from a desktop file ID. Wait defaults to 3000 ms, maximum 60000. Out-of-range deadlines return `invalid_timeout`. Supply one positive PID or one identifier to avoid `invalid_target`. Substitute real identifiers in these examples.
 
@@ -21,7 +21,7 @@ ydodesk batch --control
 
 ## Keep one session
 
-In batch send each JSON object on a separate line. MCP uses the same objects as the `command` argument of `desktop`. Use `serve --control` only for authorized changes. Batch exits on error. Keep one process for device grants, references, targets and snapshots. Independent CLI invocations need full IDs.
+In batch send each JSON object on a separate line. MCP uses the same objects as the `command` argument of `desktop`. Use `serve --control` only for authorized changes. Plain batch exits on error. Keep one process for device grants, references, targets and snapshots. Independent CLI invocations need full IDs.
 
 `ui` defaults to the active application's PID. Rows are [reference, parent, role, name, optional details]. An empty parent denotes a root. Anonymous layout nodes may be collapsed. The tree spans the application, which may have several documents. Check the document before editing. Use `--within` for a subtree, `--all` to include hidden nodes, `--bounds` for window-relative rectangles and `--limit` for 1–512 rows (default 64). Each traversal visits at most 512 nodes. A partial response cannot establish absence.
 
@@ -43,7 +43,7 @@ Each process remembers up to 4096 short references. @w identifies a compositor w
 
 ## Observe and combine operations
 
-`batch` stops at the first error. `line` and script validation `step` start at 1. For example, `{"cmd":"act"}` on line 1 returns `{"error":"invalid_command","line":1,"missing_field":"id"}`. Other decoding errors include a `reason`. Do not replay completed writes.
+By default `batch` stops at the first error. `line` and script validation `step` start at 1. For example, `{"cmd":"act"}` on line 1 returns `{"error":"invalid_command","line":1,"missing_field":"id"}`. Other decoding errors include a `reason`. Do not replay completed writes.
 
 ```sh
 ydodesk wait --pid 1234 --dialog
@@ -61,6 +61,33 @@ These waits default to 1500 ms and allow up to 10000. Appearance checks current 
 ```
 
 `script` also accepts a JSON array as a single CLI argument. Each of 1–32 steps is a command with optional `as` and `if`. An empty result list or false matched flag skips a conditional step. Reference the ID of an earlier result with `$name` in id, within, window, changed, closed or window_active. A list must have one unambiguous entry. The response counts executed steps and returns the last result. Scripts run exclusively and stop at the first error. Completed steps remain in effect. Never retry a whole script blindly.
+
+## JavaScript and AT-SPI
+
+Replace the PID, name and reference with values from your session. CLI `js -` accepts source on stdin. For batch and MCP send the source string directly.
+
+```sh
+ydodesk --skill=js
+ydodesk js --pid 1234 'desktop.getByRole("entry",{name:"Search"}).read().text'
+ydodesk js --pid 1234 --write 'const q=desktop.getByRole("entry",{name:"Search"}); q.fill("map"); q.waitFor({text:"map"}); q.read().text'
+```
+
+```jsonl
+{"cmd":"js","pid":1234,"source":"desktop.ui({limit:40}).items.map(row => row[2])"}
+{"cmd":"js","pid":1234,"write":true,"source":"desktop.element('@3').focus()"}
+```
+
+The last expression becomes `result`, with `calls` counting desktop requests. Without a PID, the first request pins the active application. Use `desktop.find({role,name,state,within,limit})` for discovery. `getByRole` requires one match, an exact name if supplied and a complete search. Narrow the scope with `within` on `ambiguous_target`. An element exposes `id`, `inspect()`, `read({offset,limit})`, `waitFor({text})` (or one value or state), `focus()`, `fill(text)`, `setValue(number)`, `click()` and `act(action)`. Click invokes a single accessible action. Use `act` for an explicit choice.
+
+Read-only by default. For changes use CLI `--write` or both `--control` and `write:true` in batch and MCP. Review the source. UI actions can send data or delete it. Never evaluate interface content. Errors stop the operation without undoing previous changes. Check the state before retrying.
+
+Each invocation uses a fresh synchronous Boa process with seccomp. No shell, file, network, screenshot or global input API. Limits are 32 KiB of source, 32 calls, 64 KiB per worker message including the result, 256 MiB address space, 3 CPU seconds and 15 seconds elapsed. Return small JSON values. On `js_sandbox` check Linux seccomp support. Use `script` for fixed command sequences. Nesting JS inside it is unsupported.
+
+## Session recovery and element capture
+
+When display variables are absent, ydodesk can discover a single owned Wayland socket and matching user bus in a private runtime directory. It skips SSH and existing X11 displays. Set `YDODESK_NO_DISCOVERY=1` to disable discovery. With `batch --interactive` only continue on `continuing:true`. A terminal failure closes the process.
+
+Use `{"cmd":"screenshot","element":"@3"}` in the same process as `ui`, or `ydodesk screenshot --element ID` with a full ID. Native `YDODESK_CAPTURE=wayland` needs a supported output. The visible element must belong to the active window and map to one output via `client-map`. Other windows can obscure it. The crop has mode 0600. The portal requires one output and explicit `--allow-full-screen` (`allow_full_screen:true`). It saves a full screenshot before cropping. The original can remain even on error. Check `source_path` on success.
 
 ## Draw and check the result
 

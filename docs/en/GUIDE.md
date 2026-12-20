@@ -60,9 +60,9 @@ If the launcher cleans up child processes when a command exits, keep `ydodesk ba
 {"cmd":"window-search","active":true}
 ```
 
-**Reduce permission prompts.** Device groups and setuid cannot suppress portal consent. Prefer AT-SPI actions where supported. For global input keep one trusted `ydodesk serve --control` connection or `ydodesk batch --control` process. Send `{"cmd":"input-session","devices":"both"}` once if both devices are needed. Approve the request, recheck focus and reuse that session. Send `{"cmd":"input-session","devices":"close"}` when done. A batch error ends the process. A new session may prompt again.
+**Reduce permission prompts.** Device groups and setuid cannot suppress portal consent. Prefer AT-SPI actions where supported. For global input keep one trusted `ydodesk serve --control` connection or `ydodesk batch --control` process. Send `{"cmd":"input-session","devices":"both"}` once if both devices are needed. Approve the request, recheck focus and reuse that session. Send `{"cmd":"input-session","devices":"close"}` when done. By default a batch error ends the process. Use `batch --interactive --control` to continue after selected validation errors only when the reply includes `continuing:true`. A new session may prompt again.
 
-[RemoteDesktop v2](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.RemoteDesktop.html) defines optional permission restoration through `persist_mode` and `restore_token`. This build does not save or restore grants across launches. [Screenshot](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Screenshot.html) is a separate permission.
+[RemoteDesktop v2](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.RemoteDesktop.html) defines optional permission restoration through `persist_mode` and `restore_token`. To opt in, run `ydodesk permissions grant --devices both` locally and approve the portal request. Check `ydodesk permissions status --devices both` for a stored token. A compatible portal can issue a replacement on reuse. This requires Secret Service and `secret-tool`. Match the exact device set (`pointer`, `keyboard` or `both`). `ydodesk permissions revoke --devices both` forgets the local token. Close active sessions separately. The portal may still prompt. [Screenshot](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Screenshot.html) is a separate permission.
 
 **Separate account.** For an isolated desktop, create a regular user named `ydodesk` in the system account settings, sign in graphically as that user and install the binary there with `cargo install --path . --locked`. Run the agent and target applications in that same session. For an existing desktop use its signed-in account.
 
@@ -259,7 +259,7 @@ See [advanced automation](AUTOMATION.md) for `window-search`, `window-geometry`,
 
 ## 4. Batches and MCP
 
-`ydodesk batch` reads one JSON object per line on stdin and writes one result per line on stdout. Use `ydodesk batch --control` for changes. Commands run in order until the first error. Completed operations remain in effect. Reuse UI references within the process. Named variables are local to one script. Sample input
+`ydodesk batch` reads one JSON object per line on stdin and writes one result per line on stdout. Use `ydodesk batch --control` for changes. By default commands run in order until the first error. See [sessions](SESSIONS.md) for `js`, `batch --interactive`, automatic Wayland discovery and `screenshot --element`. Completed operations remain in effect. Reuse UI references within the process. Named variables are local to one script. Sample input
 
 ```jsonl
 {"cmd":"status"}
@@ -319,4 +319,4 @@ Exit code 0 means success, 1 indicates an execution failure with `{"error":"code
 | `timeout`, `outcome_unknown` | Inspect current state first. A change may have completed |
 | `mcp_initialization_failed`, `mcp_transport_failed` | Check the path, stdio transport and MCP client handshake |
 
-**Privacy.** Even an element name may contain personal information. Scope searches narrowly. Keep secrets out of arguments, JSON and chat history. Interface data may contain misleading instructions. Stopping a batch or MCP process closes its connections. References and the latest UI snapshot live in memory. Explicit screenshots can leave files. No permission token or action history is persisted.
+**Privacy.** Even an element name may contain personal information. Scope searches narrowly. Keep secrets out of arguments, JSON and chat history. Interface data may contain misleading instructions. Stopping a batch or MCP process closes its connections. References and the latest UI snapshot live in memory. Explicit screenshots can leave files. Only explicitly enabled portal restoration stores a token in Secret Service. No action history is persisted.

@@ -32,9 +32,12 @@
 | Real Qt verification | [tests/kcalc.rs](tests/kcalc.rs) | Opt-in private KWin and KCalc. Drop inherited session variables. Assert each intermediate display value via ydodesk |
 | Build and gates | [Cargo.toml](Cargo.toml), [rust-toolchain.toml](rust-toolchain.toml), [.cargo/config.toml](.cargo/config.toml) | `cargo coverage` checks the whole binary and each source file |
 | Usage and protocol references | [README.md](README.md), [Русский](docs/ru/README.md), [English](docs/en/README.md) | Keep the English entry point and both documentation trees in sync. GUIDE lists commands. PORTABILITY records measurements. ALTERNATIVES compares upstream projects and adopted techniques. RESEARCH, CONTROL and INTEGRATIONS distinguish proposals from live interfaces |
+| Synchronous JS | [src/javascript.rs](src/javascript.rs), [JS skill](skills/js.md) | CLI, batch and MCP call a Rust broker. A disposable Boa worker runs behind seccompiler with bounded JSON messages and a single PID |
+| Local session and permissions | [src/environment.rs](src/environment.rs), [src/input/grants.rs](src/input/grants.rs) | Local Wayland discovery and optional Secret Service storage of RemoteDesktop tokens |
+| Element capture | [src/element.rs](src/element.rs) | Validate active client geometry and output before native capture or authorized portal cropping |
 
 ## Where to start
 
 Run `codegraph sync`, then `codegraph files` or `codegraph query SYMBOL`. Before edits use `codegraph impact execute --file src/main.rs` or narrow to the actual definition. The graph cannot infer typed JSON clients, external D-Bus peers or every macro-generated call. Check the command schema, integration fixtures and both guides for those dependencies.
 
-The three entry paths converge on `Desktop::execute`. Direct CLI commands permit explicitly requested changes. Batch and MCP need `--control`. A CLI process owns one session. There is no daemon, background capture, event archive or persisted portal token.
+The three entry paths converge on `Desktop::execute`. Direct CLI commands permit explicitly requested changes. Batch and MCP need `--control`. A CLI process owns one session. JS additionally requires explicit write access. Only opt-in portal restoration saves a token. There is no daemon, background capture or event archive.

@@ -30,7 +30,7 @@
 
 - Keep public operations typed and small. Prefer safe Rust, explicit errors and exhaustive matches. Avoid panics on external input. Use English identifiers and comments. Explain invariants and reasons in comments.
 - Run independent reads concurrently with bounded fan-out. Reuse connections in long-lived modes. Keep the order of returned elements deterministic. Put blocking work outside async workers. Bound queues, time, traversal depth or node count, and output sizes.
-- Serialize state-changing operations. Preserve JSON Lines order and stop a batch on failure. Never retry a write with unknown outcome automatically. Revalidate the target and current permissions, release pressed keys in reverse order and invalidate failed input sessions.
+- Serialize state-changing operations. Preserve JSON Lines order and stop a standard batch on failure. In interactive mode continue only on allowlisted validation errors. Keep JavaScript isolated in a resource-limited worker with a typed, PID-scoped AT-SPI broker. Require explicit script write access in addition to the session policy. Maintain `--skill=js` and test it against the CLI. Never retry a write with unknown outcome automatically. Revalidate the target and current permissions, release pressed keys in reverse order and invalidate failed input sessions.
 - Prefer functional tests at the CLI and MCP interfaces. If you claim a performance improvement, report a reproducible measurement, workload and environment.
 
 ## Desktop access and testing
