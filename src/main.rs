@@ -97,6 +97,13 @@ enum Command {
         #[arg(long)]
         #[serde(default)]
         clear: bool,
+        /// Resume after focus loss only when the same window and PID return.
+        #[arg(long)]
+        #[serde(default)]
+        recover: bool,
+        /// Bind a confirmed same-process dialog or return to its saved parent.
+        #[arg(long)]
+        transition: Option<agent::TargetTransition>,
     },
     /// Require 1–16 AT-SPI checks (JSON array of id with text, state or value) in one polling round.
     Expect {
@@ -261,6 +268,8 @@ enum Command {
     Focus { id: String },
     /// Replace the contents of an editable non-password field.
     Text { id: String, value: String },
+    /// Replace text once and verify exact readback plus up to 15 additional AT-SPI checks.
+    Fill(accessibility::Fill),
     /// Request devices without sending input, or release this process's session.
     InputSession {
         #[arg(value_enum)]

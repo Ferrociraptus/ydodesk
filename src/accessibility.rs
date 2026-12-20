@@ -657,6 +657,62 @@ pub struct Check {
 #[serde(transparent)]
 pub struct Checks(pub Vec<Check>);
 
+#[derive(Clone, Debug, clap::Args, serde::Deserialize, rmcp::schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+#[serde(deny_unknown_fields)]
+pub struct Fill {
+    pub id: String,
+    value: String,
+    /// JSON array of independent expectations, as for expect.
+    #[arg(long, value_parser=parse_checks)]
+    pub checks: Option<Checks>,
+    /// Verification budget in milliseconds (1–4000, default 1500).
+    #[arg(long)]
+    timeout_ms: Option<u64>,
+}
+
+impl Fill {
+    pub fn validate(&self) -> Result<()> {
+        if self.value.chars().count() > 4096 {
+            return Err("invalid_condition");
+        }
+        let ms = self.timeout_ms.unwrap_or(1500);
+        if !(1..=4000).contains(&ms) {
+            return Err("invalid_timeout");
+        }
+        if let Some(checks) = &self.checks {
+            if checks.0.len() > 15 {
+                return Err("invalid_count");
+            }
+            checks.validate(ms)?;
+        }
+        Ok(())
+    }
+
+    pub async fn apply(self, backend: &DesktopBackend) -> Result<Match> {
+        self.validate()?;
+        let access = backend.access().await?;
+        let mut checks = self.checks.unwrap_or_else(|| Checks(Vec::new()));
+        for check in &checks.0 {
+            resolve(access, &check.id).await?;
+        }
+        crate::input::check_unlocked().await?;
+        checks.0.push(Check {
+            id: self.id.clone(),
+            text: Some(self.value.clone()),
+            value: None,
+            state: None,
+        });
+        backend
+            .edit(&self.id, Edit::Text { value: self.value })
+            .await?;
+        // The write was accepted. A failed verification must never invite a retry.
+        expect(access, checks, self.timeout_ms.unwrap_or(1500))
+            .await
+            .map_err(|_| "fill_unverified")
+    }
+}
+
 pub fn parse_checks(raw: &str) -> Result<Checks> {
     serde_json::from_str(raw).map_err(|_| "invalid_condition")
 }

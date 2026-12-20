@@ -612,6 +612,7 @@ async fn portal_grants_and_order() {
     );
     // A malformed read must not discard the grant. A different window with
     // the same PID cannot unpause a target, even on an explicit wait.
+    let dialog = bus.run(&["toplevels"])["items"][0]["id"].clone();
     conn.object_server()
         .remove::<ChangingFocus, _>("/org/ydodesk/Windows")
         .await
@@ -643,6 +644,41 @@ async fn portal_grants_and_order() {
     assert_eq!(
         *portal.log.lock().unwrap(),
         ["select:3", "key:97:1", "key:97:0"]
+    );
+    conn.object_server()
+        .remove::<RecoveringFocus, _>("/org/ydodesk/Windows")
+        .await
+        .unwrap();
+    conn.object_server()
+        .at("/org/ydodesk/Windows", ModalFocus(0))
+        .await
+        .unwrap();
+    portal.log.lock().unwrap().clear();
+    let rows = bus.pipe(
+        &["batch", "--interactive", "--control"],
+        &r#"{"cmd":"input-session","devices":"keyboard"}
+{"cmd":"target","pid":77,"recover":true}
+{"cmd":"target","transition":"dialog","window":"43"}
+{"cmd":"target","transition":"dialog","window":"43"}
+{"cmd":"target","transition":"dialog","window":"43"}
+{"cmd":"target","transition":"parent"}
+{"cmd":"target","transition":"parent"}
+{"cmd":"key","chord":"b"}
+{"cmd":"key","chord":"a"}
+{"cmd":"input-session","devices":"close"}"#
+            .replace("\"43\"", &dialog.to_string()),
+    );
+    assert_eq!(rows[1]["bound"], true, "{rows:?}");
+    assert_eq!(rows[2]["error"], "target_lost");
+    assert_eq!(rows[3]["id"], dialog, "{rows:?}");
+    assert_eq!(rows[4]["error"], "invalid_target");
+    assert_eq!(rows[5]["error"], "target_lost");
+    assert_eq!(rows[6]["id"], rows[1]["id"]);
+    assert_eq!(rows[7]["error"], "target_lost");
+    assert_eq!(rows[8]["sent"], true, "{rows:?}");
+    assert_eq!(
+        *portal.log.lock().unwrap(),
+        ["select:1", "key:97:1", "key:97:0"]
     );
     for key in [
         "control_r+shift_r+alt_r+super_r+f20",
@@ -731,6 +767,22 @@ impl ChangingFocus {
             .any(|e| e == "button:272:1");
         serde_json::json!({"items":[{"id":if changed{"43"}else{"42"},"pid":77,"active":true}]})
             .to_string()
+    }
+}
+
+struct ModalFocus(u32);
+#[zbus::interface(name = "org.ydodesk.Windows")]
+impl ModalFocus {
+    fn request(&mut self, _data: &str) -> String {
+        self.0 += 1;
+        // A foreign dialog, the intended dialog, then a reused parent ID.
+        let id = if (2..=5).contains(&self.0) {
+            "43"
+        } else {
+            "42"
+        };
+        let pid = if matches!(self.0, 2 | 7) { 78 } else { 77 };
+        serde_json::json!({"items":[{"id":id,"pid":pid,"active":true}]}).to_string()
     }
 }
 

@@ -210,9 +210,37 @@ impl Cache {
 pub struct State {
     cache: Mutex<Cache>,
     pub serial: RwLock<()>,
-    pub target: Mutex<Option<String>>,
+    pub target: Mutex<Option<BoundWindow>>,
 }
-tokio::task_local! {pub static TARGET:Option<String>;}
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema, clap::ValueEnum)]
+#[serde(rename_all = "kebab-case")]
+pub enum TargetTransition {
+    Dialog,
+    Parent,
+}
+
+#[derive(Clone)]
+pub struct BoundWindow {
+    id: String,
+    pid: Option<u32>,
+    recover: bool,
+    parents: Vec<String>,
+}
+
+impl BoundWindow {
+    fn matches(&self, row: &wm::WindowSnapshot) -> bool {
+        row.id == self.id && row.pid == self.pid
+    }
+
+    fn receipt(&self) -> TargetBinding {
+        TargetBinding {
+            bound: true,
+            id: Some(self.id.clone()),
+        }
+    }
+}
+
+tokio::task_local! {pub static TARGET:Option<BoundWindow>;}
 pub async fn active() -> Result<wm::WindowSnapshot> {
     let windows = wm::inventory().await?;
     let mut rows = windows.iter().filter(|w| w.active == Some(true));
@@ -223,8 +251,8 @@ pub async fn active() -> Result<wm::WindowSnapshot> {
     Ok(first.clone())
 }
 pub async fn guard() -> Result<()> {
-    if let Some(id) = TARGET.try_with(Clone::clone).ok().flatten()
-        && active().await.map_err(|_| "target_lost")?.id != id
+    if let Some(target) = TARGET.try_with(Clone::clone).ok().flatten()
+        && !target.matches(&active().await.map_err(|_| "target_lost")?)
     {
         return Err("target_lost");
     }
@@ -240,8 +268,22 @@ impl State {
         window: Option<String>,
         pid: Option<u32>,
         clear: bool,
+        recover: bool,
+        transition: Option<TargetTransition>,
     ) -> Result<TargetBinding> {
-        if window.is_some() as u8 + pid.is_some() as u8 + clear as u8 != 1 {
+        let valid = match transition {
+            Some(TargetTransition::Dialog) => {
+                window.is_some() && pid.is_none() && !clear && !recover
+            }
+            Some(TargetTransition::Parent) => {
+                window.is_none() && pid.is_none() && !clear && !recover
+            }
+            None => {
+                window.is_some() as u8 + pid.is_some() as u8 + clear as u8 == 1
+                    && !(clear && recover)
+            }
+        };
+        if !valid {
             return Err("invalid_target");
         }
         let mut target = self.target.lock().await;
@@ -257,29 +299,66 @@ impl State {
         if window.is_some_and(|id| row.id != id) || pid.is_some_and(|p| row.pid != Some(p)) {
             return Err("target_lost");
         }
-        *target = Some(row.id);
-        Ok(TargetBinding {
-            bound: true,
-            id: target.clone(),
-        })
+        if let Some(step) = transition {
+            let current = target.as_mut().ok_or("invalid_target")?;
+            if row.pid.is_none_or(|pid| pid == 0) || row.pid != current.pid {
+                return Err("target_lost");
+            }
+            match step {
+                TargetTransition::Dialog => {
+                    if row.id == current.id
+                        || current.parents.contains(&row.id)
+                        || current.parents.len() >= 8
+                    {
+                        return Err("invalid_target");
+                    }
+                    current
+                        .parents
+                        .push(std::mem::replace(&mut current.id, row.id));
+                }
+                TargetTransition::Parent => {
+                    if current.parents.last() != Some(&row.id) {
+                        return Err("target_lost");
+                    }
+                    current.parents.pop();
+                    current.id = row.id;
+                }
+            }
+            return Ok(current.receipt());
+        }
+        if recover && row.pid.is_none_or(|pid| pid == 0) {
+            return Err("invalid_target");
+        }
+        let binding = target.insert(BoundWindow {
+            id: row.id,
+            pid: row.pid,
+            recover,
+            parents: Vec::new(),
+        });
+        Ok(binding.receipt())
+    }
+    pub async fn recover(&self) -> Result<()> {
+        if !self.target.lock().await.as_ref().is_some_and(|t| t.recover) {
+            return Err("rebind_required");
+        }
+        match self.wait_target(350).await {
+            Ok(_) => Ok(()),
+            Err("focus_timeout") => Err("rebind_required"),
+            Err(error) => Err(error),
+        }
     }
     pub async fn wait_target(&self, ms: u64) -> Result<TargetBinding> {
         use tokio::time::{Duration, sleep, timeout};
         if !(1..=10000).contains(&ms) {
             return Err("invalid_timeout");
         }
-        let id = self.target.lock().await.clone().ok_or("invalid_target")?;
+        let target = self.target.lock().await.clone().ok_or("invalid_target")?;
         // Never activate a window or replay the interrupted command.
         timeout(Duration::from_millis(ms), async {
             loop {
                 input::check_unlocked().await?;
                 match active().await {
-                    Ok(w) if w.id == id => {
-                        return Ok(TargetBinding {
-                            bound: true,
-                            id: Some(id),
-                        });
-                    }
+                    Ok(w) if target.matches(&w) => return Ok(target.receipt()),
                     Ok(_) | Err("no_active_window") => sleep(Duration::from_millis(75)).await,
                     Err(e) => return Err(e),
                 }
@@ -290,6 +369,17 @@ impl State {
     }
     pub async fn expand(&self, cmd: &mut Command) -> Result<()> {
         use Command::*;
+        if let Fill(request) = cmd {
+            request.validate()?;
+            let cache = self.cache.lock().await;
+            request.id = cache.resolve(&request.id)?;
+            if let Some(checks) = &mut request.checks {
+                for check in &mut checks.0 {
+                    check.id = cache.resolve(&check.id)?;
+                }
+            }
+            return Ok(());
+        }
         if let Expect { checks, timeout_ms } = cmd {
             checks.validate(timeout_ms.unwrap_or(1500))?;
             let cache = self.cache.lock().await;
@@ -582,10 +672,12 @@ impl DesktopBackend {
             {
                 return Err("invalid_script");
             }
-            if let Command::Expect { checks, timeout_ms } =
-                serde_json::from_value::<Command>(step.clone()).map_err(|_| "invalid_command")?
-            {
-                checks.validate(timeout_ms.unwrap_or(1500))?;
+            match serde_json::from_value::<Command>(step.clone()).map_err(|_| "invalid_command")? {
+                Command::Expect { checks, timeout_ms } => {
+                    checks.validate(timeout_ms.unwrap_or(1500))?
+                }
+                Command::Fill(request) => request.validate()?,
+                _ => {}
             }
             plan.push((step, bind, condition));
         }

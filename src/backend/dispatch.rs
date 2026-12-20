@@ -96,7 +96,11 @@ impl DesktopBackend {
                     }
             )
         {
-            return Err("rebind_required");
+            if matches!(cmd, Target { clear: true, .. }) {
+                return Err("rebind_required");
+            }
+            self.agent.recover().await?;
+            self.paused.store(false, Ordering::Release);
         }
         let budget = if physical {
             90
@@ -132,8 +136,17 @@ impl DesktopBackend {
                         self.paused.store(false, Ordering::Release);
                         Ok(Reply::Target(reply))
                     }
-                    Target { window, pid, clear } => {
-                        let reply = self.agent.bind(window, pid, clear).await?;
+                    Target {
+                        window,
+                        pid,
+                        clear,
+                        recover,
+                        transition,
+                    } => {
+                        let reply = self
+                            .agent
+                            .bind(window, pid, clear, recover, transition)
+                            .await?;
                         self.paused.store(false, Ordering::Release);
                         Ok(Reply::Target(reply))
                     }
@@ -374,6 +387,7 @@ impl DesktopBackend {
                                 .await?,
                             )),
                             Focus { id } => Ok(Reply::Edit(self.edit(&id, Edit::Focus).await?)),
+                            Fill(request) => Ok(Reply::Match(request.apply(self).await?)),
                             Text { id, value } => {
                                 Ok(Reply::Edit(self.edit(&id, Edit::Text { value }).await?))
                             }

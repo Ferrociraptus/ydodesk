@@ -177,6 +177,16 @@ impl Recorder {
 
 struct Editor(Recorder);
 
+struct UpdatingEditor(Arc<Mutex<String>>);
+
+#[zbus::interface(name = "org.a11y.atspi.EditableText")]
+impl UpdatingEditor {
+    fn set_text_contents(&self, value: &str) -> bool {
+        *self.0.lock().unwrap() = value.to_owned();
+        true
+    }
+}
+
 #[zbus::interface(name = "org.a11y.atspi.EditableText")]
 impl Editor {
     fn set_text_contents(&self, value: &str) -> bool {
@@ -883,6 +893,51 @@ async fn targeted_text_and_numeric_controls() {
     );
     let checks = serde_json::json!([{"id":slider,"value":2.0},{"id":entry,"state":"focused"},{"id":entry,"text":"こんにちは"}]);
     assert_eq!(bus.run(&["expect", &checks.to_string()])["matched"], true);
+    // This fixture acknowledges edits without applying them.
+    assert_eq!(
+        bus.run(&["fill", entry, "edited", "--timeout-ms", "80"])["error"],
+        "fill_unverified"
+    );
+    assert_eq!(
+        bus.run(&["fill", entry, "edited", "--timeout-ms", "0"])["error"],
+        "invalid_timeout"
+    );
+    assert_eq!(
+        bus.run(&["fill", entry, &"a".repeat(4097)])["error"],
+        "invalid_condition"
+    );
+    let excess = vec![serde_json::json!({"id":slider,"value":2}); 16];
+    assert_eq!(
+        bus.run(&[
+            "fill",
+            entry,
+            "edited",
+            "--checks",
+            &serde_json::json!(excess).to_string()
+        ])["error"],
+        "invalid_count"
+    );
+    server.remove::<Editor, _>("/editor").await.unwrap();
+    server.remove::<TextField, _>("/editor").await.unwrap();
+    let contents = Arc::new(Mutex::new(String::new()));
+    server
+        .at("/editor", UpdatingEditor(contents.clone()))
+        .await
+        .unwrap();
+    server
+        .at("/editor", TextField(contents.clone(), 0, None))
+        .await
+        .unwrap();
+    assert_eq!(bus.run(&["fill", entry, "edited"])["matched"], true);
+    let fill = serde_json::json!({"cmd":"fill","id":entry,"value":"こんにちは","checks":[{"id":slider,"value":2.0}]}).to_string();
+    assert_eq!(bus.pipe(&["batch"], &fill)[0]["error"], "read_only");
+    assert_eq!(contents.lock().unwrap().as_str(), "edited");
+    assert_eq!(bus.pipe(&["batch", "--control"], &fill)[0]["matched"], true);
+    let fail_fill = serde_json::json!({"cmd":"transaction","steps":[{"cmd":"fill","id":entry,"value":"こんにちは","checks":[{"id":slider,"value":8.0}],"timeout_ms":100},{"cmd":"set-value","id":slider,"value":8}]});
+    assert_eq!(
+        bus.run(&["transaction", &fail_fill["steps"].to_string()])["error"],
+        "fill_unverified"
+    );
     let invalid = serde_json::json!([{"cmd":"set-value","id":slider,"value":8},{"cmd":"expect","checks":[{"id":entry,"state":"focused","text":"x"}]}]);
     assert_eq!(
         bus.run(&["transaction", &invalid.to_string()]),
