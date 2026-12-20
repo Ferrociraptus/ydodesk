@@ -4,6 +4,9 @@
 
 | Task | Entry point | Invariant |
 |---|---|---|
+| Linux CI and packages | [GitHub Actions](.github/workflows/linux.yml), [Makefile](packaging/Makefile), [DEB](packaging/debian.control), [RPM](packaging/ydodesk.spec) | Both packages contain the same tested static executable. No capture registration, install hooks or automatic publication. |
+| Window projections and diagnosis | [probes](src/probes.rs), [apps](src/apps.rs), [agent](src/agent.rs) | Session refs share the UI cache. Binding is a read. Launch with bind requires a new unique active app ID. Probe process, windows, AT-SPI and input independently. |
+| Direct KWin images | [capture](src/capture/kwin.rs), [optional desktop entry](bridges/kwin/ydodesk.desktop.in), [virtual test](tests/kcalc.rs) | Explicit provider only. CaptureArea uses signed logical output offsets and bounded raw frames. Never fall back after denial. |
 | CLI, JSON Lines, MCP schema | [src/main.rs](src/main.rs) — `Cli`, `Command`, `Request`, `run`, `Server::desktop` | One typed command vocabulary. Only CLI starts a transport |
 | Typed desktop facade | [src/backend.rs](src/backend.rs) — `DesktopBackend`, `DesktopResponse`, seven capability traits | Typed requests and replies. Dynamic JSON values stay in transport and script adapters |
 | Concurrency, access policy | [src/backend/dispatch.rs](src/backend/dispatch.rs) — `DesktopBackend::dispatch` | Four concurrent reads per instance, one serialized writer. Reuse AT-SPI through OnceCell |

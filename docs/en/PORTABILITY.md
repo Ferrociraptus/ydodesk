@@ -2,6 +2,26 @@
 
 [Russian](../ru/PORTABILITY.md) · [Guide](GUIDE.md) · [Architecture](DESIGN.md) · [Protocol survey](RESEARCH.md)
 
+<a id="packages"></a>
+## Linux packages
+
+The test container has its own system bus. It removes the Fedora KWin executable's realtime scheduling capability inside that container only. The KCalc test keeps real KWin EIS input and AT-SPI checks on GPU-less runners. ScreenShot2 uses a private D-Bus peer with synthetic frames there. The real virtual KWin capture check runs with a render node. Avoid requesting ScreenShot2 from KWin 6.8.4 in a virtual session without a render device. That configuration crashed in the compositor's EGL path during testing.
+
+[GitHub Actions](../../.github/workflows/linux.yml) runs on push, pull request and manual dispatch. The Fedora 44 container runs formatting, Clippy, tests, virtual KWin with KCalc, Xvfb, the 90% line coverage gate per file and overall, a GNU release build and embedded skill checks as a regular user. After success an Ubuntu job packages one static x86-64 executable twice, compares payloads and installs both packages in fresh offline containers.
+
+Download the ydodesk-linux-x86_64-COMMIT_SHA artifact from a successful run and extract it in an empty directory. Retention is 14 days. Check the source of the archive and run `sha256sum -c SHA256SUMS` before installing. Checksums detect corruption. Packages are unsigned. On Debian or Ubuntu use `sudo apt install ./ydodesk_0.1.0-1_amd64.deb`. On Fedora use `sudo dnf install ./ydodesk-0.1.0-1.x86_64.rpm`. Substitute the actual filename. Run `/usr/bin/ydodesk --version` and check `command -v ydodesk` if you previously installed via Cargo. Remove with `sudo apt remove ydodesk` or `sudo dnf remove ydodesk`.
+
+Local builds need Make, Bash, Rust with musl, binutils, jq, dpkg-deb, rpmbuild, rpm2cpio, cpio, tar and coreutils. On Debian also install musl-tools. From the repository root run
+
+```sh
+rustup target add x86_64-unknown-linux-musl
+make -f packaging/Makefile
+cd target/packages
+sha256sum -c SHA256SUMS
+```
+
+Version comes from Cargo.toml. Packages contain the executable with embedded skills and README. They register no KWin permissions, devices, services or extensions. The project has no declared license. The RPM uses LicenseRef-Unspecified and the DEB uses a local maintainer address. Confirm licensing and contact information before external distribution. No release is published.
+
 ## Choose the smallest useful request
 
 Use the single MCP tool `desktop` or the matching CLI commands. Identify a provider by its protocol and a target by its current ID. Application names, localized labels, distribution versions and desktop environment variables cannot establish that an operation is available.

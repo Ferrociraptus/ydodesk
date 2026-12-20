@@ -15,7 +15,9 @@ ydodesk ui --active --interactive-only --fields role,name,hint --limit 12
 ydodesk batch --interactive --control --compact
 ```
 
-Use `snapshot-diff` after a UI query, `expect` for several observations and `transaction` for a checked sequence. A failed step stops execution. Earlier effects remain. See [session commands](docs/en/SESSIONS.md) and [the Russian edition](docs/ru/SESSIONS.md).
+Start with `ydodesk window-search --active --fields id,pid,app_id`. Use `binding` in a persistent session, `diagnose PID` when accessibility disappears and `observe` for grouped reads. Use `snapshot-diff` after a UI query, `expect` for several observations and `transaction` for a checked sequence. A failed step stops execution. Earlier effects remain. See [session commands](docs/en/SESSIONS.md) and [the Russian edition](docs/ru/SESSIONS.md).
+
+On an authorized Plasma session, `YDODESK_CAPTURE=kwin ydodesk screenshot --region 20,20,64,32` requests only that rectangle through KWin ScreenShot2. It avoids the portal prompt when the compositor permits the call. Select a provider before starting the process. See [capture permissions](docs/en/SESSIONS.md#kwin-screenshot2) before enabling capture for an agent.
 
 Use `fill` to replace text and check related state. Bind a confirmed window with `target --window ID --recover` to resume only when its ID and PID match. Explicit `target --transition dialog` and `parent` support nested same-process dialogs. Use `--operation-ms` to lower dispatch deadlines and `--stats` to measure timings, calls and approximate token totals on stderr. See [limits and examples](docs/en/SESSIONS.md#checked-edits-focus-and-timing).
 
@@ -37,6 +39,10 @@ ydodesk snapshot
 ```
 
 Cargo normally installs to `~/.cargo/bin`. Add `--force` when reinstalling the same version from a newer checkout. For a build without installation, run `cargo build --release --locked` and use `./target/release/ydodesk`. See [portable builds](docs/en/PORTABILITY.md) for a static x86-64 musl executable.
+
+## Linux packages
+
+The [Linux workflow](.github/workflows/linux.yml) runs Rust checks, virtual desktop tests and a 90% line coverage gate before building unsigned x86-64 packages. Download the DEB, RPM and SHA256SUMS together from a successful run. See [local packaging](docs/en/PORTABILITY.md#packages) or [сборка пакетов](docs/ru/PORTABILITY.md#packages).
 
 ## Run ydodesk from scripts and agents
 

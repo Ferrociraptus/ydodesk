@@ -24,6 +24,8 @@
 
 ## KWin ScreenShot2
 
+Не выбирайте этот режим в виртуальном KWin 6.8.4 без GPU. В такой [тестовой конфигурации](PORTABILITY.md#packages) композитор аварийно завершался при обращении к EGL.
+
 ```sh
 YDODESK_CAPTURE=kwin ydodesk screenshot --region 20,20,64,32
 YDODESK_CAPTURE=kwin ydodesk pixel 20 20 --screen

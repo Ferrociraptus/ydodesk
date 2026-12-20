@@ -24,6 +24,8 @@ Use a persistent batch or MCP session. Replace example IDs, PID and player with 
 
 ## KWin ScreenShot2
 
+Avoid this provider on GPU-less virtual KWin 6.8.4. The compositor crashed in EGL in that [test configuration](PORTABILITY.md#packages).
+
 ```sh
 YDODESK_CAPTURE=kwin ydodesk screenshot --region 20,20,64,32
 YDODESK_CAPTURE=kwin ydodesk pixel 20 20 --screen
