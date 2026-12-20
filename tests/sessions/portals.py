@@ -242,6 +242,11 @@ def calculate(mode):
         result = yd("read", display)
         assert not result["truncated"] and result["text"] == expected, result
         print("RESULT", mode, expected, flush=True)
+    observed = request(
+        "js", pid=app.pid, source=f"desktop.element({json.dumps(display)}).read().text"
+    )
+    assert observed["result"] == "5", observed
+    print("JS RESULT", mode, observed["result"], flush=True)
     return app
 
 
