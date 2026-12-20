@@ -1,5 +1,7 @@
 # Find and verify controls
 
+When replacing text prefer fill with the current focused editor ID. If the editor changes its label while typing, a successful fill may return refreshed_id. Drop the old reference. After Save As rediscover the editor and use verify-file for the output. On fill_unverified inspect the effect before recovery. Never send the text twice.
+
 Start with the focused, showing editor. For element_not_showing re-query the active document, narrow to the content pane with within and check the label. Hidden editable objects may accept writes without affecting the document. Save once and check an authorized output path separately.
 
 For RGB query a brief dialog with label and spin button roles and bounds. Associate channels by observed labels and aligned controls. Never guess channel order from an unlabeled list. Confirm the applied setting independently after accepting the dialog.

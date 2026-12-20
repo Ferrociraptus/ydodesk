@@ -775,6 +775,8 @@ pub struct FillReceipt {
     accepted: bool,
     matched: bool,
     effect_verified: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    refreshed_id: Option<String>,
 }
 
 impl Fill {
@@ -803,6 +805,7 @@ impl Fill {
         for check in &checks.0 {
             resolve(access, &check.id).await?;
         }
+        let editor = resolve(access, &self.id).await?;
         crate::input::check_unlocked().await?;
         checks.0.push(Check {
             id: self.id.clone(),
@@ -814,13 +817,19 @@ impl Fill {
             .edit(&self.id, Edit::Text { value: self.value })
             .await?;
         // The write was accepted. A failed verification must never invite a retry.
-        expect(access, checks, self.timeout_ms.unwrap_or(1500))
-            .await
-            .map_err(|_| "fill_unverified")?;
+        let refreshed_id = verify_checks(
+            access,
+            checks,
+            self.timeout_ms.unwrap_or(1500),
+            Some(&editor),
+        )
+        .await
+        .map_err(|_| "fill_unverified")?;
         Ok(FillReceipt {
             accepted: true,
             matched: true,
             effect_verified,
+            refreshed_id,
         })
     }
 }
@@ -859,6 +868,42 @@ impl Check {
 }
 
 pub async fn expect(access: &AccessibilityConnection, checks: Checks, ms: u64) -> Result<Match> {
+    verify_checks(access, checks, ms, None).await?;
+    Ok(Match {
+        matched: true,
+        ..Default::default()
+    })
+}
+
+// An editor may update its accessible name when the document becomes dirty.
+// Only the mandatory readback can follow that rename, never a later write.
+async fn editor_readback(
+    bus: &Connection,
+    editor: &Node,
+    id: &str,
+) -> Result<(Node, Option<String>)> {
+    let (node, _) = inspect(bus, editor.object.clone(), false).await?;
+    let refreshed = node.id(parse_id(id)?.0);
+    if refreshed == id {
+        return Ok((node, None));
+    }
+    let required = State::Focused | State::Showing | State::Editable;
+    if node.role != editor.role
+        || !matches!(node.role, Role::Entry | Role::Text)
+        || !editor.states.contains(required)
+        || !node.states.contains(required)
+    {
+        return Err("stale_id");
+    }
+    Ok((node, Some(refreshed)))
+}
+
+async fn verify_checks(
+    access: &AccessibilityConnection,
+    checks: Checks,
+    ms: u64,
+    editor: Option<&Node>,
+) -> Result<Option<String>> {
     use futures_util::TryStreamExt;
     checks.validate(ms)?;
     timeout(Duration::from_millis(ms), async {
@@ -868,22 +913,26 @@ pub async fn expect(access: &AccessibilityConnection, checks: Checks, ms: u64) -
             let results = stream::iter(0..checks.0.len())
                 .map(|i| {
                     let check = &checks.0[i];
+                    let pinned = editor.filter(|_| i + 1 == checks.0.len());
                     async move {
-                        let node = resolve(access, &check.id).await?;
-                        check
+                        let (node, refreshed) = match pinned {
+                            Some(original) => {
+                                editor_readback(access.connection(), original, &check.id).await?
+                            }
+                            None => (resolve(access, &check.id).await?, None),
+                        };
+                        let matched = check
                             .condition()?
                             .observed(access.connection(), &node)
-                            .await
+                            .await?;
+                        Ok::<_, &'static str>((matched, refreshed))
                     }
                 })
                 .buffered(FANOUT)
                 .try_collect::<Vec<_>>()
                 .await?;
-            if results.into_iter().all(|v| v) {
-                return Ok(Match {
-                    matched: true,
-                    ..Default::default()
-                });
+            if results.iter().all(|(matched, _)| *matched) {
+                return Ok(results.into_iter().find_map(|(_, id)| id));
             }
             tokio::time::sleep(Duration::from_millis(delay)).await;
             delay = (delay * 2).min(250);

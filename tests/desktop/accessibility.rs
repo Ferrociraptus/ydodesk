@@ -49,6 +49,9 @@ impl Widget {
         match self.0 {
             Role::Panel => StateSet::new(State::Enabled | State::Showing | State::Visible),
             Role::Entry if self.1 == "Hidden" => StateSet::new(State::Enabled | State::Editable),
+            Role::Entry if matches!(self.1, "Document" | "Modified") => {
+                StateSet::new(State::Enabled | State::Showing | State::Focused | State::Editable)
+            }
             Role::Entry => StateSet::new(State::Enabled | State::Focused | State::Editable),
             Role::Window | Role::Dialog => StateSet::new(State::Enabled | State::Active),
             Role::Alert if self.1 == "Warning" => StateSet::new(State::Active),
@@ -207,6 +210,60 @@ impl Recorder {
 struct Editor(Recorder);
 
 struct UpdatingEditor(Arc<Mutex<String>>);
+
+struct RenamingEditor(Arc<Mutex<String>>, Recorder);
+
+#[zbus::interface(name = "org.a11y.atspi.EditableText")]
+impl RenamingEditor {
+    async fn set_text_contents(
+        &self,
+        value: &str,
+        #[zbus(object_server)] server: &zbus::ObjectServer,
+    ) -> bool {
+        self.1.0.lock().unwrap().push(value.to_owned());
+        *self.0.lock().unwrap() = value.to_owned();
+        let editor = server.interface::<_, Widget>("/editor").await.unwrap();
+        editor.get_mut().await.1 = if value == "first" {
+            "Modified"
+        } else {
+            "Hidden"
+        };
+        true
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn fill_confirms_only_the_original_focused_editor_after_a_rename() {
+    let bus = Bus::new();
+    let (conn, log) = fixture(&bus).await;
+    let server = conn.object_server();
+    server.remove::<Editor, _>("/editor").await.unwrap();
+    let editor = server.interface::<_, Widget>("/editor").await.unwrap();
+    editor.get_mut().await.1 = "Document";
+    let data = Arc::new(Mutex::new(String::new()));
+    server
+        .at("/editor", RenamingEditor(data.clone(), log.clone()))
+        .await
+        .unwrap();
+    server
+        .at("/editor", TextField(data, 0, None))
+        .await
+        .unwrap();
+    let pid = std::process::id().to_string();
+    let found = bus.run(&["find", &pid, "--name", "Document"]);
+    let original = found["items"][0]["id"].as_str().unwrap();
+    let result = bus.run(&["fill", original, "first"]);
+    assert_eq!(result["matched"], true, "{result}");
+    let renamed = result["refreshed_id"].as_str().unwrap();
+    assert_ne!(original, renamed);
+    assert_eq!(bus.run(&["read", renamed])["text"], "first");
+    assert_eq!(bus.run(&["fill", original, "ignored"])["error"], "stale_id");
+    assert_eq!(
+        bus.run(&["fill", renamed, "second"])["error"],
+        "fill_unverified"
+    );
+    assert_eq!(*log.0.lock().unwrap(), ["first", "second"]);
+}
 
 #[zbus::interface(name = "org.a11y.atspi.EditableText")]
 impl UpdatingEditor {
