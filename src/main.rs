@@ -174,40 +174,7 @@ enum Command {
         titles: bool,
     },
     /// Search an application's accessible tree by name substring, role and state.
-    Find {
-        pid: u32,
-        #[arg(long)]
-        name: Option<String>,
-        #[arg(long)]
-        role: Option<String>,
-        #[arg(long)]
-        state: Option<String>,
-        /// Search the subtree of this result ID.
-        #[arg(long)]
-        within: Option<String>,
-        /// Match the full, case-sensitive accessible name.
-        #[arg(long)]
-        #[serde(default)]
-        exact: bool,
-        /// Return only ID, name and role, plus bounds when requested.
-        #[arg(long)]
-        #[serde(default)]
-        compact: bool,
-        /// Include available window-relative rectangles. Requires an unlocked session.
-        #[arg(long)]
-        #[serde(default)]
-        bounds: bool,
-        /// Wait for a match to appear, from 1 to 4000 ms.
-        #[arg(long)]
-        timeout_ms: Option<u64>,
-        /// Return up to 512 matches unless --limit is given.
-        #[arg(long)]
-        #[serde(default)]
-        all: bool,
-        /// Maximum results (default 12, maximum 512).
-        #[arg(long)]
-        limit: Option<usize>,
-    },
+    Find(accessibility::Find),
     /// Inspect one element's interfaces, child count and window-relative bounds.
     Inspect { id: String },
     /// Resolve a zero-based AT-SPI table cell without walking intermediate rows.
@@ -402,7 +369,7 @@ impl DesktopBackend {
                 | Outputs {}
                 | Apps {}
                 | Windows { .. }
-                | Find { .. }
+                | Find(_)
                 | Inspect { .. }
                 | Cell { .. }
                 | Wait { .. }
@@ -499,7 +466,7 @@ impl DesktopBackend {
                             return Err("invalid_condition");
                         }
                         input::check_unlocked().await?;
-                        self.watch(watch, timeout_ms.unwrap_or(1500)).await
+                        Ok(json!(self.watch(watch, timeout_ms.unwrap_or(1500)).await?))
                     }
                     Status {} => Ok(json!(self.status().await)),
                     InputSession { devices } => Ok(json!(self.configure(slot?, devices).await?)),
@@ -568,13 +535,81 @@ impl DesktopBackend {
                                     | Inspect { .. }
                                     | Wait { .. }
                                     | Cell { .. }
-                                    | Find { bounds: true, .. }
+                                    | Find(accessibility::Find { bounds: true, .. })
                             )
                         {
                             input::check_unlocked().await?;
                         }
-                        let access = self.access().await?;
-                        accessibility::execute(access, cmd).await
+                        use accessibility::{Condition, Edit, Listing};
+                        match cmd {
+                            Apps {} => Ok(json!(self.inventory(Listing::Apps).await?)),
+                            Windows { pid, titles } => Ok(json!(
+                                self.inventory(Listing::Windows { pid, titles }).await?
+                            )),
+                            Snapshot {} => Ok(json!(self.inventory(Listing::Snapshot).await?)),
+                            Find(q) => Ok(json!(self.search(q).await?)),
+                            Inspect { id } => Ok(json!(self.inspect(&id).await?)),
+                            Cell { id, row, column } => {
+                                Ok(json!(self.cell(&id, row, column).await?))
+                            }
+                            Read { id, offset, limit } => Ok(json!(
+                                self.read(&id, offset.unwrap_or(0), limit.unwrap_or(512))
+                                    .await?
+                            )),
+                            Wait {
+                                id,
+                                text,
+                                value,
+                                state,
+                                timeout_ms,
+                                ..
+                            } => {
+                                let condition = match (text, value, state) {
+                                    (Some(t), None, None) if t.chars().count() <= 4096 => {
+                                        Condition::Text(t)
+                                    }
+                                    (None, Some(v), None) if v.is_finite() => Condition::Value(v),
+                                    (None, None, Some(s)) if !s.is_empty() => Condition::State(s),
+                                    _ => return Err("invalid_condition"),
+                                };
+                                Ok(json!(
+                                    self.wait_for(
+                                        &id.ok_or("invalid_condition")?,
+                                        condition,
+                                        timeout_ms.unwrap_or(1500)
+                                    )
+                                    .await?
+                                ))
+                            }
+                            Caret { id, offset } => {
+                                Ok(json!(self.edit(&id, Edit::Caret { offset }).await?))
+                            }
+                            SelectText { id, start, end } => Ok(json!(
+                                self.edit(&id, Edit::SelectText { start, end }).await?
+                            )),
+                            SetValue { id, value } => {
+                                Ok(json!(self.edit(&id, Edit::SetValue { value }).await?))
+                            }
+                            Act {
+                                id,
+                                action,
+                                expect_dialog,
+                            } => Ok(json!(
+                                self.edit(
+                                    &id,
+                                    Edit::Act {
+                                        action,
+                                        expect_dialog
+                                    }
+                                )
+                                .await?
+                            )),
+                            Focus { id } => Ok(json!(self.edit(&id, Edit::Focus).await?)),
+                            Text { id, value } => {
+                                Ok(json!(self.edit(&id, Edit::Text { value }).await?))
+                            }
+                            _ => Err("invalid_command"),
+                        }
                     }
                 }
             }),

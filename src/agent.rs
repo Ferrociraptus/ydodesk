@@ -50,10 +50,39 @@ pub struct Ui {
     all: bool,
 }
 
+#[derive(Clone, PartialEq, serde::Serialize)]
+struct CompactRow(
+    String,
+    String,
+    &'static str,
+    Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")] Option<Details>,
+);
+
+#[derive(Clone, Default, PartialEq, serde::Serialize)]
+struct Details {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    window_rect: Option<[i32; 4]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    actions: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    editable: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    readable: Option<Vec<&'static str>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hint: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hint_source: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    folded: Option<bool>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    states: Vec<&'static str>,
+}
+
 #[derive(Default)]
 struct Cache {
     ids: Vec<String>,
-    last: Option<(String, BTreeMap<String, Value>)>,
+    last: Option<(String, BTreeMap<String, CompactRow>)>,
 }
 impl Cache {
     fn alias(&mut self, id: &str) -> Result<String> {
@@ -162,7 +191,7 @@ impl State {
             | Window { id, .. } => Some(id),
             Wait { id, watch, .. } => id.as_mut().or(watch.reference()),
             Target { window, .. } => window.as_mut(),
-            Find { within, .. } => within.as_mut(),
+            Find(q) => q.within.as_mut(),
             Screenshot { element, .. } => element.as_mut(),
             Ui(q) => q.within.as_mut(),
             WindowSearch(q) => q.id.as_mut(),
@@ -210,7 +239,7 @@ impl DesktopBackend {
             "{pid}:{wid:?}:{:?}:{}:{}:{:?}:{}:{:?}",
             q.within, q.bounds, q.all, q.limit, q.brief, q.role
         );
-        let cmd = Command::Find {
+        let cmd = accessibility::Find {
             pid,
             name: None,
             role: q.role,
@@ -223,51 +252,45 @@ impl DesktopBackend {
             timeout_ms: None,
             limit: Some(q.limit.unwrap_or(64)),
         };
-        let mut tree =
+        let tree =
             accessibility::walk(self.access().await?, &cmd, &mut None, true, q.brief).await?;
         let mut rows = BTreeMap::new();
         let mut items = Vec::new();
-        for row in tree["items"].as_array_mut().ok_or("invalid_reply")? {
-            let id = cache.alias(row["id"].as_str().ok_or("invalid_reply")?)?;
-            let parent = cache.alias(row["parent"].as_str().unwrap_or_default())?;
-            let mut item = json!([id, parent, row["role"], row["name"]]);
-            let mut details = json!({});
-            for field in [
-                "actions",
-                "window_rect",
-                "editable",
-                "readable",
-                "hint",
-                "hint_source",
-                "folded",
-            ] {
-                if !row[field].is_null() {
-                    details[field] = row[field].take();
-                }
-            }
-            let flags: Vec<_> = row["states"]
-                .as_array()
+        let partial = tree.partial();
+        for row in tree.items {
+            let id = cache.alias(&row.id)?;
+            let parent = cache.alias(row.parent.as_deref().unwrap_or_default())?;
+            let states = row
+                .states
+                .unwrap_or_default()
                 .into_iter()
-                .flatten()
                 .filter(|s| {
                     matches!(
-                        s.as_str(),
-                        Some(
-                            "focused" | "active" | "checked" | "selected" | "expanded" | "pressed"
-                        )
+                        *s,
+                        "focused" | "active" | "checked" | "selected" | "expanded" | "pressed"
                     )
                 })
                 .collect();
-            if !flags.is_empty() {
-                details["states"] = json!(flags);
-            }
-            if details != json!({}) {
-                item.as_array_mut().unwrap().push(details);
-            }
+            let details = Details {
+                actions: row.actions,
+                window_rect: row.window_rect,
+                editable: row.editable,
+                readable: row.readable,
+                hint: row.hint,
+                hint_source: row.hint_source,
+                folded: row.folded,
+                states,
+            };
+            let item = CompactRow(
+                id.clone(),
+                parent,
+                row.role,
+                row.name,
+                (details != Details::default()).then_some(details),
+            );
             rows.insert(id, item.clone());
             items.push(item);
         }
-        let partial = tree["truncated"] == true || tree["skipped"] != 0;
         let mut result = json!({"pid":pid,"window":wid,"partial":partial});
         if q.diff {
             let (_, old) = cache
@@ -278,7 +301,7 @@ impl DesktopBackend {
             result["changed"] = json!(
                 items
                     .iter()
-                    .filter(|v| old.get(v[0].as_str().unwrap()) != Some(*v))
+                    .filter(|v| old.get(&v.0) != Some(*v))
                     .collect::<Vec<_>>()
             );
             if !partial {

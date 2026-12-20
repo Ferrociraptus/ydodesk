@@ -58,6 +58,17 @@ impl SessionPermissionBackend for DesktopBackend {
     }
 }
 
+use crate::accessibility as a;
+pub(crate) trait AccessibilityBackend {
+    async fn inventory(&self, request: a::Listing) -> Result<a::Inventory>;
+    async fn search(&self, request: a::Find) -> Result<a::Tree>;
+    async fn cell(&self, id: &str, row: i32, column: i32) -> Result<a::Cell>;
+    async fn wait_for(&self, id: &str, condition: a::Condition, ms: u64) -> Result<a::Match>;
+    async fn inspect(&self, id: &str) -> Result<a::Element>;
+    async fn read(&self, id: &str, offset: i32, limit: i32) -> Result<a::Content>;
+    async fn edit(&self, id: &str, cmd: a::Edit) -> Result<a::EditReceipt>;
+}
+
 use crate::{capture, display, input::stream, pixel};
 pub(crate) trait ScreenCaptureBackend {
     async fn outputs(&self) -> Result<display::DisplayInventory>;

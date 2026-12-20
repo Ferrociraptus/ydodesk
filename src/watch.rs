@@ -1,8 +1,15 @@
-use crate::{Command, DesktopBackend, Result, accessibility, agent, input, wm};
+use crate::{
+    DesktopBackend, Result, accessibility, agent, backend::AccessibilityBackend, input, wm,
+};
+use accessibility::Match;
 use futures_util::StreamExt;
 use rmcp::schemars::{self, JsonSchema};
 use serde::Deserialize;
-use serde_json::{Value, json};
+#[derive(PartialEq)]
+enum Observation {
+    Tree(accessibility::Tree),
+    Element(Box<accessibility::Element>, Option<accessibility::Content>),
+}
 use tokio::time::{Duration, Instant, timeout};
 
 #[derive(Debug, Default, clap::Args, Deserialize, JsonSchema)]
@@ -54,13 +61,16 @@ impl Watch {
     }
 }
 impl DesktopBackend {
-    pub async fn watch(&self, q: Watch, ms: u64) -> Result<Value> {
+    pub async fn watch(&self, q: Watch, ms: u64) -> Result<Match> {
         if q.count() != 1 || !(1..=10000).contains(&ms) || q.idle.is_some_and(|v| v == 0 || v > ms)
         {
             return Err("invalid_condition");
         }
         let observe = async {
-            let matched = json!({"matched":true});
+            let matched = Match {
+                matched: true,
+                ..Default::default()
+            };
             if let Some(id) = q.window_active {
                 wm::wait_window(&id, false).await?;
                 return Ok(matched);
@@ -109,28 +119,21 @@ impl DesktopBackend {
                     .map_err(|_| "invalid_id")?,
                 _ => agent::active().await?.pid.ok_or("pid_unavailable")?,
             };
-            let mut previous = Value::Null;
+            let mut previous = None;
             let mut since = Instant::now();
             let mut pinned = None;
             loop {
                 input::check_unlocked().await?;
                 let current = if let Some(id) = &q.changed {
-                    let mut node =
-                        accessibility::execute(a, Command::Inspect { id: id.clone() }).await?;
-                    if node["readable"].is_array() {
-                        node["content"] = accessibility::execute(
-                            a,
-                            Command::Read {
-                                id: id.clone(),
-                                offset: None,
-                                limit: Some(4096),
-                            },
-                        )
-                        .await?;
-                    }
-                    node
+                    let node = self.inspect(id).await?;
+                    let content = if node.readable.is_some() {
+                        Some(self.read(id, 0, 4096).await?)
+                    } else {
+                        None
+                    };
+                    Observation::Element(Box::new(node), content)
                 } else {
-                    let cmd = Command::Find {
+                    let cmd = accessibility::Find {
                         pid,
                         name: q.name.clone(),
                         role: if q.dialog {
@@ -149,35 +152,36 @@ impl DesktopBackend {
                     };
                     let found = accessibility::find_once(a, &cmd, &mut pinned, false).await?;
                     if q.dialog || q.appeared {
-                        if let Some(row) = found["items"].as_array().and_then(|v| v.first()) {
-                            return Ok(json!({"matched":true,"id":row["id"]}));
+                        if let Some(row) = found.items.first() {
+                            return Ok(Match {
+                                id: Some(row.id.clone()),
+                                ..matched
+                            });
                         }
                     } else if let Some(id) = &q.closed
-                        && found["truncated"] == false
-                        && found["skipped"] == 0
-                        && !found["items"]
-                            .as_array()
-                            .unwrap()
-                            .iter()
-                            .any(|r| r["id"] == *id)
+                        && !found.partial()
+                        && !found.items.iter().any(|r| r.id == *id)
                     {
                         return Ok(matched);
                     }
-                    found
+                    Observation::Tree(found)
                 };
-                if current != previous {
-                    if q.changed.is_some() && !previous.is_null() {
+                if Some(&current) != previous.as_ref() {
+                    if q.changed.is_some() && previous.is_some() {
                         return Ok(matched);
                     }
-                    previous = current;
+                    previous = Some(current);
                     since = Instant::now();
                 }
                 if q.idle
                     .is_some_and(|v| since.elapsed() >= Duration::from_millis(v))
                 {
-                    return Ok(
-                        json!({"matched":true,"partial":previous["truncated"]==true||previous["skipped"]!=0}),
-                    );
+                    return Ok(Match {
+                        partial: Some(
+                            matches!(&previous,Some(Observation::Tree(t)) if t.partial()),
+                        ),
+                        ..matched
+                    });
                 }
                 match timeout(Duration::from_millis(100), events.changed()).await {
                     Ok(Ok(())) => tokio::time::sleep(Duration::from_millis(20)).await,

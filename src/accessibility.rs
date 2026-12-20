@@ -1,4 +1,5 @@
-use crate::{Command, Result};
+mod model;
+use crate::{DesktopBackend, Result, backend::AccessibilityBackend};
 use atspi::{
     CoordType, ObjectRef, ObjectRefOwned as Object, Role, State, StateSet,
     proxy::{
@@ -8,7 +9,7 @@ use atspi::{
 };
 use atspi_connection::AccessibilityConnection;
 use futures_util::{StreamExt, stream};
-use serde_json::{Value, json};
+pub use model::*;
 use std::collections::{HashSet, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::time::Duration;
@@ -57,13 +58,15 @@ impl Node {
             })
     }
 
-    fn summary(&self, pid: u32, names: bool) -> Value {
-        let states: Vec<_> = self.states.iter().map(|s| s.to_static_str()).collect();
-        let mut data = json!({"pid":pid,"id":self.id(pid),"role":self.role.name(),"states":states});
-        if names {
-            data["name"] = json!(self.name.chars().take(120).collect::<String>());
+    fn summary(&self, pid: u32, names: bool) -> Element {
+        Element {
+            id: self.id(pid),
+            role: self.role.name(),
+            pid: Some(pid),
+            states: Some(self.states.iter().map(|s| s.to_static_str()).collect()),
+            name: names.then(|| self.name.chars().take(120).collect()),
+            ..Default::default()
         }
-        data
     }
 }
 
@@ -141,10 +144,10 @@ async fn app_roots(
     Ok(rows)
 }
 
-async fn list(access: &AccessibilityConnection, cmd: &Command) -> Result<Value> {
+async fn list(access: &AccessibilityConnection, cmd: &Listing) -> Result<Inventory> {
     let bus = access.connection();
     let (pid, titles) = match cmd {
-        Command::Windows { pid, titles } => (*pid, *titles),
+        Listing::Windows { pid, titles } => (*pid, *titles),
         _ => (None, false),
     };
     let roots = app_roots(access, pid).await?;
@@ -153,22 +156,25 @@ async fn list(access: &AccessibilityConnection, cmd: &Command) -> Result<Value> 
         .map(|(pid, app)| async move {
             timeout(Duration::from_millis(450), async {
                 let proxy = app.as_accessible_proxy(bus).await.ok()?;
-                if matches!(cmd, Command::Apps {}) {
+                if matches!(cmd, Listing::Apps) {
                     let name: String = proxy.name().await.ok()?.chars().take(100).collect();
-                    return Some(vec![json!({"pid":pid, "name":name})]);
+                    return Some(vec![Entry::App { pid, name }]);
                 }
                 let mut windows = Vec::new();
                 for child in proxy.get_children().await.ok()?.into_iter().take(64) {
-                    if matches!(cmd, Command::Snapshot {}) && child.name() == app.name() {
+                    if matches!(cmd, Listing::Snapshot) && child.name() == app.name() {
                         let window = child.as_accessible_proxy(bus).await.ok()?;
                         let states = window.get_state().await.ok()?;
-                        windows.push(json!({"pid":pid,"active":states.contains(State::Active)}));
+                        windows.push(Entry::Activity {
+                            pid,
+                            active: states.contains(State::Active),
+                        });
                         continue;
                     }
                     if child.name() == app.name()
                         && let Ok((node, _)) = inspect(bus, child, false).await
                     {
-                        windows.push(node.summary(pid, titles));
+                        windows.push(Entry::Window(Box::new(node.summary(pid, titles))));
                     }
                 }
                 Some(windows)
@@ -183,19 +189,27 @@ async fn list(access: &AccessibilityConnection, cmd: &Command) -> Result<Value> 
         .await;
     let skipped = total - results.len();
     let items = results.into_iter().flatten().collect::<Vec<_>>();
-    if matches!(cmd, Command::Snapshot {}) {
+    if matches!(cmd, Listing::Snapshot) {
         let mut active = items
             .iter()
-            .filter(|w| w["active"] == true)
-            .filter_map(|w| w["pid"].as_u64())
+            .filter_map(|w| match w {
+                Entry::Activity { pid, active: true } => Some(*pid),
+                _ => None,
+            })
             .collect::<Vec<_>>();
         active.sort_unstable();
         active.dedup();
-        return Ok(
-            json!({"apps":total,"windows":items.len(),"active_pids":active,"skipped_apps":skipped}),
-        );
+        return Ok(Inventory::Snapshot {
+            apps: total,
+            windows: items.len(),
+            active_pids: active,
+            skipped_apps: skipped,
+        });
     }
-    Ok(json!({"items":items, "skipped_apps":skipped}))
+    Ok(Inventory::List {
+        items,
+        skipped_apps: skipped,
+    })
 }
 
 fn parse_id(id: &str) -> Result<(u32, ObjectPath<'_>)> {
@@ -233,9 +247,14 @@ async fn describe(
     detailed: bool,
     compact: bool,
     bounds: bool,
-) -> Result<Value> {
+) -> Result<Element> {
     let mut out = if compact {
-        json!({"id":node.id(pid),"role":node.role.name(),"name":node.name.chars().take(120).collect::<String>()})
+        Element {
+            id: node.id(pid),
+            role: node.role.name(),
+            name: Some(node.name.chars().take(120).collect()),
+            ..Default::default()
+        }
     } else {
         node.summary(pid, true)
     };
@@ -254,7 +273,7 @@ async fn describe(
         return Ok(out);
     };
     if bounds {
-        window_bounds(&interfaces, &mut out).await;
+        out.window_rect = window_bounds(&interfaces).await;
     }
     if compact {
         return Ok(out);
@@ -267,7 +286,7 @@ async fn describe(
         readable.push("value");
     }
     if !readable.is_empty() {
-        out["readable"] = json!(readable);
+        out.readable = Some(readable);
     }
     let anonymous = node.name.trim().is_empty();
     let mut action_hint = None;
@@ -280,17 +299,17 @@ async fn describe(
                 .find(|a| !a.description.trim().is_empty())
                 .map(|a| a.description.clone());
         }
-        out["actions"] = json!(
+        out.actions = Some(
             names
                 .into_iter()
                 .map(|a| a.name)
                 .take(16)
-                .collect::<Vec<_>>()
+                .collect::<Vec<_>>(),
         );
     }
     if anonymous
         && (detailed
-            || out.get("actions").is_some()
+            || out.actions.is_some()
             || matches!(node.role, Role::Button | Role::ToggleButton | Role::Image))
     {
         let desc = proxy
@@ -311,12 +330,12 @@ async fn describe(
         if let Some((source, label)) = hint
             && !label.trim().is_empty()
         {
-            out["hint"] = json!(label.trim().chars().take(96).collect::<String>());
-            out["hint_source"] = json!(source);
+            out.hint = Some(label.trim().chars().take(96).collect::<String>());
+            out.hint_source = Some(source);
         }
     }
     if node.states.contains(State::Editable) && interfaces.editable_text().await.is_ok() {
-        out["editable"] = json!(true);
+        out.editable = Some(true);
     }
     if detailed {
         let (count, names, ()) = tokio::join!(
@@ -324,15 +343,15 @@ async fn describe(
             proxy.get_interfaces(),
             detail(&interfaces, &mut out)
         );
-        out["children"] = json!(count.ok().filter(|n| *n >= 0));
-        out["interfaces"] = json!(names.map_err(|_| "interfaces_unavailable")?);
+        out.children = Some(count.ok().filter(|n| *n >= 0));
+        out.interfaces = Some(names.map_err(|_| "interfaces_unavailable")?);
     }
     Ok(out)
 }
 
-async fn find(access: &AccessibilityConnection, cmd: Command) -> Result<Value> {
+async fn find(access: &AccessibilityConnection, cmd: Find) -> Result<Tree> {
     let mut pinned = None;
-    let Command::Find {
+    let Find {
         timeout_ms: Some(ms),
         ..
     } = cmd
@@ -346,10 +365,10 @@ async fn find(access: &AccessibilityConnection, cmd: Command) -> Result<Value> {
         let mut delay = 50;
         loop {
             let result = find_once(access, &cmd, &mut pinned, false).await?;
-            if result["items"][0].is_object() {
+            if !result.items.is_empty() {
                 return Ok(result);
             }
-            if result["truncated"] == true {
+            if result.truncated {
                 return Err("search_truncated");
             }
             tokio::time::sleep(Duration::from_millis(delay)).await;
@@ -362,21 +381,21 @@ async fn find(access: &AccessibilityConnection, cmd: Command) -> Result<Value> {
 
 pub(crate) async fn find_once(
     access: &AccessibilityConnection,
-    cmd: &Command,
+    cmd: &Find,
     pinned: &mut Option<VecDeque<Object>>,
     tree: bool,
-) -> Result<Value> {
+) -> Result<Tree> {
     walk(access, cmd, pinned, tree, false).await
 }
 
 pub(crate) async fn walk(
     access: &AccessibilityConnection,
-    cmd: &Command,
+    cmd: &Find,
     pinned: &mut Option<VecDeque<Object>>,
     tree: bool,
     brief: bool,
-) -> Result<Value> {
-    let Command::Find {
+) -> Result<Tree> {
+    let Find {
         pid,
         name,
         role,
@@ -388,10 +407,7 @@ pub(crate) async fn walk(
         compact,
         all,
         ..
-    } = cmd
-    else {
-        return Err("invalid_command");
-    };
+    } = cmd;
     let pid = *pid;
     if *exact && name.is_none() {
         return Err("missing_name");
@@ -489,10 +505,10 @@ pub(crate) async fn walk(
         .map(|(node, parent)| async move {
             let mut row = describe(bus, &node, pid, false, *compact, *bounds).await?;
             if brief && node.role == Role::Table {
-                row["folded"] = json!(true);
+                row.folded = Some(true);
             }
             if tree {
-                row["parent"] = json!(parent);
+                row.parent = Some(parent);
             }
             Ok::<_, &'static str>(row)
         })
@@ -506,13 +522,15 @@ pub(crate) async fn walk(
             Err(_) => skipped += 1,
         }
     }
-    Ok(
-        json!({"items":rows, "visited":seen.len(), "skipped":skipped,
-              "truncated":truncated || !queue.is_empty()}),
-    )
+    Ok(Tree {
+        items: rows,
+        visited: seen.len(),
+        skipped,
+        truncated: truncated || !queue.is_empty(),
+    })
 }
 
-async fn read_content(interfaces: &Proxies<'_>, offset: i32, limit: i32) -> Result<Value> {
+async fn read_content(interfaces: &Proxies<'_>, offset: i32, limit: i32) -> Result<Content> {
     if !(1..=4096).contains(&limit) {
         return Err("invalid_limit");
     }
@@ -558,20 +576,23 @@ async fn read_content(interfaces: &Proxies<'_>, offset: i32, limit: i32) -> Resu
         Ok(Some((number, min.ok(), max.ok(), step.ok())))
     };
     let (text, value) = tokio::join!(read_text, read_value);
-    let mut out = json!({});
-    if let Some((page, count, truncated)) = text? {
-        out = json!({"text":page,"offset":offset,"characters":count,"truncated":truncated});
-    }
-    if let Some((number, min, max, step)) = value? {
-        out["value"] = json!(number);
-        out["min"] = json!(min);
-        out["max"] = json!(max);
-        out["step"] = json!(step);
-    }
-    Ok(out)
+    Ok(Content {
+        text: text?.map(|(text, characters, truncated)| TextPage {
+            text,
+            characters,
+            offset,
+            truncated,
+        }),
+        number: value?.map(|(value, min, max, step)| NumericValue {
+            value,
+            min,
+            max,
+            step,
+        }),
+    })
 }
 
-async fn window_bounds(proxies: &Proxies<'_>, out: &mut Value) {
+async fn window_bounds(proxies: &Proxies<'_>) -> Option<[i32; 4]> {
     if let Ok(component) = proxies.component().await
         && let Ok((x, y, w, h)) = component.get_extents(CoordType::Window).await
         && w > 0
@@ -579,20 +600,21 @@ async fn window_bounds(proxies: &Proxies<'_>, out: &mut Value) {
         && x != i32::MIN
         && y != i32::MIN
     {
-        out["window_rect"] = json!([x, y, w, h]);
+        return Some([x, y, w, h]);
     }
+    None
 }
 
-async fn detail(proxies: &Proxies<'_>, out: &mut Value) {
-    window_bounds(proxies, out).await;
+async fn detail(proxies: &Proxies<'_>, out: &mut Element) {
+    out.window_rect = window_bounds(proxies).await;
     if let Ok(text) = proxies.text().await {
         let (caret, selections) = tokio::join!(text.caret_offset(), text.get_n_selections());
-        out["caret"] = json!(caret.ok().filter(|n| *n >= 0));
-        out["selections"] = json!(selections.ok().filter(|n| *n >= 0));
+        out.caret = Some(caret.ok().filter(|n| *n >= 0));
+        out.selections = Some(selections.ok().filter(|n| *n >= 0));
     }
 }
 
-enum Condition {
+pub enum Condition {
     Text(String),
     Value(f64),
     State(String),
@@ -645,7 +667,7 @@ async fn wait_for(
     id: &str,
     condition: Condition,
     ms: u64,
-) -> Result<Value> {
+) -> Result<Match> {
     if !(1..=4000).contains(&ms) {
         return Err("invalid_timeout");
     }
@@ -655,7 +677,10 @@ async fn wait_for(
         let mut delay = 50;
         loop {
             if condition.observed(access.connection(), &node).await? {
-                return Ok(json!({"matched":true}));
+                return Ok(Match {
+                    matched: true,
+                    ..Default::default()
+                });
             }
             tokio::time::sleep(Duration::from_millis(delay)).await;
             delay = (delay * 2).min(250);
@@ -671,7 +696,7 @@ async fn wait_for(
     .map_err(|_| "condition_timeout")?
 }
 
-async fn cell(access: &AccessibilityConnection, id: &str, row: i32, column: i32) -> Result<Value> {
+async fn cell(access: &AccessibilityConnection, id: &str, row: i32, column: i32) -> Result<Cell> {
     let node = resolve(access, id).await?;
     let bus = access.connection();
     let proxy = node
@@ -700,7 +725,13 @@ async fn cell(access: &AccessibilityConnection, id: &str, row: i32, column: i32)
         .await
         .map_err(|_| "cell_unavailable")?;
     let item = describe(bus, &target, parse_id(id)?.0, false, false, false).await?;
-    Ok(json!({"rows":rows,"columns":columns,"row":row,"column":column,"item":item}))
+    Ok(Cell {
+        rows,
+        columns,
+        row,
+        column,
+        item,
+    })
 }
 
 pub async fn client_size(access: &AccessibilityConnection, pid: u32) -> Result<([i32; 2], Object)> {
@@ -729,10 +760,9 @@ pub async fn client_size(access: &AccessibilityConnection, pid: u32) -> Result<(
             if size.is_some() {
                 return Err("ambiguous_window");
             }
-            let mut out = json!({});
-            window_bounds(&window.proxies().await.map_err(|_| bad)?, &mut out).await;
-            let [_, _, w, h]: [i32; 4] =
-                serde_json::from_value(out["window_rect"].take()).map_err(|_| bad)?;
+            let [_, _, w, h] = window_bounds(&window.proxies().await.map_err(|_| bad)?)
+                .await
+                .ok_or(bad)?;
             size = Some(([w, h], child.clone()));
         }
     }
@@ -755,12 +785,11 @@ pub async fn element_rect(
         .as_accessible_proxy(bus)
         .await
         .map_err(|_| bad)?;
-    let mut out = json!({});
-    window_bounds(&proxy.proxies().await.map_err(|_| bad)?, &mut out).await;
+    let bounds = window_bounds(&proxy.proxies().await.map_err(|_| bad)?).await;
     let mut current = node.object.clone();
     for _ in 0..64 {
         if current == *root {
-            return serde_json::from_value(out["window_rect"].take()).map_err(|_| bad);
+            return bounds.ok_or(bad);
         }
         if current.name() != root.name() {
             break;
@@ -802,74 +831,50 @@ pub async fn screen_rect(access: &AccessibilityConnection, id: &str) -> Result<[
 async fn dialogs(access: &AccessibilityConnection, pid: u32) -> Result<Vec<String>> {
     let rows = list(
         access,
-        &Command::Windows {
+        &Listing::Windows {
             pid: Some(pid),
             titles: false,
         },
     )
     .await?;
-    if rows["skipped_apps"] != 0 {
+    let Inventory::List {
+        items,
+        skipped_apps: 0,
+    } = rows
+    else {
         return Err("incomplete_inventory");
-    }
-    Ok(rows["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|v| {
-            v["role"] == "dialog"
-                && v["states"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .any(|s| s == "active")
+    };
+    Ok(items
+        .into_iter()
+        .filter_map(|v| match v {
+            Entry::Window(w)
+                if w.role == "dialog"
+                    && w.states.as_ref().is_some_and(|s| s.contains(&"active")) =>
+            {
+                Some(w.id)
+            }
+            _ => None,
         })
-        .map(|v| v["id"].as_str().unwrap().to_owned())
         .collect())
 }
 
-pub async fn execute(access: &AccessibilityConnection, cmd: Command) -> Result<Value> {
-    if let Command::Wait {
-        id,
-        text,
-        value,
-        state,
-        timeout_ms,
-        ..
-    } = cmd
-    {
-        let condition = match (text, value, state) {
-            (Some(t), None, None) if t.chars().count() <= 4096 => Condition::Text(t),
-            (None, Some(v), None) if v.is_finite() => Condition::Value(v),
-            (None, None, Some(s)) if !s.is_empty() => Condition::State(s),
-            _ => return Err("invalid_condition"),
-        };
-        return wait_for(
-            access,
-            &id.ok_or("invalid_condition")?,
-            condition,
-            timeout_ms.unwrap_or(1500),
-        )
-        .await;
+impl AccessibilityBackend for DesktopBackend {
+    async fn inventory(&self, request: Listing) -> Result<Inventory> {
+        list(self.access().await?, &request).await
     }
-    let id = match &cmd {
-        Command::Apps {} | Command::Windows { .. } | Command::Snapshot {} => {
-            return list(access, &cmd).await;
-        }
-        Command::Find { .. } => return find(access, cmd).await,
-        Command::Cell { id, row, column } => return cell(access, id, *row, *column).await,
-        Command::Inspect { id }
-        | Command::Caret { id, .. }
-        | Command::SelectText { id, .. }
-        | Command::SetValue { id, .. }
-        | Command::Read { id, .. }
-        | Command::Act { id, .. }
-        | Command::Focus { id }
-        | Command::Text { id, .. } => id,
-        _ => return Err("invalid_command"),
-    };
-    let node = resolve(access, id).await?;
-    if matches!(cmd, Command::Inspect { .. }) {
-        return describe(
+    async fn search(&self, request: Find) -> Result<Tree> {
+        find(self.access().await?, request).await
+    }
+    async fn cell(&self, id: &str, row: i32, column: i32) -> Result<Cell> {
+        cell(self.access().await?, id, row, column).await
+    }
+    async fn wait_for(&self, id: &str, condition: Condition, ms: u64) -> Result<Match> {
+        wait_for(self.access().await?, id, condition, ms).await
+    }
+    async fn inspect(&self, id: &str) -> Result<Element> {
+        let access = self.access().await?;
+        let node = resolve(access, id).await?;
+        describe(
             access.connection(),
             &node,
             parse_id(id)?.0,
@@ -877,129 +882,142 @@ pub async fn execute(access: &AccessibilityConnection, cmd: Command) -> Result<V
             false,
             false,
         )
-        .await;
-    }
-    // GTK can expose interactive controls with only SENSITIVE. Qt also
-    // exposes ENABLED. Keep rejecting nodes that advertise neither.
-    if !matches!(cmd, Command::Read { .. })
-        && !node.states.contains(State::Enabled)
-        && !node.states.contains(State::Sensitive)
-    {
-        return Err("disabled");
-    }
-    let proxy = node
-        .object
-        .as_accessible_proxy(access.connection())
         .await
-        .map_err(|_| "stale_id")?;
-    let interfaces = proxy.proxies().await.map_err(|_| "stale_id")?;
-    let accepted = match cmd {
-        Command::Read { offset, limit, .. } => {
-            return read_content(&interfaces, offset.unwrap_or(0), limit.unwrap_or(512)).await;
+    }
+    async fn read(&self, id: &str, offset: i32, limit: i32) -> Result<Content> {
+        let access = self.access().await?;
+        let node = resolve(access, id).await?;
+        let proxy = node
+            .object
+            .as_accessible_proxy(access.connection())
+            .await
+            .map_err(|_| "stale_id")?;
+        read_content(
+            &proxy.proxies().await.map_err(|_| "stale_id")?,
+            offset,
+            limit,
+        )
+        .await
+    }
+    async fn edit(&self, id: &str, cmd: Edit) -> Result<EditReceipt> {
+        let access = self.access().await?;
+        let node = resolve(access, id).await?;
+        if !node.states.contains(State::Enabled) && !node.states.contains(State::Sensitive) {
+            return Err("disabled");
         }
-        Command::Caret { offset, .. } => {
-            let text = interfaces.text().await.map_err(|_| "not_readable")?;
-            let count = text
-                .character_count()
-                .await
-                .map_err(|_| "text_unavailable")?;
-            if !(0..=count).contains(&offset) {
-                return Err("invalid_offset");
-            }
-            text.set_caret_offset(offset).await
-        }
-        Command::SelectText { start, end, .. } => {
-            let text = interfaces.text().await.map_err(|_| "not_readable")?;
-            let (count, selections) =
-                tokio::try_join!(text.character_count(), text.get_n_selections())
+        let proxy = node
+            .object
+            .as_accessible_proxy(access.connection())
+            .await
+            .map_err(|_| "stale_id")?;
+        let interfaces = proxy.proxies().await.map_err(|_| "stale_id")?;
+        let accepted = match cmd {
+            Edit::Caret { offset, .. } => {
+                let text = interfaces.text().await.map_err(|_| "not_readable")?;
+                let count = text
+                    .character_count()
+                    .await
                     .map_err(|_| "text_unavailable")?;
-            if start < 0 || start >= end || end > count {
-                return Err("invalid_offset");
+                if !(0..=count).contains(&offset) {
+                    return Err("invalid_offset");
+                }
+                text.set_caret_offset(offset).await
             }
-            match selections {
-                0 => text.add_selection(start, end).await,
-                1 => text.set_selection(0, start, end).await,
-                _ => return Err("ambiguous_selection"),
+            Edit::SelectText { start, end, .. } => {
+                let text = interfaces.text().await.map_err(|_| "not_readable")?;
+                let (count, selections) =
+                    tokio::try_join!(text.character_count(), text.get_n_selections())
+                        .map_err(|_| "text_unavailable")?;
+                if start < 0 || start >= end || end > count {
+                    return Err("invalid_offset");
+                }
+                match selections {
+                    0 => text.add_selection(start, end).await,
+                    1 => text.set_selection(0, start, end).await,
+                    _ => return Err("ambiguous_selection"),
+                }
             }
-        }
-        Command::SetValue { value, .. } => {
-            if node.states.contains(State::ReadOnly) {
-                return Err("not_editable");
+            Edit::SetValue { value, .. } => {
+                if node.states.contains(State::ReadOnly) {
+                    return Err("not_editable");
+                }
+                let range = interfaces.value().await.map_err(|_| "value_unavailable")?;
+                let (min, max) = tokio::try_join!(range.minimum_value(), range.maximum_value())
+                    .map_err(|_| "value_unavailable")?;
+                if !value.is_finite() || !(min..=max).contains(&value) {
+                    return Err("invalid_value");
+                }
+                range
+                    .set_current_value(value)
+                    .await
+                    .map_err(|_| "outcome_unknown")?;
+                let actual = range
+                    .current_value()
+                    .await
+                    .ok()
+                    .filter(|v| v.is_finite())
+                    .ok_or("outcome_unknown")?;
+                return Ok(EditReceipt::Value {
+                    value: actual,
+                    matched: actual == value,
+                });
             }
-            let range = interfaces.value().await.map_err(|_| "value_unavailable")?;
-            let (min, max) = tokio::try_join!(range.minimum_value(), range.maximum_value())
-                .map_err(|_| "value_unavailable")?;
-            if !value.is_finite() || !(min..=max).contains(&value) {
-                return Err("invalid_value");
-            }
-            range
-                .set_current_value(value)
-                .await
-                .map_err(|_| "outcome_unknown")?;
-            let actual = range
-                .current_value()
-                .await
-                .ok()
-                .filter(|v| v.is_finite())
-                .ok_or("outcome_unknown")?;
-            return Ok(json!({"value":actual,"matched":actual==value}));
-        }
-        Command::Act {
-            action,
-            expect_dialog,
-            id,
-        } => {
-            let a = interfaces
-                .action()
-                .await
-                .map_err(|_| "unsupported_action")?;
-            let actions = a.get_actions().await.map_err(|_| "stale_id")?;
-            let mut matching = actions
-                .iter()
-                .enumerate()
-                .filter(|(_, item)| action.as_ref().is_none_or(|name| item.name == *name));
-            let (index, _) = matching.next().ok_or("unsupported_action")?;
-            if matching.next().is_some() {
-                return Err("ambiguous_action");
-            }
-            if expect_dialog {
-                let pid = parse_id(&id)?.0;
-                let before = dialogs(access, pid).await?;
-                let mut action = std::pin::pin!(a.do_action(index as i32));
-                let mut pending = true;
-                loop {
-                    tokio::select! {
-                        accepted=&mut action,if pending=>{
-                            if matches!(accepted,Ok(false)){return Err("action_rejected")}
-                            pending=false;
-                        }
-                        _=tokio::time::sleep(Duration::from_millis(80))=>{
-                            crate::input::check_unlocked().await?;
-                            if let Ok(rows)=dialogs(access,pid).await && let [new]=rows.as_slice() && !before.contains(new){
-                                return Ok(json!({"id":new,"verified":true}))
+            Edit::Act {
+                action,
+                expect_dialog,
+            } => {
+                let a = interfaces
+                    .action()
+                    .await
+                    .map_err(|_| "unsupported_action")?;
+                let actions = a.get_actions().await.map_err(|_| "stale_id")?;
+                let mut matching = actions
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, item)| action.as_ref().is_none_or(|name| item.name == *name));
+                let (index, _) = matching.next().ok_or("unsupported_action")?;
+                if matching.next().is_some() {
+                    return Err("ambiguous_action");
+                }
+                if expect_dialog {
+                    let pid = parse_id(id)?.0;
+                    let before = dialogs(access, pid).await?;
+                    let mut action = std::pin::pin!(a.do_action(index as i32));
+                    let mut pending = true;
+                    loop {
+                        tokio::select! {
+                            accepted=&mut action,if pending=>{
+                                if matches!(accepted,Ok(false)){return Err("action_rejected")}
+                                pending=false;
+                            }
+                            _=tokio::time::sleep(Duration::from_millis(80))=>{
+                                crate::input::check_unlocked().await?;
+                                if let Ok(rows)=dialogs(access,pid).await && let [new]=rows.as_slice() && !before.contains(new){
+                                    return Ok(EditReceipt::Dialog{id:new.clone(),verified:true})
+                                }
                             }
                         }
                     }
                 }
+                a.do_action(index as i32).await
             }
-            a.do_action(index as i32).await
+            Edit::Focus => {
+                let component = interfaces.component().await.map_err(|_| "not_focusable")?;
+                component.grab_focus().await
+            }
+            Edit::Text { value, .. } if node.states.contains(State::Editable) => {
+                let editor = interfaces
+                    .editable_text()
+                    .await
+                    .map_err(|_| "not_editable")?;
+                editor.set_text_contents(&value).await
+            }
+            _ => return Err("not_editable"),
+        };
+        match accepted {
+            Ok(true) => Ok(EditReceipt::Accepted { accepted: true }),
+            Ok(false) => Err("action_rejected"),
+            Err(_) => Err("outcome_unknown"),
         }
-        Command::Focus { .. } => {
-            let component = interfaces.component().await.map_err(|_| "not_focusable")?;
-            component.grab_focus().await
-        }
-        Command::Text { value, .. } if node.states.contains(State::Editable) => {
-            let editor = interfaces
-                .editable_text()
-                .await
-                .map_err(|_| "not_editable")?;
-            editor.set_text_contents(&value).await
-        }
-        _ => return Err("not_editable"),
-    };
-    match accepted {
-        Ok(true) => Ok(json!({"accepted":true})),
-        Ok(false) => Err("action_rejected"),
-        Err(_) => Err("outcome_unknown"),
     }
 }
