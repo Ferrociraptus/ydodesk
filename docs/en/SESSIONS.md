@@ -64,7 +64,13 @@ These waits default to 1500 ms and allow up to 10000. Appearance checks current 
 
 ## Draw and check the result
 
-`window_rect` is local. `element:ID` rejects zero screen origins and identical screen and local origins as ambiguous, even if correct. For `move`, `drag` and `mouse`, `--space client:SCALE,DX,DY` maps integer client points to logical desktop points by multiplying each axis by the same positive scale, adding the corresponding offset and rounding. For example, `client:0.996,0,28.1` maps (500, 0) to (498, 28). Verify this mapping independently and recalibrate after moving, resizing or changing scale. It does not constrain input to a window or determine canvas bounds.
+Run `ydodesk client-map` for the active window. It returns the compositor window ID, local AT-SPI `size`, desktop `offset` and per-axis `scale`. Pass local coordinates directly to `move`, `drag` or `mouse` with `--space client`. For example, `ydodesk move 50% 50% --space client` targets the client center. In batch use `{"cmd":"client-map"}` and `{"cmd":"move","dx":100,"dy":200,"space":"client"}`. Pin the intended window first. The client includes toolbars and panels.
+
+Each operation reads the active compositor window, looks up the active accessible top level by PID and rechecks the ID, PID and client rectangle. The client origin supplies the offset. Dividing logical client dimensions by accessible dimensions gives the two scale factors. Rounding can make them slightly different. Ambiguous targets, missing geometry and incompatible aspect ratios stop the operation. Keep the layout stable throughout a stroke. This uses metadata only. It needs KWin client geometry, a GNOME bridge with frame-to-client conversion or Sway IPC with window_rect.
+
+Run `python3 tests/sessions/portals.py kde target/release/ydodesk --approve-test-dialogs --client` in the [private lab](PORTAL_TESTS.md). With Qt at 125%, Krita reported 819×578 and KWin reported 1024×722 at (0, 46). Four brush strokes were checked in the saved document. The scale is set only for the test application. GNOME and Sway were not tested with Krita.
+
+`window_rect` is local. `element:ID` rejects zero screen origins and identical screen and local origins as ambiguous, even if correct. The optional manual override `--space client:SCALE,DX,DY` maps integer client points to logical desktop points by multiplying each axis by the same positive scale, adding the corresponding offset and rounding. For example, `client:0.996,0,28.1` maps (500, 0) to (498, 28). Verify this mapping independently and recalibrate after moving, resizing or changing scale. It does not constrain input to a window or determine canvas bounds.
 
 ```jsonl
 {"cmd":"input-session","devices":"pointer"}

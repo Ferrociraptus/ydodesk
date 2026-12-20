@@ -21,6 +21,8 @@ This comparison is based on upstream code and documentation. It compares techniq
 
 ## What changed in ydodesk
 
+`client-map` pairs [AT-SPI extents](https://gnome.pages.gitlab.gnome.org/at-spi2-core/libatspi/method.Component.get_extents.html) with the client rectangle from [KWin](https://github.com/KDE/kwin/blob/master/src/window.h), [Mutter](https://mutter.gnome.org/meta/class.Window.html) where conversion is available, or [Sway IPC](https://github.com/swaywm/sway/blob/master/sway/sway-ipc.7.scd). [Session examples](SESSIONS.md) cover automatic input and the isolated drawing test.
+
 1. **Wait for the target.** Following kwin-mcp, `find PID --timeout-ms 1500` observes an existing application for a new element. The root must remain the same. Each attempt has the normal traversal limits. Check for multiple matches, skipped nodes and truncation. A new dialog can be a sibling of the old window, so search the application in that case.
 2. **Read less.** Inspired by linux-desktop-mcp, `cell TABLE_ID 99 2` uses [AT-SPI Table](https://gnome.pages.gitlab.gnome.org/at-spi2-core/libatspi/method.Table.get_accessible_at.html) to resolve row 100, column 3 directly. `find --compact` omits extra interface lookups. Add `--bounds` to fetch available rectangles for several controls at once. Full IDs still work across CLI calls.
 3. **Separate discovery, consent and effect.** Like wayland-mcp's diagnostics, `status` checks portal versions without opening an input session. Borrowing the separation of input and window control from wdotool, `input-session both` lets a controlled client negotiate before it focuses a target. Verify the effect in the application via AT-SPI.
