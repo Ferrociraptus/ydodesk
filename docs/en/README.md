@@ -4,6 +4,12 @@
 
 ## First session
 
+Download the [DEB or RPM](https://github.com/Ferrociraptus/ydodesk/releases/latest) for x86-64 or build from source below. Follow [Getting started](../../README.md#getting-started) for package commands. To teach your agent when to use the installed CLI, run the following command in your project. Add `-g` for a user-wide installation. The installer uses Node.js. The skill loads `ydodesk --skill` on demand and grants no desktop permissions.
+
+```sh
+npx skills add Ferrociraptus/ydodesk --skill ydodesk
+```
+
 For CI artifacts, package installation and checksums see [Linux packages](PORTABILITY.md#packages).
 
 For several actions in one application, start with `ydodesk --skill=js`. See [execution modes](SESSIONS.md) and [benchmark methodology](BENCHMARK.md).
