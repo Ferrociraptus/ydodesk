@@ -22,6 +22,13 @@ pub fn skill(topic: &str) -> Result<&'static str> {
 #[derive(Debug, clap::Args, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Ui {
+    /// Skip table contents and keep a reference to the table.
+    #[arg(long)]
+    #[serde(default)]
+    brief: bool,
+    /// Restrict rows to a role, e.g. button.
+    #[arg(long)]
+    role: Option<String>,
     #[arg(long)]
     pub pid: Option<u32>,
     #[arg(long)]
@@ -204,13 +211,13 @@ impl Desktop {
             .map(|id| cache.alias(id))
             .transpose()?;
         let key = format!(
-            "{pid}:{wid:?}:{:?}:{}:{}:{:?}",
-            q.within, q.bounds, q.all, q.limit
+            "{pid}:{wid:?}:{:?}:{}:{}:{:?}:{}:{:?}",
+            q.within, q.bounds, q.all, q.limit, q.brief, q.role
         );
         let cmd = Command::Find {
             pid,
             name: None,
-            role: None,
+            role: q.role,
             state: (!q.all).then(|| "showing".into()),
             all: false,
             within: q.within,
@@ -221,7 +228,7 @@ impl Desktop {
             limit: Some(q.limit.unwrap_or(64)),
         };
         let mut tree =
-            accessibility::find_once(self.access().await?, &cmd, &mut None, true).await?;
+            accessibility::walk(self.access().await?, &cmd, &mut None, true, q.brief).await?;
         let mut rows = BTreeMap::new();
         let mut items = Vec::new();
         for row in tree["items"].as_array_mut().ok_or("invalid_reply")? {
@@ -229,7 +236,15 @@ impl Desktop {
             let parent = cache.alias(row["parent"].as_str().unwrap_or_default())?;
             let mut item = json!([id, parent, row["role"], row["name"]]);
             let mut details = json!({});
-            for field in ["actions", "window_rect", "editable", "readable"] {
+            for field in [
+                "actions",
+                "window_rect",
+                "editable",
+                "readable",
+                "hint",
+                "hint_source",
+                "folded",
+            ] {
                 if !row[field].is_null() {
                     details[field] = row[field].take();
                 }

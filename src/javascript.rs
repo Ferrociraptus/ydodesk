@@ -217,7 +217,10 @@ impl Desktop {
         let arg = || args.first().and_then(Value::as_str).ok_or(bad);
         let locator = method == "getByRole";
         let mut req = match method {
-            "ui" => options(args.first(), &["within", "limit", "all", "bounds", "diff"])?,
+            "ui" => options(
+                args.first(),
+                &["within", "limit", "all", "bounds", "diff", "brief", "role"],
+            )?,
             "find" => options(
                 args.first(),
                 &[

@@ -68,6 +68,15 @@ impl Node {
 }
 
 async fn inspect(bus: &Connection, object: Object, descend: bool) -> Result<(Node, Vec<Object>)> {
+    inspect_tree(bus, object, descend, false).await
+}
+
+async fn inspect_tree(
+    bus: &Connection,
+    object: Object,
+    descend: bool,
+    brief: bool,
+) -> Result<(Node, Vec<Object>)> {
     let a = object
         .as_accessible_proxy(bus)
         .await
@@ -77,7 +86,7 @@ async fn inspect(bus: &Connection, object: Object, descend: bool) -> Result<(Nod
         return Err("unavailable_element");
     }
     let (name, children) = tokio::join!(a.name(), async {
-        if descend {
+        if descend && !(brief && role == Role::Table) {
             a.get_children().await
         } else {
             Ok(Vec::new())
@@ -260,9 +269,17 @@ async fn describe(
     if !readable.is_empty() {
         out["readable"] = json!(readable);
     }
+    let anonymous = node.name.trim().is_empty();
+    let mut action_hint = None;
     if let Ok(action) = interfaces.action().await
         && let Ok(names) = action.get_actions().await
     {
+        if anonymous {
+            action_hint = names
+                .iter()
+                .find(|a| !a.description.trim().is_empty())
+                .map(|a| a.description.clone());
+        }
         out["actions"] = json!(
             names
                 .into_iter()
@@ -270,6 +287,33 @@ async fn describe(
                 .take(16)
                 .collect::<Vec<_>>()
         );
+    }
+    if anonymous
+        && (detailed
+            || out.get("actions").is_some()
+            || matches!(node.role, Role::Button | Role::ToggleButton | Role::Image))
+    {
+        let desc = proxy
+            .description()
+            .await
+            .ok()
+            .filter(|s| !s.trim().is_empty());
+        let hint = desc
+            .map(|s| ("description", s))
+            .or_else(|| action_hint.map(|s| ("action", s)));
+        let hint = if hint.is_none()
+            && let Ok(image) = interfaces.image().await
+        {
+            image.image_description().await.ok().map(|s| ("image", s))
+        } else {
+            hint
+        };
+        if let Some((source, label)) = hint
+            && !label.trim().is_empty()
+        {
+            out["hint"] = json!(label.trim().chars().take(96).collect::<String>());
+            out["hint_source"] = json!(source);
+        }
     }
     if node.states.contains(State::Editable) && interfaces.editable_text().await.is_ok() {
         out["editable"] = json!(true);
@@ -321,6 +365,16 @@ pub(crate) async fn find_once(
     cmd: &Command,
     pinned: &mut Option<VecDeque<Object>>,
     tree: bool,
+) -> Result<Value> {
+    walk(access, cmd, pinned, tree, false).await
+}
+
+pub(crate) async fn walk(
+    access: &AccessibilityConnection,
+    cmd: &Command,
+    pinned: &mut Option<VecDeque<Object>>,
+    tree: bool,
+    brief: bool,
 ) -> Result<Value> {
     let Command::Find {
         pid,
@@ -380,7 +434,12 @@ pub(crate) async fn find_once(
             .filter(|x| seen.insert(x.clone()))
             .collect();
         let mut nodes = stream::iter(batch)
-            .map(|o| timeout(Duration::from_millis(450), inspect(bus, o, true)))
+            .map(|o| {
+                timeout(
+                    Duration::from_millis(450),
+                    inspect_tree(bus, o, true, brief),
+                )
+            })
             .buffered(FANOUT);
         while let Some(result) = nodes.next().await {
             let Ok(Ok((node, children))) = result else {
@@ -393,6 +452,9 @@ pub(crate) async fn find_once(
                     || !node.name.is_empty()
                     || !matches!(node.role, Role::Filler | Role::Panel | Role::Unknown));
             let parent = parents.get(&node.object).cloned().unwrap_or_default();
+            if brief && node.role == Role::Table {
+                truncated = true;
+            }
             for child in children {
                 if queue.len() >= BUDGET {
                     truncated = true;
@@ -426,6 +488,9 @@ pub(crate) async fn find_once(
     let items = stream::iter(items)
         .map(|(node, parent)| async move {
             let mut row = describe(bus, &node, pid, false, *compact, *bounds).await?;
+            if brief && node.role == Role::Table {
+                row["folded"] = json!(true);
+            }
             if tree {
                 row["parent"] = json!(parent);
             }

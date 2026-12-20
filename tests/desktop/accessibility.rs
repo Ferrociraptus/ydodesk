@@ -27,6 +27,11 @@ struct Widget(Role, &'static str, Vec<&'static str>);
 #[zbus::interface(name = "org.a11y.atspi.Accessible")]
 impl Widget {
     #[zbus(property)]
+    fn description(&self) -> &str {
+        assert_ne!(self.0, Role::PasswordText);
+        "Save a copy"
+    }
+    #[zbus(property)]
     fn child_count(&self) -> i32 {
         self.2.len() as i32
     }
@@ -472,6 +477,55 @@ async fn fixture(bus: &Bus) -> (Connection, Recorder) {
     s.at("/editor", Editor(log.clone())).await.unwrap();
     s.at("/editor", Focus(log.clone())).await.unwrap();
     (conn, log)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn folded_palette_and_icon_hints() {
+    let bus = Bus::new();
+    let (conn, _) = fixture(&bus).await;
+    let s = conn.object_server();
+    s.remove::<Widget, _>("/button").await.unwrap();
+    s.at("/button", Widget(Role::Button, "", vec![]))
+        .await
+        .unwrap();
+    s.remove::<Widget, _>("/label").await.unwrap();
+    let mut cells = Vec::new();
+    for i in 0..96 {
+        let path: &'static str = Box::leak(format!("/tile{i}").into_boxed_str());
+        s.at(path, Widget(Role::TableCell, "Swatch", vec![]))
+            .await
+            .unwrap();
+        cells.push(path);
+    }
+    s.at("/label", Widget(Role::Table, "Grid", cells))
+        .await
+        .unwrap();
+    let pid = std::process::id().to_string();
+    let ui = |extra: &[&str]| {
+        bus.run(&[&["ui", "--all", "--limit", "200", "--pid", &pid][..], extra].concat())
+    };
+    let full = ui(&[]);
+    let brief = ui(&["--brief"]);
+    assert_eq!(brief["partial"], true);
+    assert!(
+        brief["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r[4]["folded"] == true)
+    );
+    assert!(full.to_string().len() > 5 * brief.to_string().len());
+    let buttons = ui(&["--brief", "--role", "button"]);
+    let row = &buttons["items"][0];
+    assert_eq!(row[3], "");
+    assert_eq!(row[4]["hint"], "Save a copy");
+    assert_eq!(row[4]["hint_source"], "description");
+    println!(
+        "palette bytes full={} brief={} buttons={}",
+        full.to_string().len(),
+        brief.to_string().len(),
+        buttons.to_string().len()
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
