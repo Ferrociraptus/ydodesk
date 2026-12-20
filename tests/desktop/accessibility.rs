@@ -46,6 +46,7 @@ impl Widget {
     fn get_state(&self) -> StateSet {
         match self.0 {
             Role::Panel => StateSet::new(State::Enabled | State::Showing | State::Visible),
+            Role::Entry if self.1 == "Hidden" => StateSet::new(State::Enabled | State::Editable),
             Role::Entry => StateSet::new(State::Enabled | State::Focused | State::Editable),
             Role::Window | Role::Dialog => StateSet::new(State::Enabled | State::Active),
             Role::Alert if self.1 == "Warning" => StateSet::new(State::Active),
@@ -559,6 +560,34 @@ async fn fixture(bus: &Bus) -> (Connection, Recorder) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn editor_search_visits_content_before_menu_fields() {
+    let bus = Bus::new();
+    let (conn, _) = fixture(&bus).await;
+    let server = conn.object_server();
+    server.remove::<Widget, _>("/window").await.unwrap();
+    for (path, role, name, children) in [
+        ("/window", Role::Window, "Document", vec!["/menu", "/pane"]),
+        ("/menu", Role::MenuBar, "Menu", vec!["/filter"]),
+        ("/filter", Role::Entry, "Filter", vec![]),
+        ("/pane", Role::Panel, "Pane", vec!["/editor"]),
+    ] {
+        server.at(path, Widget(role, name, children)).await.unwrap();
+    }
+    let pid = std::process::id().to_string();
+    let result = bus.run(&[
+        "ui",
+        "--pid",
+        &pid,
+        "--all",
+        "--editable",
+        "--fields",
+        "name",
+    ]);
+    assert_eq!(result["items"][0]["name"], "Message", "{result}");
+    assert_eq!(result["items"][1]["name"], "Filter");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn folded_palette_and_icon_hints() {
     let bus = Bus::new();
     let (conn, _) = fixture(&bus).await;
@@ -999,6 +1028,17 @@ async fn targeted_text_and_numeric_controls() {
     };
     let (entry, slider) = (id("entry"), id("slider"));
     let server = conn.object_server();
+    server.remove::<Widget, _>("/label").await.unwrap();
+    server
+        .at("/label", Widget(Role::Entry, "Hidden", vec![]))
+        .await
+        .unwrap();
+    let hidden = bus.run(&["find", &pid, "--name", "Hidden"]);
+    let hidden = hidden["items"][0]["id"].as_str().unwrap();
+    assert_eq!(
+        bus.run(&["text", hidden, "ignored"])["error"],
+        "element_not_showing"
+    );
     server.remove::<Widget, _>("/label").await.unwrap();
     server
         .at("/label", Widget(Role::Slider, "Channel", vec![]))

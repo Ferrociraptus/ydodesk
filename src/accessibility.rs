@@ -457,7 +457,14 @@ pub(crate) async fn walk(
     let mut folded = false;
     let mut traversal = false;
     let mut limited = false;
-    while !queue.is_empty() && seen.len() < BUDGET {
+    // Large menus can consume the whole traversal budget before the document pane.
+    let prefer_content = ui.is_some_and(|q| q.focused || q.editable)
+        || required.contains(&atspi::Interface::EditableText);
+    let mut menus = VecDeque::new();
+    while (!queue.is_empty() || !menus.is_empty()) && seen.len() < BUDGET {
+        if queue.is_empty() {
+            std::mem::swap(&mut queue, &mut menus);
+        }
         let count = queue.len().min(FANOUT).min(BUDGET - seen.len());
         let batch: Vec<_> = queue
             .drain(..count)
@@ -569,8 +576,13 @@ pub(crate) async fn walk(
             if brief && node.role == Role::Table {
                 folded = true;
             }
+            let pending = if prefer_content && matches!(node.role, Role::MenuBar | Role::Menu) {
+                &mut menus
+            } else {
+                &mut queue
+            };
             for child in children {
-                if queue.len() >= BUDGET {
+                if pending.len() >= BUDGET {
                     traversal = true;
                     break;
                 }
@@ -584,7 +596,7 @@ pub(crate) async fn walk(
                             }
                         });
                     }
-                    queue.push_back(child);
+                    pending.push_back(child);
                 }
             }
             if include {
@@ -623,7 +635,7 @@ pub(crate) async fn walk(
             Err(_) => skipped += 1,
         }
     }
-    traversal |= !limited && !queue.is_empty();
+    traversal |= !limited && (!queue.is_empty() || !menus.is_empty());
     let partial_reasons = [
         (folded, "folded"),
         (traversal, "traversal"),
@@ -1390,6 +1402,9 @@ impl AccessibilityBackend for DesktopBackend {
                 component.grab_focus().await
             }
             Edit::Text { value, .. } if node.states.contains(State::Editable) => {
+                if !node.states.intersects(State::Showing | State::Focused) {
+                    return Err("element_not_showing");
+                }
                 let editor = interfaces
                     .editable_text()
                     .await
