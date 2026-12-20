@@ -23,6 +23,8 @@ Use `fill` to replace text and check related state. Bind a confirmed window with
 
 ### Query the interface from JavaScript
 
+For one action, use the direct command. For repeated decisions, [register a named script](docs/en/SESSIONS.md#repeated-workflows-and-recovery) in batch or MCP. Send the source once and pass fresh JSON through `args`. Keep the same PID and write mode. Interactive sessions retain references after stale or unreadable element errors. Recheck effects before continuing.
+
 Use one `js` request for related actions in a single process. `desktop.window()` reports the active window. For authorized keyboard or pointer work, verify its identity and call `desktop.bind()` first. Use `desktop.applyAndVerify(buttonId, probe)` for settings that must persist after closing a dialog. See [the full API](docs/en/SESSIONS.md#guarded-input-and-dialogs). With `--stats`, each reply has a separate stderr record with per-request costs under `delta`.
 
 Run `ydodesk --skill=js` for the synchronous API. For example, `ydodesk js --pid 1234 'desktop.getByRole("entry",{name:"Search"}).read().text'` reads a unique field through AT-SPI. Substitute the actual PID and accessible name. The isolated Rust/Boa worker returns the last expression and a call count. Review scripts before granting `--write`. In batch and MCP, changes require both `--control` and `"write":true`. See [limits and element screenshots](docs/en/SESSIONS.md).

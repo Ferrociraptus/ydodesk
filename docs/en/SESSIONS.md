@@ -45,6 +45,21 @@ ydodesk js --pid 123 'const q=desktop.getByRole("entry",{name:"Search"}); q.wait
 
 A script runs locally. Reacquire locators after a UI rebuild. Use a single command for a single action, `observe` for several readings, and `transaction` for a checked sequence crossing windows. JS can inspect the active window and send guarded input to a bound window. Read `ydodesk schema values`, `schema gesture` or `schema strokes` for exact JSON keys and selected examples. The batch and MCP equivalent is `{"cmd":"schema","operation":"values"}`. Schema discovery works offline. Commands exclusive to local startup are outside the JSON schema.
 
+## Repeated workflows and recovery
+
+Prefer a direct command for one known action. For repeated decisions, register a script in one batch or MCP session. Replace example IDs with current references. The first request stores the source and executes it. Later requests omit source. Supply fresh JSON data in args, never concatenate untrusted input into code.
+
+```jsonl
+{"cmd":"js","name":"equal","pid":123,"source":"desktop.element(args.id).read().text===args.want","args":{"id":"@3","want":"ok"}}
+{"cmd":"js","name":"equal","pid":123,"args":{"id":"@7","want":"ready"}}
+```
+
+Each run starts a new isolated worker. Only the source and scope survive in process memory. A name uses 1–32 ASCII letters, digits, underscores or hyphens. Up to 16 immutable names are available per process. Always supply the same positive pid and write mode. A different scope gives js_scope_mismatch. A duplicate definition gives js_name_taken, and a missing name gives js_name_unknown. A failed execution may leave the name registered. Verify effects before deciding how to continue. The args object defaults to {} and accepts up to 8192 serialized bytes. Direct CLI supports `ydodesk js --args '{"n":21}' 'args.n * 2'`. A new CLI process has no existing names.
+
+If the focused editor changes its accessible name during fill, the mandatory exact readback can return refreshed_id for the same owner, object path and role. This requires a showing, focused and editable text or entry control before and after the edit. Discard the old ID. After saving, check the file independently. No automatic write retry occurs.
+
+In batch --interactive, stale_id and not_readable keep the session alive even in a write script. Check continuing, hint and retry_safe. Refresh UI references or inspect interfaces before new work. Script exceptions and argument or call-limit errors can also leave the session open. Earlier changes remain. An uncertain outcome still blocks changes pending explicit review. Plain batch stops on errors.
+
 ## Guarded input and dialogs
 
 Use the following as separate examples. Replace the active PID, labels and references with observed values. `ui --names Apply,Cancel` matches up to 32 exact names before the limit (512 bytes each). For large trees use brief, within and fields, then snapshot-diff for the same query. Refresh IDs after layout changes.

@@ -1,6 +1,6 @@
 # ydodesk quick start
 
-For multiple related actions in one application **write one synchronous script**. See `ydodesk --skill=js`.
+Use a direct command for one action. For related decisions in one application use one synchronous script. Register repeated logic once with name and pass new args. See `ydodesk --skill=js`.
 
 ```sh
 ydodesk js 'desktop.ui({regions:true})'
