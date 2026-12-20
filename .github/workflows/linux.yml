@@ -1,0 +1,97 @@
+name: Linux
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Rust and isolated desktop tests
+    runs-on: ubuntu-24.04
+    container: registry.fedoraproject.org/fedora:44
+    timeout-minutes: 60
+    steps:
+      - name: Install build and virtual desktop dependencies
+        run: |
+          dnf -y --setopt=install_weak_deps=False install git gcc gcc-c++ make pkgconf-pkg-config shadow-utils util-linux libcap \
+            at-spi2-core dbus-daemon dbus-broker glib2 systemd kwin kcalc qt6-qtwayland \
+            mesa-dri-drivers xorg-x11-server-Xvfb xkbcomp dejavu-sans-fonts diffutils
+          # Fedora requests realtime scheduling. The disposable container has no SYS_NICE.
+          if getcap /usr/bin/kwin_wayland | grep -q cap_sys_nice; then
+            setcap -r /usr/bin/kwin_wayland
+          fi
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Prepare an unprivileged test user
+        run: |
+          mkdir -p /run/dbus
+          dbus-uuidgen --ensure=/etc/machine-id
+          dbus-daemon --system --fork --nopidfile
+          useradd --create-home tester
+          install -d -o tester -g tester /home/tester/project
+          cp -a . /home/tester/project/
+          chown -R tester:tester /home/tester/project
+      - name: Run checks with the project toolchain
+        shell: bash
+        run: |
+          runuser -u tester -- env HOME=/home/tester bash -euo pipefail <<'CHECKS'
+          cd /home/tester/project
+          curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+          source "$HOME/.cargo/env"
+          rustup show active-toolchain
+          rustup component add llvm-tools-preview
+          cargo install cargo-llvm-cov --version 0.9.4 --locked
+          cargo fmt --all -- --check
+          cargo clippy --locked --all-targets -- -D warnings
+          export YDODESK_TEST_KWIN=1
+          export YDODESK_TEST_XVFB=/usr/bin/Xvfb
+          test -x "$YDODESK_TEST_XVFB"
+          cargo test --locked
+          cargo coverage
+          cargo build --release --locked
+          target/release/ydodesk --help
+          target/release/ydodesk --skill | cmp - SKILL.md
+          CHECKS
+
+  packages:
+    name: Build and verify DEB and RPM
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends rpm rpm2cpio cpio musl-tools jq
+          rustup target add x86_64-unknown-linux-musl
+      - name: Build and compare both payloads
+        run: make -f packaging/Makefile
+      - name: Smoke test installed packages without network access
+        run: |
+          docker pull debian:trixie-slim
+          docker pull registry.fedoraproject.org/fedora:44
+          docker run --rm --network none -v "$PWD/target/packages:/packages:ro" debian:trixie-slim \
+            sh -ec 'dpkg -i /packages/*.deb && ydodesk --version && ydodesk --skill=js'
+          docker run --rm --network none -v "$PWD/target/packages:/packages:ro" registry.fedoraproject.org/fedora:44 \
+            sh -ec 'rpm -i /packages/*.rpm && ydodesk --version && ydodesk --skill=js'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ydodesk-linux-x86_64-${{ github.sha }}
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            target/packages/*.deb
+            target/packages/*.rpm
+            target/packages/SHA256SUMS
