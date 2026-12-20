@@ -93,7 +93,8 @@ Sample `find` response
 | `--role ROLE` | Exact role, ignoring case, e.g. `entry` or `button` |
 | `--state STATE` | One state such as `focused`, `enabled` or `checked` |
 | `--within ID` | Restrict traversal to the subtree including the referenced element. The PID must match |
-| `--limit N` | Between 1 and 50 results, default 12 |
+| `--limit N` | Between 1 and 512 results, default 12 |
+| `--all` | Request up to 512 matches. Explicit `--limit` takes precedence. Check `truncated` and `skipped` |
 | `--exact` | Require the full case-sensitive `--name` |
 | `--compact` | Return only ID, name and role for each match. Use `inspect` on your chosen ID |
 | `--bounds` | Include available window-relative rectangles in an unlocked session, also with `--compact` |

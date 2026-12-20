@@ -1,6 +1,7 @@
 stale_id: Refresh ui or find the intended object again. Do not substitute the first match.
 outcome_unknown: Inspect the expected dialog, document or field before considering another action.
 target_lost: Stop. Confirm the intended window and document before rebinding.
+invalid_command: Check one-based line and step, missing_field or reason. Do not replay previous writes.
 partial or truncated: Narrow by subtree. Never infer absence.
 locked or permission_denied: Stop. Do not grant consent or switch providers.
 ambiguous_output: Inspect outputs and select an exact name.

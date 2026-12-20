@@ -6,7 +6,7 @@
 
 Load the short offline prompt with `ydodesk --skill`. Use `--skill=accessibility`, `windows`, `input`, `graphics`, `vision` or `troubleshooting` for one topic. Keep the requested method. For an in-app drawing use the application's tools.
 
-`apps` lists running accessible processes. `app list` and `app search` enumerate up to 256 visible applications from top-level .desktop files in the XDG data directories. Search ignores case. Launch uses an exact ID and the installed `gio launch` helper. It never accepts a shell command. A request can reuse an existing process. Confirm a unique compositor window with `app wait` or `app focus` using a PID, exact window ID or advertised app_id. An app_id can differ from a desktop file ID. Wait defaults to 3000 ms, maximum 10000. Substitute real identifiers in these examples.
+`apps` lists running accessible processes. `app list` and `app search` enumerate up to 256 visible applications from top-level .desktop files in the XDG data directories. Search ignores case. Launch uses an exact ID and the installed `gio launch` helper. It never accepts a shell command. A request can reuse an existing process. Confirm a unique compositor window with `app wait` or `app focus` using a PID, exact window ID or advertised app_id. An app_id can differ from a desktop file ID. Wait defaults to 3000 ms, maximum 60000. Out-of-range deadlines return `invalid_timeout`. Supply one positive PID or one identifier to avoid `invalid_target`. Substitute real identifiers in these examples.
 
 ```sh
 ydodesk --skill=graphics
@@ -23,7 +23,7 @@ ydodesk batch --control
 
 In batch send each JSON object on a separate line. MCP uses the same objects as the `command` argument of `desktop`. Use `serve --control` only for authorized changes. Batch exits on error. Keep one process for device grants, references, targets and snapshots. Independent CLI invocations need full IDs.
 
-`ui` defaults to the active application's PID. Rows are [reference, parent, role, name, optional details]. An empty parent denotes a root. Anonymous layout nodes may be collapsed. The tree spans the application, which may have several documents. Check the document before editing. Use `--within` for a subtree, `--all` to include hidden nodes, `--bounds` for window-relative rectangles and `--limit` for 1–128 rows (default 64). Each traversal visits at most 512 nodes. A partial response cannot establish absence.
+`ui` defaults to the active application's PID. Rows are [reference, parent, role, name, optional details]. An empty parent denotes a root. Anonymous layout nodes may be collapsed. The tree spans the application, which may have several documents. Check the document before editing. Use `--within` for a subtree, `--all` to include hidden nodes, `--bounds` for window-relative rectangles and `--limit` for 1–512 rows (default 64). Each traversal visits at most 512 nodes. A partial response cannot establish absence.
 
 ```jsonl
 {"cmd":"ui","active":true,"bounds":true}
@@ -43,6 +43,8 @@ Each process remembers up to 4096 short references. @w identifies a compositor w
 
 ## Observe and combine operations
 
+`batch` stops at the first error. `line` and script validation `step` start at 1. For example, `{"cmd":"act"}` on line 1 returns `{"error":"invalid_command","line":1,"missing_field":"id"}`. Other decoding errors include a `reason`. Do not replay completed writes.
+
 ```sh
 ydodesk wait --pid 1234 --dialog
 ydodesk wait --pid 1234 --appeared --role button --name Create
@@ -61,6 +63,8 @@ These waits default to 1500 ms and allow up to 10000. Appearance checks current 
 `script` also accepts a JSON array as a single CLI argument. Each of 1–32 steps is a command with optional `as` and `if`. An empty result list or false matched flag skips a conditional step. Reference the ID of an earlier result with `$name` in id, within, window, changed, closed or window_active. A list must have one unambiguous entry. The response counts executed steps and returns the last result. Scripts run exclusively and stop at the first error. Completed steps remain in effect. Never retry a whole script blindly.
 
 ## Draw and check the result
+
+`window_rect` is local. `element:ID` rejects zero screen origins and identical screen and local origins as ambiguous, even if correct. For `move`, `drag` and `mouse`, `--space client:SCALE,DX,DY` maps integer client points to logical desktop points by multiplying each axis by the same positive scale, adding the corresponding offset and rounding. For example, `client:0.996,0,28.1` maps (500, 0) to (498, 28). Verify this mapping independently and recalibrate after moving, resizing or changing scale. It does not constrain input to a window or determine canvas bounds.
 
 ```jsonl
 {"cmd":"input-session","devices":"pointer"}
@@ -83,7 +87,7 @@ ydodesk mouse ellipse --center 500,500 --radius 240,200 --button left
 ydodesk analyze after.png --compare before.png --region 20,30,160,120
 ```
 
-`--space` implies absolute motion. Desktop coordinates are signed logical units. Named spaces accept local coordinates, and move and drag accept percentages including 100% for the final pixel. Element coordinates require reliable AT-SPI screen extents. Do not assume a toolkit supports global coordinates on Wayland. A missing mapping returns an error.
+`--space` implies absolute motion. Desktop coordinates are signed logical units. The window, element and output spaces accept local coordinates, and move and drag in these spaces accept percentages including 100% for the final pixel. Element coordinates require reliable AT-SPI screen extents. Do not assume a toolkit supports global coordinates on Wayland. A missing mapping returns an error.
 
 A path takes 2–61 points. A cubic Bézier takes four. Arc angles run clockwise from the right. Supply one radius or two separated by a comma. Curves use 2–60 segments (default 48). Duration distributes 0–4800 ms across segments, default 600. Input transport overhead adds time. Omitting the button moves without drawing. The start is absolute, followed by relative segments. Check endpoint verification where supported. Native Wayland cannot read back the global cursor.
 
