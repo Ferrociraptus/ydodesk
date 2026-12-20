@@ -154,7 +154,7 @@ impl Devices {
     pub fn validate(&self, events: &[Event]) -> Result<()> {
         for event in events {
             if let Event::Edge(KEY, code, _) = *event {
-                physical(code)?;
+                physical(code).map_err(|_| "unsupported_keymap")?;
             }
         }
         Ok(())

@@ -28,7 +28,13 @@ pub fn describe(name: &str) -> Result<Value> {
                 .is_some_and(|a| a.iter().any(|k| k == s.as_str()))
         });
     let mut out = json!({"cmd":name,"required":required,"optional":optional});
+    if name == "app" {
+        out["launch"] = json!({
+            "cmd":"app","operation":"launch","query":"DESKTOP_ID","bind":"APP_ID"
+        });
+    }
     let example = match name {
+        "window" => json!({"id":"@w1","action":"focus"}),
         "window-search" => json!({"active":true,"fields":["ref","pid","app_id"]}),
         "wait-player" => json!({"player":"PLAYER","status":"paused"}),
         "diagnose" => json!({"pid":123}),

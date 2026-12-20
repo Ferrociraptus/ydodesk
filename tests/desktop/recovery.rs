@@ -13,7 +13,8 @@ fn desktop_regression_discovery_and_typing() {
         r#"{"cmd":"window-search","fields":["title"]}
 {"cmd":"key","chord":"ctrl++"}
 {"cmd":"app","operation":"launch","query":"private","bind":true}
-{"cmd":"schema","operation":"missing"}"#,
+{"cmd":"schema","operation":"missing"}
+{"cmd":"schema","operation":"key"}"#,
     );
     assert_eq!(rows[0]["error"], "title_requires_titles");
     assert_eq!(rows[0]["hint"], "set_titles_true_or_omit_title");
@@ -21,6 +22,7 @@ fn desktop_regression_discovery_and_typing() {
     assert_eq!(rows[2]["field"], "bind");
     assert_eq!(rows[2]["hint"], "bind_requires_exact_app_id");
     assert_eq!(rows[3]["hint"], "use_schema_with_command_name");
+    assert_eq!(rows[4]["cmd"], "key");
     assert!(!format!("{rows:?}").contains("private"));
 }
 

@@ -741,17 +741,7 @@ async fn run() -> Result<(), Value> {
                         println!("{data}");
                     }
                     Err(mut e) if interactive && recoverable(&e, read) => {
-                        e["continuing"] = json!(true);
-                        if matches!(e["error"].as_str(), Some("stale_id" | "not_readable")) {
-                            e["hint"] = json!(if e["error"] == "stale_id" {
-                                "refresh_ui"
-                            } else {
-                                "inspect_interfaces"
-                            });
-                            if !read {
-                                e["retry_safe"] = json!(false);
-                            }
-                        }
+                        guide_recovery(&mut e, read);
                         cost.record(Some(line.len()), &e, true);
                         println!("{e}");
                     }
@@ -777,6 +767,26 @@ async fn run() -> Result<(), Value> {
         }
     }
     Ok(())
+}
+
+fn guide_recovery(e: &mut Value, read: bool) {
+    e["continuing"] = json!(true);
+    let hint = match e["error"].as_str().unwrap_or_default() {
+        "stale_id" => "refresh_ui",
+        "not_readable" => "inspect_interfaces",
+        "wrong_app" => "check_active_window_and_pid",
+        "target_lost" | "rebind_required" => "check_binding_then_refocus_or_rebind",
+        "title_requires_titles" => "set_titles_true_or_omit_title",
+        "invalid_key" => "use_key_names_or_type_text",
+        "unsupported_keymap" => "use_fill_on_verified_editable_text",
+        "invalid_command" if e["field"] == "bind" => "bind_requires_exact_app_id",
+        "unknown_operation" => "use_schema_with_command_name",
+        _ => return,
+    };
+    e["hint"] = json!(hint);
+    if !read {
+        e["retry_safe"] = json!(false);
+    }
 }
 
 fn recoverable(e: &Value, read: bool) -> bool {
@@ -807,6 +817,7 @@ fn recoverable(e: &Value, read: bool) -> bool {
     matches!(
         code,
         "invalid_command"
+            | "wrong_app"
             | "stale_id"
             | "not_readable"
             | "not_table"
@@ -859,6 +870,7 @@ fn recoverable(e: &Value, read: bool) -> bool {
             | "invalid_value"
             | "invalid_button"
             | "invalid_key"
+            | "unsupported_keymap"
             | "invalid_count"
             | "invalid_text"
             | "invalid_duration"

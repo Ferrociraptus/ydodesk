@@ -761,6 +761,7 @@ pub struct Checks(pub Vec<Check>);
 #[serde(deny_unknown_fields)]
 pub struct Fill {
     pub id: String,
+    #[serde(alias = "text")]
     value: String,
     /// JSON array of independent expectations, as for expect.
     #[arg(long, value_parser=parse_checks)]

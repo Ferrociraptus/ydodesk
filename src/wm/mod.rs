@@ -29,6 +29,8 @@ use zbus::{Connection, fdo::DBusProxy};
 #[schemars(crate = "rmcp::schemars")]
 #[serde(rename_all = "kebab-case")]
 pub enum Action {
+    #[serde(alias = "activate")]
+    #[value(alias = "activate")]
     Focus,
     Raise,
     Minimize,

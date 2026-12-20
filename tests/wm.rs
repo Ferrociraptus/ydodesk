@@ -230,13 +230,16 @@ async fn desktop_regression_window_and_script_scope() {
         r#"{"cmd":"window-search","fields":["ref"]}
 {"cmd":"window","id":"@w1","action":"activate"}
 {"cmd":"js","pid":78,"source":"desktop.window()"}
+{"cmd":"js","pid":78,"write":true,"source":"desktop.window()"}
 {"cmd":"target","window":"@w1"}
 {"cmd":"binding"}"#,
     );
-    assert_eq!(rows.len(), 5, "{rows:?}");
+    assert_eq!(rows.len(), 6, "{rows:?}");
     assert_eq!(rows[2]["error"], "wrong_app");
     assert_eq!(rows[2]["hint"], "check_active_window_and_pid");
-    assert_eq!(rows[4]["active"], true);
+    assert_eq!(rows[3]["error"], "wrong_app");
+    assert_eq!(rows[3]["retry_safe"], false);
+    assert_eq!(rows[5]["active"], true);
     assert_eq!(*requests.lock().unwrap(), ["focus"]);
 }
 
