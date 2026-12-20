@@ -39,6 +39,31 @@ Sample `status` response without inspecting windows
 - `atspi_enabled` reflects a bus setting. Check `apps` to see which applications are actually available.
 - The lock check discovers running freedesktop, GNOME, Xfce, MATE and Cinnamon ScreenSaver interfaces on the session bus. Any active report blocks access to `inspect`, `cell`, `find --bounds`, `read`, `wait` and all writes. An unknown lock state also blocks those commands. A registered service may implement only idle inhibition. If none reports a state, the optional GNOME extension can confirm an unlocked user session. Check `status` for the actual result. `portal_versions` reports advertised interface versions without starting an input session. A missing version is `null`.
 
+### Run ydodesk from scripts and agents
+
+Start the agent or script from a terminal in the desktop you want to control. It inherits the current Wayland socket and session bus. For an MCP client use the absolute path to the executable and the argument `serve`. Add `--control` only for authorized changes.
+
+```sh
+command -v ydodesk
+printf 'XDG_RUNTIME_DIR=%s\nWAYLAND_DISPLAY=%s\nDBUS_SESSION_BUS_ADDRESS=%s\n' \
+  "$XDG_RUNTIME_DIR" "$WAYLAND_DISPLAY" "$DBUS_SESSION_BUS_ADDRESS"
+ydodesk status
+ydodesk outputs
+```
+
+If `wayland_display` is false in the agent, compare these values locally with the graphical terminal. Pass the session's actual values through the launcher's environment and restart the agent. Keep bus addresses private. Avoid hardcoding a UID or socket name. A sandbox also needs permission to reach the sockets. After `app launch`, verify the window with `app wait APP_ID` or `window-search`. `requested:true` only acknowledges the launch request.
+
+If the launcher cleans up child processes when a command exits, keep `ydodesk batch --control` open. Replace DESKTOP_ID with an exact result from `ydodesk app search QUERY`. Send the lines separately, allowing time for startup. Verify the active window before sending input.
+
+```jsonl
+{"cmd":"app","operation":"launch","query":"DESKTOP_ID"}
+{"cmd":"window-search","active":true}
+```
+
+**Separate account.** For an isolated desktop, create a regular user named `ydodesk` in the system account settings, sign in graphically as that user and install the binary there with `cargo install --path . --locked`. Run the agent and target applications in that same session. For an existing desktop use its signed-in account.
+
+**Ownership and permissions.** The supported backends require no blanket membership in `video`, `input`, `render`, `audio` or `tty`. Those groups can expose unrelated devices. Changing the owner with `chown` and setting the set-user-ID bit (`setuid`) on the binary changes the effective UID on eligible launches. It leaves supplementary groups unchanged and cannot supply another user's session or portal consent. Linux ignores setuid on interpreted scripts. Keep the executable user-owned with ordinary execute permission. See [execve(2)](https://man7.org/linux/man-pages/man2/execve.2.html) and the [XDG runtime directory rules](https://specifications.freedesktop.org/basedir/latest/).
+
 ### Quick overview and direct operations
 
 | Command | Information or effect |
