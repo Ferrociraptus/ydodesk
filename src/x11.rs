@@ -1,6 +1,6 @@
 //! Local X sessions only. Never use an XWayland subset as a desktop.
+use crate::display::{DisplayInventory, DisplayOutput, DisplayProvider};
 use crate::{Result, vision};
-use serde_json::{Value, json};
 use x11rb::{connection::Connection, protocol::xproto::*, rust_connection::RustConnection};
 
 pub const BAD: &str = "x11_unavailable";
@@ -53,8 +53,17 @@ impl X11DisplayConnection {
             .map_err(|_| BAD)?;
         Ok((p.root_x.into(), p.root_y.into()))
     }
-    pub fn outputs(&self) -> Value {
-        json!({"backend":"x11","outputs":[{"name":"root","logical_position":[0,0],"logical_size":[self.width,self.height],"scale":1}]})
+    pub fn outputs(&self) -> DisplayInventory {
+        DisplayInventory {
+            provider: DisplayProvider::X11 { backend: "x11" },
+            outputs: vec![DisplayOutput {
+                name: Some("root".into()),
+                logical_position: Some([0, 0]),
+                logical_size: Some([self.width as i32, self.height as i32]),
+                scale: 1,
+                ..Default::default()
+            }],
+        }
     }
     pub fn capture(&self, region: Option<&str>) -> Result<image::RgbImage> {
         let [x, y, w, h] = vision::region(region, self.width, self.height)?;

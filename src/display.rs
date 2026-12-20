@@ -29,7 +29,51 @@ pub async fn read_events<S>(fd: &UnixStream, queue: &wayland_client::EventQueue<
     }
     Ok(())
 }
-use serde_json::{Value, json};
+use serde::Serialize;
+
+#[derive(Default, Clone, PartialEq, Debug, Serialize)]
+pub struct DisplayOutput {
+    pub scale: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub logical_position: Option<[i32; 2]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub logical_size: Option<[i32; 2]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pixels: Option<[i32; 2]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub refresh_mhz: Option<i32>,
+}
+
+#[derive(Serialize)]
+pub struct DisplayInventory {
+    pub outputs: Vec<DisplayOutput>,
+    #[serde(flatten)]
+    pub provider: DisplayProvider,
+}
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum DisplayProvider {
+    X11 {
+        backend: &'static str,
+    },
+    Wayland {
+        ext_foreign_toplevel_list: bool,
+        wayland_capture: WaylandCapture,
+        wayland_input: WaylandInput,
+    },
+}
+#[derive(Serialize)]
+pub struct WaylandCapture {
+    screencopy: u32,
+}
+#[derive(Serialize)]
+pub struct WaylandInput {
+    virtual_keyboard: u32,
+    virtual_pointer: u32,
+    xdg_output: u32,
+}
 use wayland_client::{
     Connection, Dispatch, QueueHandle, WEnum,
     protocol::{wl_output, wl_registry},
@@ -41,7 +85,7 @@ use wayland_protocols::xdg::xdg_output::zv1::client::{
 
 #[derive(Default)]
 struct Display {
-    outputs: Vec<Value>,
+    outputs: Vec<DisplayOutput>,
     handles: Vec<wl_output::WlOutput>,
     layout: Option<Layout>,
     toplevel_list: bool,
@@ -69,7 +113,10 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Display {
             match interface.as_str() {
                 "wl_output" => {
                     let index = state.outputs.len();
-                    state.outputs.push(json!({"scale":1}));
+                    state.outputs.push(DisplayOutput {
+                        scale: 1,
+                        ..Default::default()
+                    });
                     state
                         .handles
                         .push(registry.bind(name, version.min(4), queue, index));
@@ -99,16 +146,16 @@ impl Dispatch<wl_output::WlOutput, usize> for Display {
     ) {
         let output = &mut state.outputs[*index];
         match event {
-            wl_output::Event::Name { name } => output["name"] = json!(name),
-            wl_output::Event::Scale { factor } => output["scale"] = json!(factor),
+            wl_output::Event::Name { name } => output.name = Some(name),
+            wl_output::Event::Scale { factor } => output.scale = factor,
             wl_output::Event::Mode {
                 flags: WEnum::Value(flags),
                 width,
                 height,
                 refresh,
             } if flags.contains(wl_output::Mode::Current) => {
-                output["pixels"] = json!([width, height]);
-                output["refresh_mhz"] = json!(refresh);
+                output.pixels = Some([width, height]);
+                output.refresh_mhz = Some(refresh);
             }
             _ => {}
         }
@@ -128,17 +175,17 @@ impl Dispatch<logical::ZxdgOutputV1, usize> for Display {
     ) {
         let output = &mut state.outputs[*index];
         match event {
-            logical::Event::Name { name } => output["name"] = json!(name),
-            logical::Event::LogicalPosition { x, y } => output["logical_position"] = json!([x, y]),
+            logical::Event::Name { name } => output.name = Some(name),
+            logical::Event::LogicalPosition { x, y } => output.logical_position = Some([x, y]),
             logical::Event::LogicalSize { width, height } if width > 0 && height > 0 => {
-                output["logical_size"] = json!([width, height]);
+                output.logical_size = Some([width, height]);
             }
             _ => {}
         }
     }
 }
 
-pub fn outputs() -> Result<Value> {
+pub fn outputs() -> Result<DisplayInventory> {
     if crate::x11::local() {
         return Ok(crate::x11::X11DisplayConnection::open()?.outputs());
     }
@@ -154,10 +201,18 @@ pub fn outputs() -> Result<Value> {
         }
     }
     queue.roundtrip(&mut state).map_err(|_| "wayland_failed")?;
-    Ok(
-        json!({"outputs":state.outputs, "ext_foreign_toplevel_list":state.toplevel_list,
-        "wayland_capture":{"screencopy":state.screencopy},
-        "wayland_input":{"virtual_keyboard":state.keyboard,"virtual_pointer":state.pointer,
-        "xdg_output":state.logical}}),
-    )
+    Ok(DisplayInventory {
+        outputs: state.outputs,
+        provider: DisplayProvider::Wayland {
+            ext_foreign_toplevel_list: state.toplevel_list,
+            wayland_capture: WaylandCapture {
+                screencopy: state.screencopy,
+            },
+            wayland_input: WaylandInput {
+                virtual_keyboard: state.keyboard,
+                virtual_pointer: state.pointer,
+                xdg_output: state.logical,
+            },
+        },
+    })
 }

@@ -58,6 +58,48 @@ impl SessionPermissionBackend for DesktopBackend {
     }
 }
 
+use crate::{capture, display, input::stream, pixel};
+pub(crate) trait ScreenCaptureBackend {
+    async fn outputs(&self) -> Result<display::DisplayInventory>;
+    async fn screenshot(
+        &self,
+        output: Option<String>,
+        region: Option<String>,
+    ) -> Result<capture::Screenshot>;
+    async fn capture_element(&self, id: &str, allow_full: bool) -> Result<capture::Screenshot>;
+    async fn sample(&self, q: pixel::PixelSampleRequest) -> Result<pixel::PixelSample>;
+    async fn screen_cast(
+        &self,
+        op: stream::ScreenCastOperation,
+    ) -> Result<stream::ScreenCastResult>;
+}
+impl ScreenCaptureBackend for DesktopBackend {
+    async fn outputs(&self) -> Result<display::DisplayInventory> {
+        tokio::task::spawn_blocking(display::outputs)
+            .await
+            .map_err(|_| "wayland_failed")?
+    }
+    async fn screenshot(
+        &self,
+        output: Option<String>,
+        region: Option<String>,
+    ) -> Result<capture::Screenshot> {
+        capture::save(output, region).await
+    }
+    async fn capture_element(&self, id: &str, allow_full: bool) -> Result<capture::Screenshot> {
+        self.element_shot(id, allow_full).await
+    }
+    async fn sample(&self, q: pixel::PixelSampleRequest) -> Result<pixel::PixelSample> {
+        q.run(&self.stream).await
+    }
+    async fn screen_cast(
+        &self,
+        op: stream::ScreenCastOperation,
+    ) -> Result<stream::ScreenCastResult> {
+        self.stream.manage(op).await
+    }
+}
+
 pub(crate) trait KeyboardInputBackend {
     async fn keyboard(
         &self,

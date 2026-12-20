@@ -1,7 +1,15 @@
 use crate::{Result, capture, input, vision};
 use rmcp::schemars::{self, JsonSchema};
 use serde::Deserialize;
-use serde_json::{Value, json};
+#[derive(serde::Serialize)]
+pub struct PixelSample {
+    hex: String,
+    rgb: [u8; 3],
+    fingerprint: String,
+    pixels: [u32; 2],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    changed: Option<bool>,
+}
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 #[derive(Debug, clap::Args, Deserialize, JsonSchema)]
@@ -27,7 +35,7 @@ pub struct PixelSampleRequest {
 }
 
 impl PixelSampleRequest {
-    pub async fn run(self, stream: &input::stream::ScreenCastSession) -> Result<Value> {
+    pub async fn run(self, stream: &input::stream::ScreenCastSession) -> Result<PixelSample> {
         let Self {
             x,
             y,
@@ -78,10 +86,13 @@ impl PixelSampleRequest {
             }
         }
         let fingerprint = format!("{:016x}", hash.finish());
-        let mut out = json!({"hex":format!("#{r:02X}{g:02X}{b:02X}"),"rgb":[r,g,b],"fingerprint":fingerprint,"pixels":[w,h]});
-        if let Some(previous) = compare {
-            out["changed"] = json!(!fingerprint.eq_ignore_ascii_case(&previous));
-        }
-        Ok(out)
+        let changed = compare.map(|s| !fingerprint.eq_ignore_ascii_case(&s));
+        Ok(PixelSample {
+            hex: format!("#{r:02X}{g:02X}{b:02X}"),
+            rgb: [r, g, b],
+            fingerprint,
+            pixels: [w, h],
+            changed,
+        })
     }
 }

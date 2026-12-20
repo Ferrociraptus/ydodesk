@@ -1,7 +1,22 @@
 //! Explicit screenshot selection. Native frames never fall back to another provider.
 use crate::{Result, input};
 use image::RgbImage;
-use serde_json::{Value, json};
+#[derive(serde::Serialize, Default)]
+pub struct Screenshot {
+    pub path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub backend: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub region: Option<[i64; 4]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_path: Option<String>,
+}
 use std::{
     io::{Read, Seek, Write},
     os::fd::AsFd,
@@ -33,18 +48,21 @@ pub fn native() -> Result<bool> {
     }
 }
 
-pub async fn save(output: Option<String>, region: Option<String>) -> Result<Value> {
+pub async fn save(output: Option<String>, region: Option<String>) -> Result<Screenshot> {
     if !native()? {
         if output.is_some() || region.is_some() {
             return Err("native_capture_required");
         }
-        return Ok(json!({"path":input::screenshot().await?}));
+        return Ok(Screenshot {
+            path: input::screenshot().await?,
+            ..Default::default()
+        });
     }
     let pixels = image(output.as_deref(), region.as_deref()).await?;
     persist(pixels).await
 }
 
-pub(crate) async fn persist(pixels: RgbImage) -> Result<Value> {
+pub(crate) async fn persist(pixels: RgbImage) -> Result<Screenshot> {
     let (width, height) = pixels.dimensions();
     let file = tokio::task::spawn_blocking(move || {
         let dir = std::env::var_os("XDG_RUNTIME_DIR").ok_or("runtime_dir_unavailable")?;
@@ -71,7 +89,13 @@ pub(crate) async fn persist(pixels: RgbImage) -> Result<Value> {
     } else {
         "wayland"
     };
-    Ok(json!({"backend":backend,"path":path,"width":width,"height":height}))
+    Ok(Screenshot {
+        backend: Some(backend),
+        path,
+        width: Some(width),
+        height: Some(height),
+        ..Default::default()
+    })
 }
 
 struct Monitor {

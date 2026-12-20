@@ -288,19 +288,16 @@ impl DesktopBackend {
                 let list = tokio::task::spawn_blocking(display::outputs)
                     .await
                     .map_err(|_| bad)??;
-                let mut hits = list["outputs"]
-                    .as_array()
-                    .unwrap()
+                let mut hits = list
+                    .outputs
                     .iter()
-                    .filter(|m| m["name"] == key);
+                    .filter(|m| m.name.as_deref() == Some(key));
                 let first = hits.next().ok_or(bad)?;
                 if hits.next().is_some() {
                     return Err("ambiguous_output");
                 }
-                let [x, y]: [i32; 2] =
-                    serde_json::from_value(first["logical_position"].clone()).map_err(|_| bad)?;
-                let [w, h]: [i32; 2] =
-                    serde_json::from_value(first["logical_size"].clone()).map_err(|_| bad)?;
+                let [x, y] = first.logical_position.ok_or(bad)?;
+                let [w, h] = first.logical_size.ok_or(bad)?;
                 [x, y, w, h]
             }
             "element" => {

@@ -472,8 +472,8 @@ impl DesktopBackend {
                 let slot = writer.as_deref_mut().ok_or("read_only");
                 match cmd {
                     Ui(q) => self.ui(q).await,
-                    Pixel(q) => q.run(&self.stream).await,
-                    Stream { operation } => self.stream.manage(operation).await,
+                    Pixel(q) => Ok(json!(self.sample(q).await?)),
+                    Stream { operation } => Ok(json!(self.screen_cast(operation).await?)),
                     ClientMap {} => Ok(json!(self.client_map().await?)),
                     Target { window, pid, clear } => {
                         let reply = self.agent.bind(window, pid, clear).await?;
@@ -510,9 +510,11 @@ impl DesktopBackend {
                         allow_full_screen,
                     } => match element {
                         Some(id) if output.is_none() && region.is_none() => {
-                            self.element_shot(&id, allow_full_screen).await
+                            Ok(json!(self.capture_element(&id, allow_full_screen).await?))
                         }
-                        None if !allow_full_screen => capture::save(output, region).await,
+                        None if !allow_full_screen => {
+                            Ok(json!(self.screenshot(output, region).await?))
+                        }
                         _ => Err("invalid_capture_options"),
                     },
                     Template { name, path } => self.templates.store(name, path).await,
@@ -535,9 +537,7 @@ impl DesktopBackend {
                         }
                         services::execute(cmd).await
                     }
-                    Outputs {} => tokio::task::spawn_blocking(display::outputs)
-                        .await
-                        .map_err(|_| "wayland_failed")?,
+                    Outputs {} => Ok(json!(self.outputs().await?)),
                     Key { chord } => {
                         Ok(json!(self.keyboard(slot?, Keyboard::Key { chord }).await?))
                     }

@@ -7,7 +7,16 @@ use crate::{capture, vision};
 use image::RgbImage;
 use rmcp::schemars::JsonSchema;
 use serde::Deserialize;
-use serde_json::{Value, json};
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+pub enum ScreenCastResult {
+    State {
+        open: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        backend: Option<&'static str>,
+    },
+    File(capture::Screenshot),
+}
 use std::{os::fd::OwnedFd, process::Stdio, time::Duration};
 use tokio::{io::AsyncReadExt, process::Command, sync::Mutex};
 
@@ -30,11 +39,14 @@ struct MonitorSharingGrant {
 pub struct ScreenCastSession(Mutex<Option<MonitorSharingGrant>>);
 
 impl ScreenCastSession {
-    pub async fn manage(&self, op: ScreenCastOperation) -> Result<Value> {
+    pub async fn manage(&self, op: ScreenCastOperation) -> Result<ScreenCastResult> {
         match op {
             ScreenCastOperation::Close => {
                 self.0.lock().await.take();
-                Ok(json!({"open":false}))
+                Ok(ScreenCastResult::State {
+                    open: false,
+                    backend: None,
+                })
             }
             ScreenCastOperation::Open => {
                 let mut slot = self.0.lock().await;
@@ -67,12 +79,15 @@ impl ScreenCastSession {
                         node: *node,
                     });
                 }
-                Ok(json!({"open":true,"backend":"screencast"}))
+                Ok(ScreenCastResult::State {
+                    open: true,
+                    backend: Some("screencast"),
+                })
             }
             ScreenCastOperation::Save => {
                 let mut out = capture::persist(self.frame().await?).await?;
-                out["backend"] = json!("screencast");
-                Ok(out)
+                out.backend = Some("screencast");
+                Ok(ScreenCastResult::File(out))
             }
         }
     }
