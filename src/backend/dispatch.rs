@@ -3,15 +3,11 @@ use super::*;
 use crate::{Command, accessibility};
 use tokio::time::{Duration, timeout};
 
-impl DesktopBackend {
-    pub(crate) async fn dispatch(
-        &self,
-        mut cmd: Command,
-        control: bool,
-    ) -> Result<DesktopResponse> {
+impl Command {
+    pub(crate) fn is_read(&self) -> bool {
         use Command::*;
-        let write = !matches!(
-            cmd,
+        matches!(
+            self,
             Status {}
                 | Pixel(pixel::PixelSampleRequest {
                     source: Some(_),
@@ -39,7 +35,18 @@ impl DesktopBackend {
                 | Cell { .. }
                 | Wait { .. }
                 | Read { .. }
-        );
+        )
+    }
+}
+
+impl DesktopBackend {
+    pub(crate) async fn dispatch(
+        &self,
+        mut cmd: Command,
+        control: bool,
+    ) -> Result<DesktopResponse> {
+        use Command::*;
+        let write = !cmd.is_read();
         if write && !control {
             return Err("read_only");
         }
@@ -76,6 +83,7 @@ impl DesktopBackend {
             && !matches!(
                 cmd,
                 Target { clear: false, .. }
+                    | WaitTarget { .. }
                     | Stream {
                         operation: input::stream::ScreenCastOperation::Close
                     }
@@ -90,7 +98,7 @@ impl DesktopBackend {
             90
         } else if matches!(cmd, App(_)) {
             62
-        } else if matches!(cmd, Wait { .. }) {
+        } else if matches!(cmd, Wait { .. } | WaitTarget { .. }) {
             12
         } else {
             6
@@ -114,6 +122,11 @@ impl DesktopBackend {
                     Pixel(q) => Ok(Reply::Pixel(self.sample(q).await?)),
                     Stream { operation } => Ok(Reply::Stream(self.screen_cast(operation).await?)),
                     ClientMap {} => Ok(Reply::ClientMap(self.client_map().await?)),
+                    WaitTarget { timeout_ms } => {
+                        let reply = self.agent.wait_target(timeout_ms.unwrap_or(3000)).await?;
+                        self.paused.store(false, Ordering::Release);
+                        Ok(Reply::Target(reply))
+                    }
                     Target { window, pid, clear } => {
                         let reply = self.agent.bind(window, pid, clear).await?;
                         self.paused.store(false, Ordering::Release);

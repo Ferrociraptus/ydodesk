@@ -201,6 +201,31 @@ impl State {
             id: target.clone(),
         })
     }
+    pub async fn wait_target(&self, ms: u64) -> Result<TargetBinding> {
+        use tokio::time::{Duration, sleep, timeout};
+        if !(1..=10000).contains(&ms) {
+            return Err("invalid_timeout");
+        }
+        let id = self.target.lock().await.clone().ok_or("invalid_target")?;
+        // Never activate a window or replay the interrupted command.
+        timeout(Duration::from_millis(ms), async {
+            loop {
+                input::check_unlocked().await?;
+                match active().await {
+                    Ok(w) if w.id == id => {
+                        return Ok(TargetBinding {
+                            bound: true,
+                            id: Some(id),
+                        });
+                    }
+                    Ok(_) | Err("no_active_window") => sleep(Duration::from_millis(75)).await,
+                    Err(e) => return Err(e),
+                }
+            }
+        })
+        .await
+        .map_err(|_| "focus_timeout")?
+    }
     pub async fn expand(&self, cmd: &mut Command) -> Result<()> {
         use Command::*;
         let id = match cmd {

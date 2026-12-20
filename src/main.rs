@@ -75,6 +75,11 @@ enum Command {
     },
     /// Resolve active AT-SPI client coordinates to logical desktop coordinates.
     ClientMap {},
+    /// Wait for the bound window to regain focus without replaying input (1–10000 ms).
+    WaitTarget {
+        #[arg(long)]
+        timeout_ms: Option<u64>,
+    },
     /// Pin global input to the currently active window until cleared.
     Target {
         #[arg(long)]
@@ -465,7 +470,9 @@ async fn run() -> Result<(), Value> {
         } => {
             for (i, line) in io::stdin().lock().lines().enumerate() {
                 let line = line.map_err(|_| "invalid_input")?;
-                let result = match serde_json::from_str(&line) {
+                let parsed = serde_json::from_str::<Command>(&line);
+                let read = parsed.as_ref().is_ok_and(Command::is_read);
+                let result = match parsed {
                     Err(e) => Err(diagnostic(e, i + 1)),
                     Ok(cmd) => desktop
                         .execute_json(cmd, control)
@@ -477,7 +484,7 @@ async fn run() -> Result<(), Value> {
                 };
                 match result {
                     Ok(data) => println!("{data}"),
-                    Err(mut e) if interactive && recoverable(&e) => {
+                    Err(mut e) if interactive && recoverable(&e, read) => {
                         e["continuing"] = json!(true);
                         println!("{e}");
                     }
@@ -490,8 +497,30 @@ async fn run() -> Result<(), Value> {
     Ok(())
 }
 
-fn recoverable(e: &Value) -> bool {
+fn recoverable(e: &Value, read: bool) -> bool {
     let code = e["error"].as_str().unwrap_or_default();
+    if read
+        && matches!(
+            code,
+            "invalid_reply"
+                | "stale_id"
+                | "no_active_window"
+                | "incomplete_inventory"
+                | "ambiguous_window"
+                | "condition_timeout"
+                | "layout_unavailable"
+                | "snapshot_required"
+                | "pid_unavailable"
+                | "not_readable"
+                | "dialog_unavailable"
+                | "ambiguous_dialog"
+                | "value_unavailable"
+                | "search_truncated"
+                | "timeout"
+        )
+    {
+        return true;
+    }
     matches!(
         code,
         "invalid_command"
@@ -515,6 +544,7 @@ fn recoverable(e: &Value) -> bool {
             | "outside_target"
             | "target_lost"
             | "rebind_required"
+            | "focus_timeout"
             | "app_not_found"
     )
 }

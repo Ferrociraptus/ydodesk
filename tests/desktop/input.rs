@@ -578,6 +578,40 @@ async fn portal_grants_and_order() {
             "key:97:0"
         ]
     );
+    // A malformed read must not discard the grant. A different window with
+    // the same PID cannot unpause a target, even on an explicit wait.
+    conn.object_server()
+        .remove::<ChangingFocus, _>("/org/ydodesk/Windows")
+        .await
+        .unwrap();
+    conn.object_server()
+        .at("/org/ydodesk/Windows", RecoveringFocus(0))
+        .await
+        .unwrap();
+    portal.log.lock().unwrap().clear();
+    let rows = bus.pipe(
+        &["batch", "--interactive", "--control"],
+        r#"{"cmd":"input-session","devices":"both"}
+{"cmd":"toplevels"}
+{"cmd":"target","pid":77}
+{"cmd":"key","chord":"b"}
+{"cmd":"wait-target","timeout_ms":20}
+{"cmd":"key","chord":"c"}
+{"cmd":"wait-target","timeout_ms":1200}
+{"cmd":"key","chord":"a"}
+{"cmd":"input-session","devices":"close"}"#,
+    );
+    assert_eq!(rows[1]["error"], "invalid_reply", "{rows:?}");
+    assert_eq!(rows[1]["continuing"], true);
+    assert_eq!(rows[3]["error"], "target_lost");
+    assert_eq!(rows[4]["error"], "focus_timeout");
+    assert_eq!(rows[5]["error"], "rebind_required");
+    assert_eq!(rows[6]["bound"], true);
+    assert_eq!(rows[7]["sent"], true);
+    assert_eq!(
+        *portal.log.lock().unwrap(),
+        ["select:3", "key:97:1", "key:97:0"]
+    );
     for key in [
         "control_r+shift_r+alt_r+super_r+f20",
         "ctrl_l+shift_l+alt_l+super_l+f35",
@@ -665,6 +699,23 @@ impl ChangingFocus {
             .any(|e| e == "button:272:1");
         serde_json::json!({"items":[{"id":if changed{"43"}else{"42"},"pid":77,"active":true}]})
             .to_string()
+    }
+}
+
+struct RecoveringFocus(u32);
+#[zbus::interface(name = "org.ydodesk.Windows")]
+impl RecoveringFocus {
+    fn request(&mut self, _data: &str) -> String {
+        self.0 += 1;
+        if self.0 == 1 {
+            return "invalid".into();
+        }
+        let id = if (3..=5).contains(&self.0) {
+            "43"
+        } else {
+            "42"
+        };
+        serde_json::json!({"items":[{"id":id,"pid":77,"active":true}]}).to_string()
     }
 }
 
