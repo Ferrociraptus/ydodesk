@@ -1,8 +1,70 @@
 //! Typed desktop operations. Resolve each optional provider only when needed.
+mod dispatch;
+
 use crate::{
-    DesktopBackend, Result,
+    Result, agent, apps, paths, services, vision,
     wm::{self, DesktopBackendDispatcher},
 };
+
+use tokio::sync::{Mutex, OnceCell, Semaphore};
+
+pub(crate) struct DesktopBackend {
+    pub(crate) stream: input::stream::ScreenCastSession,
+    paused: std::sync::atomic::AtomicBool,
+    pub(crate) events: OnceCell<tokio::sync::watch::Receiver<()>>,
+    pub(crate) agent: agent::State,
+    pub(crate) access: OnceCell<atspi_connection::AccessibilityConnection>,
+    writes: Mutex<Option<input::Session>>,
+    templates: vision::Templates,
+    readers: Semaphore,
+}
+
+impl DesktopBackend {
+    pub(crate) fn new() -> Self {
+        Self {
+            stream: Default::default(),
+            paused: Default::default(),
+            events: OnceCell::new(),
+            agent: agent::State::default(),
+            access: OnceCell::new(),
+            writes: Mutex::new(None),
+            templates: vision::Templates::default(),
+            readers: Semaphore::new(4),
+        }
+    }
+}
+
+/// Concrete results up to the transport or script boundary.
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+pub(crate) enum DesktopResponse {
+    Status(input::SessionStatus),
+    Session(input::SessionInfo),
+    Input(InputReceipt),
+    ClientMap(paths::ClientMap),
+    Ui(agent::UiSnapshot),
+    Target(agent::TargetBinding),
+    Windows(wm::WindowInventory),
+    WindowChange(wm::VerifiedWindowChange),
+    Pointer(wm::PointerPosition),
+    Workspaces(wm::WorkspaceInventory),
+    Pixel(pixel::PixelSample),
+    Stream(stream::ScreenCastResult),
+    Screenshot(capture::Screenshot),
+    Outputs(display::DisplayInventory),
+    Inventory(a::Inventory),
+    Tree(a::Tree),
+    Element(Box<a::Element>),
+    Cell(Box<a::Cell>),
+    Content(a::Content),
+    Match(a::Match),
+    Edit(a::EditReceipt),
+    App(apps::ApplicationReply),
+    Services(services::ServiceReply),
+    Analysis(vision::Analysis),
+    Template(vision::TemplateInfo),
+    Locations(vision::Locations),
+}
 
 pub(crate) trait WindowManagementBackend {
     async fn toplevels(&self, titles: bool) -> Result<wm::WindowInventory>;

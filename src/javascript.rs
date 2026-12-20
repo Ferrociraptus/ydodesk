@@ -278,7 +278,7 @@ impl DesktopBackend {
             s => s,
         });
         let cmd = serde_json::from_value(req).map_err(|_| bad)?;
-        let mut out = self.dispatch(cmd, write).await?;
+        let mut out = json!(self.dispatch(cmd, write).await?);
         if locator {
             let items = out["items"].as_array().ok_or(BAD)?;
             if out["truncated"] == true || out["skipped"] != 0 || items.len() > 1 {

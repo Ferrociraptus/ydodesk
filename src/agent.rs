@@ -79,6 +79,25 @@ struct Details {
     states: Vec<&'static str>,
 }
 
+#[derive(serde::Serialize)]
+pub struct TargetBinding {
+    bound: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    id: Option<String>,
+}
+#[derive(serde::Serialize)]
+pub struct UiSnapshot {
+    pid: u32,
+    window: Option<String>,
+    partial: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    items: Option<Vec<CompactRow>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    changed: Option<Vec<CompactRow>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    removed: Option<Vec<String>>,
+}
+
 #[derive(Default)]
 struct Cache {
     ids: Vec<String>,
@@ -159,14 +178,17 @@ impl State {
         window: Option<String>,
         pid: Option<u32>,
         clear: bool,
-    ) -> Result<Value> {
+    ) -> Result<TargetBinding> {
         if window.is_some() as u8 + pid.is_some() as u8 + clear as u8 != 1 {
             return Err("invalid_target");
         }
         let mut target = self.target.lock().await;
         if clear {
             *target = None;
-            return Ok(json!({"bound":false}));
+            return Ok(TargetBinding {
+                bound: false,
+                id: None,
+            });
         }
         input::check_unlocked().await?;
         let row = active().await?;
@@ -174,7 +196,10 @@ impl State {
             return Err("target_lost");
         }
         *target = Some(row.id);
-        Ok(json!({"bound":true,"id":*target}))
+        Ok(TargetBinding {
+            bound: true,
+            id: target.clone(),
+        })
     }
     pub async fn expand(&self, cmd: &mut Command) -> Result<()> {
         use Command::*;
@@ -219,7 +244,7 @@ impl DesktopBackend {
             })
             .await
     }
-    pub async fn ui(&self, q: Ui) -> Result<Value> {
+    pub async fn ui(&self, q: Ui) -> Result<UiSnapshot> {
         input::check_unlocked().await?;
         if q.pid.is_some() && q.active {
             return Err("invalid_target");
@@ -291,28 +316,36 @@ impl DesktopBackend {
             rows.insert(id, item.clone());
             items.push(item);
         }
-        let mut result = json!({"pid":pid,"window":wid,"partial":partial});
+        let mut result = UiSnapshot {
+            pid,
+            window: wid,
+            partial,
+            items: None,
+            changed: None,
+            removed: None,
+        };
         if q.diff {
             let (_, old) = cache
                 .last
                 .as_ref()
                 .filter(|(k, _)| *k == key)
                 .ok_or("snapshot_required")?;
-            result["changed"] = json!(
+            result.changed = Some(
                 items
-                    .iter()
-                    .filter(|v| old.get(&v.0) != Some(*v))
-                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .filter(|v| old.get(&v.0) != Some(v))
+                    .collect(),
             );
             if !partial {
-                result["removed"] = json!(
+                result.removed = Some(
                     old.keys()
                         .filter(|k| !rows.contains_key(*k))
-                        .collect::<Vec<_>>()
+                        .cloned()
+                        .collect(),
                 );
             }
         } else {
-            result["items"] = json!(items);
+            result.items = Some(items);
         }
         cache.last = Some((key, rows));
         Ok(result)
@@ -390,7 +423,7 @@ impl DesktopBackend {
                 }
             }
             let cmd = serde_json::from_value(step).map_err(|_| "invalid_command")?;
-            result = self.dispatch(cmd, control).await?;
+            result = json!(self.dispatch(cmd, control).await?);
             count += 1;
             if let Some(key) = bind {
                 vars.insert(key.as_str().unwrap().to_owned(), result.clone());

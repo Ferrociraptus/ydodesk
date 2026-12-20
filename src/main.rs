@@ -26,7 +26,6 @@ use rmcp::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::sync::{Mutex, OnceCell, Semaphore};
 use tokio::time::timeout;
 
 type Result<T, E = &'static str> = std::result::Result<T, E>;
@@ -314,20 +313,10 @@ struct Request {
 
 mod backend;
 use agent::VecSteps;
-use backend::*;
-struct DesktopBackend {
-    stream: input::stream::ScreenCastSession,
-    paused: std::sync::atomic::AtomicBool,
-    events: OnceCell<tokio::sync::watch::Receiver<()>>,
-    agent: agent::State,
-    access: OnceCell<atspi_connection::AccessibilityConnection>,
-    writes: Mutex<Option<input::Session>>,
-    templates: vision::Templates,
-    readers: Semaphore,
-}
+use backend::{DesktopBackend, SessionPermissionBackend};
 
 impl DesktopBackend {
-    async fn execute(&self, cmd: Command, control: bool) -> Result<Value> {
+    async fn execute_json(&self, cmd: Command, control: bool) -> Result<Value> {
         if let Command::Js { source, pid, write } = cmd {
             if write && !control {
                 return Err("read_only");
@@ -340,286 +329,7 @@ impl DesktopBackend {
             return self.script(steps, control).await;
         }
         let _guard = self.agent.serial.read().await;
-        self.dispatch(cmd, control).await
-    }
-
-    async fn dispatch(&self, mut cmd: Command, control: bool) -> Result<Value> {
-        use Command::*;
-        let write = !matches!(
-            cmd,
-            Status {}
-                | Pixel(pixel::PixelSampleRequest {
-                    source: Some(_),
-                    screen: false,
-                    ..
-                })
-                | Ui(_)
-                | ClientMap {}
-                | App(apps::App {
-                    operation: apps::Op::List | apps::Op::Search | apps::Op::Wait,
-                    ..
-                })
-                | Capabilities {}
-                | Snapshot {}
-                | Players { .. }
-                | Toplevels { .. }
-                | WindowSearch(_)
-                | Pointer {}
-                | Workspaces {}
-                | Outputs {}
-                | Apps {}
-                | Windows { .. }
-                | Find(_)
-                | Inspect { .. }
-                | Cell { .. }
-                | Wait { .. }
-                | Read { .. }
-        );
-        if write && !control {
-            return Err("read_only");
-        }
-        let mut writer = if write {
-            Some(self.writes.lock().await)
-        } else {
-            None
-        };
-        let _reader = if !write {
-            Some(self.readers.acquire().await.map_err(|_| "unavailable")?)
-        } else {
-            None
-        };
-        let physical = matches!(
-            cmd,
-            Key { .. }
-                | Stream { .. }
-                | Pixel(_)
-                | InputSession { .. }
-                | Screenshot { .. }
-                | Locate(_)
-                | Template { .. }
-                | Move(_)
-                | Drag { .. }
-                | Gesture { .. }
-                | Type { .. }
-                | Click { .. }
-                | Scroll { .. }
-                | Mouse(_)
-        );
-        use std::sync::atomic::Ordering;
-        if write
-            && self.paused.load(Ordering::Acquire)
-            && !matches!(
-                cmd,
-                Target { clear: false, .. }
-                    | Stream {
-                        operation: input::stream::ScreenCastOperation::Close
-                    }
-                    | InputSession {
-                        devices: input::Devices::Close
-                    }
-            )
-        {
-            return Err("rebind_required");
-        }
-        let budget = if physical {
-            90
-        } else if matches!(cmd, App(_)) {
-            62
-        } else if matches!(cmd, Wait { .. }) {
-            12
-        } else {
-            6
-        };
-        let target = self.agent.target.lock().await.clone();
-        let result = timeout(
-            Duration::from_secs(budget),
-            agent::TARGET.scope(target, async {
-                self.agent.expand(&mut cmd).await?;
-                use input::{KeyboardCommand as Keyboard, PointerCommand as PointerAction};
-                let slot = writer.as_deref_mut().ok_or("read_only");
-                match cmd {
-                    Ui(q) => self.ui(q).await,
-                    Pixel(q) => Ok(json!(self.sample(q).await?)),
-                    Stream { operation } => Ok(json!(self.screen_cast(operation).await?)),
-                    ClientMap {} => Ok(json!(self.client_map().await?)),
-                    Target { window, pid, clear } => {
-                        let reply = self.agent.bind(window, pid, clear).await?;
-                        self.paused.store(false, Ordering::Release);
-                        Ok(reply)
-                    }
-                    App(q) => apps::execute(q).await,
-                    Analyze {
-                        source,
-                        compare,
-                        region,
-                    } => vision::analyze(source, compare, region).await,
-                    Mouse(path) => Ok(json!(self.trace(path, slot?).await?)),
-                    Wait {
-                        id,
-                        watch,
-                        text,
-                        value,
-                        state,
-                        timeout_ms,
-                    } if watch.enabled() => {
-                        if id.is_some() || text.is_some() || value.is_some() || state.is_some() {
-                            return Err("invalid_condition");
-                        }
-                        input::check_unlocked().await?;
-                        Ok(json!(self.watch(watch, timeout_ms.unwrap_or(1500)).await?))
-                    }
-                    Status {} => Ok(json!(self.status().await)),
-                    InputSession { devices } => Ok(json!(self.configure(slot?, devices).await?)),
-                    Screenshot {
-                        output,
-                        region,
-                        element,
-                        allow_full_screen,
-                    } => match element {
-                        Some(id) if output.is_none() && region.is_none() => {
-                            Ok(json!(self.capture_element(&id, allow_full_screen).await?))
-                        }
-                        None if !allow_full_screen => {
-                            Ok(json!(self.screenshot(output, region).await?))
-                        }
-                        _ => Err("invalid_capture_options"),
-                    },
-                    Template { name, path } => self.templates.store(name, path).await,
-                    Locate(query) => self.templates.locate(query, slot?).await,
-                    Toplevels { titles } => Ok(json!(self.toplevels(titles).await?)),
-                    Window {
-                        id,
-                        action,
-                        workspace,
-                    } => Ok(json!(self.change_window(&id, action, workspace).await?)),
-                    WindowSearch(q) => Ok(json!(self.search_windows(q).await?)),
-                    WindowState(q) => Ok(json!(self.update_window(q).await?)),
-                    WindowGeometry(q) => Ok(json!(self.place_window(q).await?)),
-                    Pointer {} => Ok(json!(self.pointer_position().await?)),
-                    Workspaces {} => Ok(json!(self.workspaces().await?)),
-                    Workspace { number } => Ok(json!(self.switch_workspace(number).await?)),
-                    Capabilities {} | Players { .. } | Media { .. } => {
-                        if write {
-                            input::check_unlocked().await?;
-                        }
-                        services::execute(cmd).await
-                    }
-                    Outputs {} => Ok(json!(self.outputs().await?)),
-                    Key { chord } => {
-                        Ok(json!(self.keyboard(slot?, Keyboard::Key { chord }).await?))
-                    }
-                    Type { value } => {
-                        Ok(json!(self.keyboard(slot?, Keyboard::Type { value }).await?))
-                    }
-                    Move(m) => Ok(json!(self.pointer(slot?, PointerAction::Move(m)).await?)),
-                    Drag { motion, button } => Ok(json!(
-                        self.pointer(slot?, PointerAction::Drag { motion, button })
-                            .await?
-                    )),
-                    Scroll { steps, horizontal } => Ok(json!(
-                        self.pointer(slot?, PointerAction::Scroll { steps, horizontal })
-                            .await?
-                    )),
-                    Click { button, count } => Ok(json!(
-                        self.pointer(slot?, PointerAction::Click { button, count })
-                            .await?
-                    )),
-                    Gesture { sequence } => Ok(json!(
-                        input::send(slot?, input::InputRequest::Gesture { sequence }).await?
-                    )),
-                    _ => {
-                        if write
-                            || matches!(
-                                cmd,
-                                Read { .. }
-                                    | Inspect { .. }
-                                    | Wait { .. }
-                                    | Cell { .. }
-                                    | Find(accessibility::Find { bounds: true, .. })
-                            )
-                        {
-                            input::check_unlocked().await?;
-                        }
-                        use accessibility::{Condition, Edit, Listing};
-                        match cmd {
-                            Apps {} => Ok(json!(self.inventory(Listing::Apps).await?)),
-                            Windows { pid, titles } => Ok(json!(
-                                self.inventory(Listing::Windows { pid, titles }).await?
-                            )),
-                            Snapshot {} => Ok(json!(self.inventory(Listing::Snapshot).await?)),
-                            Find(q) => Ok(json!(self.search(q).await?)),
-                            Inspect { id } => Ok(json!(self.inspect(&id).await?)),
-                            Cell { id, row, column } => {
-                                Ok(json!(self.cell(&id, row, column).await?))
-                            }
-                            Read { id, offset, limit } => Ok(json!(
-                                self.read(&id, offset.unwrap_or(0), limit.unwrap_or(512))
-                                    .await?
-                            )),
-                            Wait {
-                                id,
-                                text,
-                                value,
-                                state,
-                                timeout_ms,
-                                ..
-                            } => {
-                                let condition = match (text, value, state) {
-                                    (Some(t), None, None) if t.chars().count() <= 4096 => {
-                                        Condition::Text(t)
-                                    }
-                                    (None, Some(v), None) if v.is_finite() => Condition::Value(v),
-                                    (None, None, Some(s)) if !s.is_empty() => Condition::State(s),
-                                    _ => return Err("invalid_condition"),
-                                };
-                                Ok(json!(
-                                    self.wait_for(
-                                        &id.ok_or("invalid_condition")?,
-                                        condition,
-                                        timeout_ms.unwrap_or(1500)
-                                    )
-                                    .await?
-                                ))
-                            }
-                            Caret { id, offset } => {
-                                Ok(json!(self.edit(&id, Edit::Caret { offset }).await?))
-                            }
-                            SelectText { id, start, end } => Ok(json!(
-                                self.edit(&id, Edit::SelectText { start, end }).await?
-                            )),
-                            SetValue { id, value } => {
-                                Ok(json!(self.edit(&id, Edit::SetValue { value }).await?))
-                            }
-                            Act {
-                                id,
-                                action,
-                                expect_dialog,
-                            } => Ok(json!(
-                                self.edit(
-                                    &id,
-                                    Edit::Act {
-                                        action,
-                                        expect_dialog
-                                    }
-                                )
-                                .await?
-                            )),
-                            Focus { id } => Ok(json!(self.edit(&id, Edit::Focus).await?)),
-                            Text { id, value } => {
-                                Ok(json!(self.edit(&id, Edit::Text { value }).await?))
-                            }
-                            _ => Err("invalid_command"),
-                        }
-                    }
-                }
-            }),
-        )
-        .await
-        .map_err(|_| if write { "outcome_unknown" } else { "timeout" })?;
-        if result == Err("target_lost") {
-            self.paused.store(true, Ordering::Release);
-        }
-        result
+        Ok(json!(self.dispatch(cmd, control).await?))
     }
 }
 
@@ -642,7 +352,11 @@ impl Server {
         Parameters(request): Parameters<Request>,
     ) -> std::result::Result<CallToolResult, ErrorData> {
         Ok(
-            match self.desktop.execute(request.command, self.control).await {
+            match self
+                .desktop
+                .execute_json(request.command, self.control)
+                .await
+            {
                 Ok(data) => CallToolResult::structured(data),
                 Err(error) => CallToolResult::structured_error(json!({"error": error})),
             },
@@ -696,16 +410,7 @@ async fn run() -> Result<(), Value> {
         print!("{}", agent::skill(&topic)?);
         return Ok(());
     }
-    let desktop = DesktopBackend {
-        stream: Default::default(),
-        paused: Default::default(),
-        events: OnceCell::new(),
-        agent: agent::State::default(),
-        access: OnceCell::new(),
-        writes: Mutex::new(None),
-        templates: vision::Templates::default(),
-        readers: Semaphore::new(4),
-    };
+    let desktop = DesktopBackend::new();
     match args.command.ok_or("missing_command")? {
         Command::Js { source, pid, write } if source == "-" => {
             use std::io::Read;
@@ -717,7 +422,7 @@ async fn run() -> Result<(), Value> {
             println!(
                 "{}",
                 desktop
-                    .execute(Command::Js { source, pid, write }, true)
+                    .execute_json(Command::Js { source, pid, write }, true)
                     .await?
             );
         }
@@ -762,10 +467,13 @@ async fn run() -> Result<(), Value> {
                 let line = line.map_err(|_| "invalid_input")?;
                 let result = match serde_json::from_str(&line) {
                     Err(e) => Err(diagnostic(e, i + 1)),
-                    Ok(cmd) => desktop.execute(cmd, control).await.map_err(|e| match e {
-                        "invalid_command" => script_diagnostic(&line, i + 1),
-                        _ => json!({"error":e,"line":i+1}),
-                    }),
+                    Ok(cmd) => desktop
+                        .execute_json(cmd, control)
+                        .await
+                        .map_err(|e| match e {
+                            "invalid_command" => script_diagnostic(&line, i + 1),
+                            _ => json!({"error":e,"line":i+1}),
+                        }),
                 };
                 match result {
                     Ok(data) => println!("{data}"),
@@ -777,7 +485,7 @@ async fn run() -> Result<(), Value> {
                 }
             }
         }
-        cmd => println!("{}", desktop.execute(cmd, true).await?),
+        cmd => println!("{}", desktop.execute_json(cmd, true).await?),
     }
     Ok(())
 }

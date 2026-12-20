@@ -1,0 +1,318 @@
+//! Shared command policy and typed dispatch for transports and bounded scripts.
+use super::*;
+use crate::{Command, accessibility};
+use tokio::time::{Duration, timeout};
+
+impl DesktopBackend {
+    pub(crate) async fn dispatch(
+        &self,
+        mut cmd: Command,
+        control: bool,
+    ) -> Result<DesktopResponse> {
+        use Command::*;
+        let write = !matches!(
+            cmd,
+            Status {}
+                | Pixel(pixel::PixelSampleRequest {
+                    source: Some(_),
+                    screen: false,
+                    ..
+                })
+                | Ui(_)
+                | ClientMap {}
+                | App(apps::App {
+                    operation: apps::Op::List | apps::Op::Search | apps::Op::Wait,
+                    ..
+                })
+                | Capabilities {}
+                | Snapshot {}
+                | Players { .. }
+                | Toplevels { .. }
+                | WindowSearch(_)
+                | Pointer {}
+                | Workspaces {}
+                | Outputs {}
+                | Apps {}
+                | Windows { .. }
+                | Find(_)
+                | Inspect { .. }
+                | Cell { .. }
+                | Wait { .. }
+                | Read { .. }
+        );
+        if write && !control {
+            return Err("read_only");
+        }
+        let mut writer = if write {
+            Some(self.writes.lock().await)
+        } else {
+            None
+        };
+        let _reader = if !write {
+            Some(self.readers.acquire().await.map_err(|_| "unavailable")?)
+        } else {
+            None
+        };
+        let physical = matches!(
+            cmd,
+            Key { .. }
+                | Stream { .. }
+                | Pixel(_)
+                | InputSession { .. }
+                | Screenshot { .. }
+                | Locate(_)
+                | Template { .. }
+                | Move(_)
+                | Drag { .. }
+                | Gesture { .. }
+                | Type { .. }
+                | Click { .. }
+                | Scroll { .. }
+                | Mouse(_)
+        );
+        use std::sync::atomic::Ordering;
+        if write
+            && self.paused.load(Ordering::Acquire)
+            && !matches!(
+                cmd,
+                Target { clear: false, .. }
+                    | Stream {
+                        operation: input::stream::ScreenCastOperation::Close
+                    }
+                    | InputSession {
+                        devices: input::Devices::Close
+                    }
+            )
+        {
+            return Err("rebind_required");
+        }
+        let budget = if physical {
+            90
+        } else if matches!(cmd, App(_)) {
+            62
+        } else if matches!(cmd, Wait { .. }) {
+            12
+        } else {
+            6
+        };
+        let target = self.agent.target.lock().await.clone();
+        let result = timeout(
+            Duration::from_secs(budget),
+            agent::TARGET.scope(target, async {
+                self.agent.expand(&mut cmd).await?;
+                use DesktopResponse as Reply;
+                use input::{KeyboardCommand as Keyboard, PointerCommand as PointerAction};
+                if matches!(
+                    cmd,
+                    Window { .. } | WindowGeometry(_) | WindowState(_) | Workspace { .. }
+                ) {
+                    input::check_unlocked().await?;
+                }
+                let slot = writer.as_deref_mut().ok_or("read_only");
+                match cmd {
+                    Ui(q) => self.ui(q).await.map(Reply::Ui),
+                    Pixel(q) => Ok(Reply::Pixel(self.sample(q).await?)),
+                    Stream { operation } => Ok(Reply::Stream(self.screen_cast(operation).await?)),
+                    ClientMap {} => Ok(Reply::ClientMap(self.client_map().await?)),
+                    Target { window, pid, clear } => {
+                        let reply = self.agent.bind(window, pid, clear).await?;
+                        self.paused.store(false, Ordering::Release);
+                        Ok(Reply::Target(reply))
+                    }
+                    App(q) => apps::execute(q).await.map(Reply::App),
+                    Analyze {
+                        source,
+                        compare,
+                        region,
+                    } => vision::analyze(source, compare, region)
+                        .await
+                        .map(Reply::Analysis),
+                    Mouse(path) => Ok(Reply::Input(self.trace(path, slot?).await?)),
+                    Wait {
+                        id,
+                        watch,
+                        text,
+                        value,
+                        state,
+                        timeout_ms,
+                    } if watch.enabled() => {
+                        if id.is_some() || text.is_some() || value.is_some() || state.is_some() {
+                            return Err("invalid_condition");
+                        }
+                        input::check_unlocked().await?;
+                        Ok(Reply::Match(
+                            self.watch(watch, timeout_ms.unwrap_or(1500)).await?,
+                        ))
+                    }
+                    Status {} => Ok(Reply::Status(self.status().await)),
+                    InputSession { devices } => {
+                        Ok(Reply::Session(self.configure(slot?, devices).await?))
+                    }
+                    Screenshot {
+                        output,
+                        region,
+                        element,
+                        allow_full_screen,
+                    } => match element {
+                        Some(id) if output.is_none() && region.is_none() => Ok(Reply::Screenshot(
+                            self.capture_element(&id, allow_full_screen).await?,
+                        )),
+                        None if !allow_full_screen => {
+                            Ok(Reply::Screenshot(self.screenshot(output, region).await?))
+                        }
+                        _ => Err("invalid_capture_options"),
+                    },
+                    Template { name, path } => {
+                        self.templates.store(name, path).await.map(Reply::Template)
+                    }
+                    Locate(query) => self
+                        .templates
+                        .locate(query, slot?)
+                        .await
+                        .map(Reply::Locations),
+                    Toplevels { titles } => Ok(Reply::Windows(self.toplevels(titles).await?)),
+                    Window {
+                        id,
+                        action,
+                        workspace,
+                    } => Ok(Reply::WindowChange(
+                        self.change_window(&id, action, workspace).await?,
+                    )),
+                    WindowSearch(q) => Ok(Reply::Windows(self.search_windows(q).await?)),
+                    WindowState(q) => Ok(Reply::WindowChange(self.update_window(q).await?)),
+                    WindowGeometry(q) => Ok(Reply::WindowChange(self.place_window(q).await?)),
+                    Pointer {} => Ok(Reply::Pointer(self.pointer_position().await?)),
+                    Workspaces {} => Ok(Reply::Workspaces(self.workspaces().await?)),
+                    Workspace { number } => {
+                        Ok(Reply::Workspaces(self.switch_workspace(number).await?))
+                    }
+                    Capabilities {} | Players { .. } | Media { .. } => {
+                        if write {
+                            input::check_unlocked().await?;
+                        }
+                        services::execute(cmd).await.map(Reply::Services)
+                    }
+                    Outputs {} => Ok(Reply::Outputs(self.outputs().await?)),
+                    Key { chord } => Ok(Reply::Input(
+                        self.keyboard(slot?, Keyboard::Key { chord }).await?,
+                    )),
+                    Type { value } => Ok(Reply::Input(
+                        self.keyboard(slot?, Keyboard::Type { value }).await?,
+                    )),
+                    Move(m) => Ok(Reply::Input(
+                        self.pointer(slot?, PointerAction::Move(m)).await?,
+                    )),
+                    Drag { motion, button } => Ok(Reply::Input(
+                        self.pointer(slot?, PointerAction::Drag { motion, button })
+                            .await?,
+                    )),
+                    Scroll { steps, horizontal } => Ok(Reply::Input(
+                        self.pointer(slot?, PointerAction::Scroll { steps, horizontal })
+                            .await?,
+                    )),
+                    Click { button, count } => Ok(Reply::Input(
+                        self.pointer(slot?, PointerAction::Click { button, count })
+                            .await?,
+                    )),
+                    Gesture { sequence } => Ok(Reply::Input(
+                        input::send(slot?, input::InputRequest::Gesture { sequence }).await?,
+                    )),
+                    _ => {
+                        if write
+                            || matches!(
+                                cmd,
+                                Read { .. }
+                                    | Inspect { .. }
+                                    | Wait { .. }
+                                    | Cell { .. }
+                                    | Find(accessibility::Find { bounds: true, .. })
+                            )
+                        {
+                            input::check_unlocked().await?;
+                        }
+                        use accessibility::{Condition, Edit, Listing};
+                        match cmd {
+                            Apps {} => Ok(Reply::Inventory(self.inventory(Listing::Apps).await?)),
+                            Windows { pid, titles } => Ok(Reply::Inventory(
+                                self.inventory(Listing::Windows { pid, titles }).await?,
+                            )),
+                            Snapshot {} => {
+                                Ok(Reply::Inventory(self.inventory(Listing::Snapshot).await?))
+                            }
+                            Find(q) => Ok(Reply::Tree(self.search(q).await?)),
+                            Inspect { id } => {
+                                Ok(Reply::Element(Box::new(self.inspect(&id).await?)))
+                            }
+                            Cell { id, row, column } => {
+                                Ok(Reply::Cell(Box::new(self.cell(&id, row, column).await?)))
+                            }
+                            Read { id, offset, limit } => Ok(Reply::Content(
+                                self.read(&id, offset.unwrap_or(0), limit.unwrap_or(512))
+                                    .await?,
+                            )),
+                            Wait {
+                                id,
+                                text,
+                                value,
+                                state,
+                                timeout_ms,
+                                ..
+                            } => {
+                                let condition = match (text, value, state) {
+                                    (Some(t), None, None) if t.chars().count() <= 4096 => {
+                                        Condition::Text(t)
+                                    }
+                                    (None, Some(v), None) if v.is_finite() => Condition::Value(v),
+                                    (None, None, Some(s)) if !s.is_empty() => Condition::State(s),
+                                    _ => return Err("invalid_condition"),
+                                };
+                                Ok(Reply::Match(
+                                    self.wait_for(
+                                        &id.ok_or("invalid_condition")?,
+                                        condition,
+                                        timeout_ms.unwrap_or(1500),
+                                    )
+                                    .await?,
+                                ))
+                            }
+                            Caret { id, offset } => {
+                                Ok(Reply::Edit(self.edit(&id, Edit::Caret { offset }).await?))
+                            }
+                            SelectText { id, start, end } => Ok(Reply::Edit(
+                                self.edit(&id, Edit::SelectText { start, end }).await?,
+                            )),
+                            SetValue { id, value } => {
+                                Ok(Reply::Edit(self.edit(&id, Edit::SetValue { value }).await?))
+                            }
+                            Act {
+                                id,
+                                action,
+                                expect_dialog,
+                            } => Ok(Reply::Edit(
+                                self.edit(
+                                    &id,
+                                    Edit::Act {
+                                        action,
+                                        expect_dialog,
+                                    },
+                                )
+                                .await?,
+                            )),
+                            Focus { id } => Ok(Reply::Edit(self.edit(&id, Edit::Focus).await?)),
+                            Text { id, value } => {
+                                Ok(Reply::Edit(self.edit(&id, Edit::Text { value }).await?))
+                            }
+                            _ => Err("invalid_command"),
+                        }
+                    }
+                }
+            }),
+        )
+        .await
+        .map_err(|_| if write { "outcome_unknown" } else { "timeout" })?;
+        if matches!(result, Err("target_lost")) {
+            self.paused.store(true, Ordering::Release);
+        }
+        result
+    }
+}

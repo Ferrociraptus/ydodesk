@@ -1,7 +1,26 @@
 use crate::{Result, input, wm};
 use rmcp::schemars::{self, JsonSchema};
 use serde::Deserialize;
-use serde_json::{Value, json};
+#[derive(serde::Serialize)]
+pub struct Application {
+    id: String,
+    name: String,
+}
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+pub enum ApplicationReply {
+    Focus(wm::VerifiedWindowChange),
+    Window {
+        id: String,
+    },
+    Launch {
+        requested: bool,
+    },
+    Catalog {
+        items: Vec<Application>,
+        truncated: bool,
+    },
+}
 use std::{collections::BTreeMap, env, fs, path::PathBuf, time::Duration};
 
 #[derive(Debug, Clone, Copy, clap::ValueEnum, Deserialize, JsonSchema)]
@@ -82,7 +101,7 @@ fn entries() -> BTreeMap<String, (String, PathBuf)> {
     }
     apps
 }
-pub async fn execute(q: App) -> Result<Value> {
+pub async fn execute(q: App) -> Result<ApplicationReply> {
     use Op::*;
     if matches!(q.operation, Launch | Focus) {
         input::check_unlocked().await?;
@@ -115,14 +134,14 @@ pub async fn execute(q: App) -> Result<Value> {
         .map_err(|_| "condition_timeout")??;
         if matches!(q.operation, Focus) {
             input::check_unlocked().await?;
-            return Ok(json!(
+            return Ok(ApplicationReply::Focus(
                 wm::DesktopBackendDispatcher::detect()
                     .await?
                     .change(&id, wm::Action::Focus, None)
-                    .await?
+                    .await?,
             ));
         }
-        return Ok(json!({"id":id}));
+        return Ok(ApplicationReply::Window { id });
     }
     let mut apps = tokio::task::spawn_blocking(entries)
         .await
@@ -157,7 +176,7 @@ pub async fn execute(q: App) -> Result<Value> {
         if !result.success() {
             return Err("launch_failed");
         }
-        return Ok(json!({"requested":true}));
+        return Ok(ApplicationReply::Launch { requested: true });
     }
     let query = query.to_lowercase();
     let mut rows: Vec<_> = apps
@@ -165,10 +184,13 @@ pub async fn execute(q: App) -> Result<Value> {
         .filter(|(id, (name, _))| {
             id.to_lowercase().contains(&query) || name.to_lowercase().contains(&query)
         })
-        .map(|(id, (name, _))| json!({"id":id,"name":name}))
+        .map(|(id, (name, _))| Application { id, name })
         .take(257)
         .collect();
     let truncated = rows.len() > 256;
     rows.truncate(256);
-    Ok(json!({"items":rows,"truncated":truncated}))
+    Ok(ApplicationReply::Catalog {
+        items: rows,
+        truncated,
+    })
 }

@@ -1,7 +1,41 @@
 //! Typed session-bus operations. Do not autostart a player or require a specific desktop.
 use crate::{Command, Result};
 use futures_util::{StreamExt, stream};
-use serde_json::{Value, json};
+#[derive(serde::Serialize)]
+pub struct PlayerInfo {
+    player: String,
+    status: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    actions: Option<Option<Vec<&'static str>>>,
+}
+
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+pub enum ServiceReply {
+    Unavailable {
+        session_bus: bool,
+    },
+    Capabilities {
+        session_bus: bool,
+        atspi: bool,
+        portal: bool,
+        screen_saver: bool,
+        kwin: bool,
+        gnome_shell: bool,
+        players: usize,
+        file_manager: bool,
+        notifications: bool,
+        tray: bool,
+        power: bool,
+    },
+    Players {
+        items: Vec<PlayerInfo>,
+        truncated: bool,
+    },
+    Sent {
+        sent: bool,
+    },
+}
 use std::time::Duration;
 use tokio::time::timeout;
 use zbus::{Connection, Proxy, fdo::DBusProxy};
@@ -88,28 +122,34 @@ async fn player_actions(proxy: &Proxy<'_>) -> Option<Vec<&'static str>> {
     )
 }
 
-async fn player_info(bus: &Connection, dbus: &DBusProxy<'_>, id: &str, actions: bool) -> Value {
-    let mut item = json!({"player":id,"status":null});
-    if actions {
-        item["actions"] = Value::Null;
-    }
+async fn player_info(
+    bus: &Connection,
+    dbus: &DBusProxy<'_>,
+    id: &str,
+    actions: bool,
+) -> PlayerInfo {
+    let mut item = PlayerInfo {
+        player: id.to_owned(),
+        status: None,
+        actions: actions.then_some(None),
+    };
     let _ = timeout(Duration::from_millis(450), async {
         let Ok(proxy) = player(bus, dbus, &format!("{MPRIS}{id}")).await else {
             return;
         };
-        item["status"] = json!(proxy.get_property::<String>("PlaybackStatus").await.ok());
+        item.status = proxy.get_property::<String>("PlaybackStatus").await.ok();
         if actions {
-            item["actions"] = json!(player_actions(&proxy).await);
+            item.actions = Some(player_actions(&proxy).await);
         }
     })
     .await;
     item
 }
 
-pub async fn execute(cmd: Command) -> Result<Value> {
+pub async fn execute(cmd: Command) -> Result<ServiceReply> {
     let Ok(bus) = Connection::session().await else {
         return if matches!(cmd, Command::Capabilities {}) {
-            Ok(json!({"session_bus":false}))
+            Ok(ServiceReply::Unavailable { session_bus: false })
         } else {
             Err("no_session_bus")
         };
@@ -123,15 +163,22 @@ pub async fn execute(cmd: Command) -> Result<Value> {
         .collect();
     players.sort_unstable();
     match cmd {
-        Command::Capabilities {} => Ok(json!({
-            "session_bus":true, "atspi":has("org.a11y.Bus"),"portal":has("org.freedesktop.portal.Desktop"),
-            "screen_saver":crate::input::SCREEN_SAVERS.iter().any(|(service, _)| has(service)),
-            "kwin":has("org.kde.KWin"),"gnome_shell":has("org.gnome.Shell"),
-            "players":players.len(),"file_manager":has("org.freedesktop.FileManager1"),
-            "notifications":has("org.freedesktop.Notifications"),
-            "tray":has("org.kde.StatusNotifierWatcher") || has("org.freedesktop.StatusNotifierWatcher"),
-            "power":has("org.freedesktop.PowerManagement")
-        })),
+        Command::Capabilities {} => Ok(ServiceReply::Capabilities {
+            session_bus: true,
+            atspi: has("org.a11y.Bus"),
+            portal: has("org.freedesktop.portal.Desktop"),
+            screen_saver: crate::input::SCREEN_SAVERS
+                .iter()
+                .any(|(service, _)| has(service)),
+            kwin: has("org.kde.KWin"),
+            gnome_shell: has("org.gnome.Shell"),
+            players: players.len(),
+            file_manager: has("org.freedesktop.FileManager1"),
+            notifications: has("org.freedesktop.Notifications"),
+            tray: has("org.kde.StatusNotifierWatcher")
+                || has("org.freedesktop.StatusNotifierWatcher"),
+            power: has("org.freedesktop.PowerManagement"),
+        }),
         Command::Players { actions } => {
             let bus = &bus;
             let dbus = &dbus;
@@ -141,7 +188,10 @@ pub async fn execute(cmd: Command) -> Result<Value> {
                 .buffered(8)
                 .collect::<Vec<_>>()
                 .await;
-            Ok(json!({"items":items, "truncated":total > 32}))
+            Ok(ServiceReply::Players {
+                items,
+                truncated: total > 32,
+            })
         }
         Command::Media { player: id, action } => {
             if !players.contains(&id) {
@@ -168,7 +218,7 @@ pub async fn execute(cmd: Command) -> Result<Value> {
                 .call::<_, _, ()>(action.method(), &())
                 .await
                 .map_err(|_| "outcome_unknown")?;
-            Ok(json!({"sent":true}))
+            Ok(ServiceReply::Sent { sent: true })
         }
         _ => Err("invalid_command"),
     }

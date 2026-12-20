@@ -5,7 +5,39 @@ use image::{ImageReader, RgbImage};
 use rayon::prelude::*;
 use rmcp::schemars::{self, JsonSchema};
 use serde::Deserialize;
-use serde_json::{Value, json};
+#[derive(serde::Serialize)]
+pub struct Analysis {
+    region: [u32; 4],
+    mean_rgb: [u64; 3],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    changed: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    bounds: Option<[u32; 4]>,
+}
+#[derive(serde::Serialize)]
+pub struct TemplateInfo {
+    name: String,
+    width: u32,
+    height: u32,
+}
+#[derive(serde::Serialize)]
+struct TemplateMatch {
+    x: u32,
+    y: u32,
+    center: [u32; 2],
+    score: f64,
+}
+#[derive(serde::Serialize)]
+pub struct Locations {
+    width: u32,
+    height: u32,
+    matches: Vec<TemplateMatch>,
+    truncated: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    paths: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    motion: Option<input::InputReceipt>,
+}
 use std::{
     collections::HashMap,
     io::{Cursor, Read},
@@ -118,7 +150,7 @@ pub async fn analyze(
     source: String,
     compare: Option<String>,
     spec: Option<String>,
-) -> Result<Value> {
+) -> Result<Analysis> {
     tokio::task::spawn_blocking(move || {
         let frame = decode(&source, 8192)?;
         let reference = compare.map(|p| decode(&p, 8192)).transpose()?;
@@ -150,14 +182,12 @@ pub async fn analyze(
                 }
             }
         }
-        let mut out = json!({"region":[x,y,w,h],"mean_rgb":total.map(|n|n/u64::from(w*h))});
-        if reference.is_some() {
-            out["changed"] = json!(count);
-            if count > 0 {
-                out["bounds"] = json!([l, t, r - l + 1, b - t + 1]);
-            }
-        }
-        Ok(out)
+        Ok(Analysis {
+            region: [x, y, w, h],
+            mean_rgb: total.map(|n| n / u64::from(w * h)),
+            changed: reference.map(|_| count),
+            bounds: (count > 0).then(|| [l, t, r - l + 1, b - t + 1]),
+        })
     })
     .await
     .map_err(|_| "invalid_image")?
@@ -244,7 +274,7 @@ impl Templates {
             .map_err(|_| "invalid_image")?
     }
 
-    pub async fn store(&self, name: String, path: String) -> Result<Value> {
+    pub async fn store(&self, name: String, path: String) -> Result<TemplateInfo> {
         if name.is_empty()
             || name.len() > 64
             || !name
@@ -258,12 +288,16 @@ impl Templates {
         if map.len() >= 8 && !map.contains_key(&name) {
             return Err("template_limit");
         }
-        let reply = json!({"name":name,"width":image.width(),"height":image.height()});
+        let reply = TemplateInfo {
+            name: name.clone(),
+            width: image.width(),
+            height: image.height(),
+        };
         map.insert(name, image);
         Ok(reply)
     }
 
-    pub async fn locate(&self, q: Locate, slot: &mut Option<input::Session>) -> Result<Value> {
+    pub async fn locate(&self, q: Locate, slot: &mut Option<input::Session>) -> Result<Locations> {
         let limit = q.limit.unwrap_or(8);
         let threshold = q.threshold.unwrap_or(1.0);
         let ms = q.timeout_ms.unwrap_or(0);
@@ -338,14 +372,22 @@ impl Templates {
             .take(limit)
             .map(|&(error, y, x)| {
                 let score = 1.0 - error as f64 / (pattern.as_raw().len() as f64 * 255.0);
-                json!({"x":x,"y":y,"center":[x+w/2,y+h/2],"score":score})
+                TemplateMatch {
+                    x,
+                    y,
+                    center: [x + w / 2, y + h / 2],
+                    score,
+                }
             })
             .collect::<Vec<_>>();
-        let mut reply =
-            json!({"width":w,"height":h,"matches":matches,"truncated":hits.len()>limit});
-        if q.screen {
-            reply["paths"] = json!(paths);
-        }
+        let mut reply = Locations {
+            width: w,
+            height: h,
+            matches,
+            truncated: hits.len() > limit,
+            paths: q.screen.then_some(paths),
+            motion: None,
+        };
         if let Some((scale, ox, oy)) = mapping {
             let &[(_, y, x)] = hits.as_slice() else {
                 return Err("unique_match_required");
@@ -359,12 +401,12 @@ impl Templates {
                 duration_ms: None,
                 absolute: true,
             };
-            reply["motion"] = json!(
+            reply.motion = Some(
                 input::send(
                     slot,
-                    input::InputRequest::Pointer(input::PointerCommand::Move(motion))
+                    input::InputRequest::Pointer(input::PointerCommand::Move(motion)),
                 )
-                .await?
+                .await?,
             );
         }
         Ok(reply)
