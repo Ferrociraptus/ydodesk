@@ -219,7 +219,19 @@ impl DesktopBackend {
         let mut req = match method {
             "ui" => options(
                 args.first(),
-                &["within", "limit", "all", "bounds", "diff", "brief", "role"],
+                &[
+                    "within",
+                    "limit",
+                    "all",
+                    "bounds",
+                    "diff",
+                    "brief",
+                    "role",
+                    "focused",
+                    "editable",
+                    "active_dialog",
+                    "fields",
+                ],
             )?,
             "find" => options(
                 args.first(),

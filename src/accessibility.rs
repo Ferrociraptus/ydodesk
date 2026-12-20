@@ -385,7 +385,7 @@ pub(crate) async fn find_once(
     pinned: &mut Option<VecDeque<Object>>,
     tree: bool,
 ) -> Result<Tree> {
-    walk(access, cmd, pinned, tree, false).await
+    walk(access, cmd, pinned, tree, None).await
 }
 
 pub(crate) async fn walk(
@@ -393,8 +393,9 @@ pub(crate) async fn walk(
     cmd: &Find,
     pinned: &mut Option<VecDeque<Object>>,
     tree: bool,
-    brief: bool,
+    ui: Option<&crate::agent::Ui>,
 ) -> Result<Tree> {
+    let brief = ui.is_some_and(|q| q.brief);
     let Find {
         pid,
         name,
@@ -464,6 +465,10 @@ pub(crate) async fn walk(
             };
             let include = (!*exact || Some(&node.name) == name.as_ref())
                 && node.matches(name, role, state)
+                && ui.is_none_or(|q| {
+                    (!q.focused || node.states.contains(State::Focused))
+                        && (!q.editable || node.states.contains(State::Editable))
+                })
                 && (!tree
                     || !node.name.is_empty()
                     || !matches!(node.role, Role::Filler | Role::Panel | Role::Unknown));
@@ -828,7 +833,7 @@ pub async fn screen_rect(access: &AccessibilityConnection, id: &str) -> Result<[
     Ok([x, y, w, h])
 }
 
-async fn dialogs(access: &AccessibilityConnection, pid: u32) -> Result<Vec<String>> {
+pub(crate) async fn dialogs(access: &AccessibilityConnection, pid: u32) -> Result<Vec<String>> {
     let rows = list(
         access,
         &Listing::Windows {

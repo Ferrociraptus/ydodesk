@@ -536,6 +536,35 @@ async fn compact_session_and_script() {
     let p = pid.to_string();
     let ui = serde_json::json!({"cmd":"ui","pid":pid,"all":true,"bounds":true,"limit":200});
     assert!(bus.run(&["ui", "--pid", &p, "--limit", "200"])["items"].is_array());
+    let selected = bus.run(&[
+        "ui",
+        "--pid",
+        &p,
+        "--all",
+        "--editable",
+        "--focused",
+        "--fields",
+        "name",
+        "--limit",
+        "1",
+    ]);
+    assert_eq!(
+        selected["items"],
+        serde_json::json!([{"id":"@1","name":"Message"}])
+    );
+    assert_eq!(
+        bus.run(&["ui", "--pid", &p, "--active-dialog"])["error"],
+        "dialog_not_found"
+    );
+    let projection = serde_json::json!({"cmd":"ui","pid":pid,"all":true,"fields":["name","states","parent","role","editable"],"focused":true});
+    let mut delta = projection.clone();
+    delta["diff"] = true.into();
+    let reduced = bus.pipe(&["batch"], &format!("{projection}\n{delta}"));
+    assert_eq!(
+        reduced[0]["items"][0]["states"],
+        serde_json::json!(["focused"])
+    );
+    assert_eq!(reduced[1]["changed"], serde_json::json!([]));
     let mut diff = ui.clone();
     diff["diff"] = serde_json::json!(true);
     let rows = bus.pipe(
@@ -631,6 +660,16 @@ async fn compact_session_and_script() {
     let response = bus.run(&["act", button.as_str().unwrap(), "press", "--expect-dialog"]);
     assert_eq!(response["verified"], true, "{response}");
     let _conn = worker.await.unwrap();
+    let dialog = bus.run(&[
+        "ui",
+        "--pid",
+        &p,
+        "--all",
+        "--active-dialog",
+        "--fields",
+        "role,name",
+    ]);
+    assert_eq!(dialog["items"][0]["name"], "Prompt", "{dialog}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -22,10 +22,25 @@ pub fn skill(topic: &str) -> Result<&'static str> {
 #[derive(Debug, clap::Args, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Ui {
+    /// Require keyboard focus before counting a match.
+    #[arg(long)]
+    #[serde(default)]
+    pub focused: bool,
+    #[arg(long)]
+    #[serde(default)]
+    pub editable: bool,
+    /// Scope to the sole active AT-SPI dialog of the selected PID.
+    #[arg(long)]
+    #[serde(default)]
+    active_dialog: bool,
+    /// Project rows to objects, always including id.
+    #[arg(long, value_delimiter = ',')]
+    #[serde(default)]
+    fields: Vec<Field>,
     /// Skip table contents and keep a reference to the table.
     #[arg(long)]
     #[serde(default)]
-    brief: bool,
+    pub brief: bool,
     /// Restrict rows to a role, e.g. button.
     #[arg(long)]
     role: Option<String>,
@@ -50,14 +65,51 @@ pub struct Ui {
     all: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, clap::ValueEnum, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+enum Field {
+    Id,
+    Parent,
+    Role,
+    Name,
+    Actions,
+    Bounds,
+    States,
+    Editable,
+    Readable,
+    Hint,
+    Folded,
+}
+
 #[derive(Clone, PartialEq, serde::Serialize)]
-struct CompactRow(
-    String,
-    String,
-    &'static str,
-    Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")] Option<Details>,
-);
+#[serde(untagged)]
+enum CompactRow {
+    Full(
+        String,
+        String,
+        &'static str,
+        Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")] Option<Details>,
+    ),
+    Selected {
+        id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        parent: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        role: Option<&'static str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        #[serde(flatten)]
+        details: Details,
+    },
+}
+impl CompactRow {
+    fn id(&self) -> &str {
+        match self {
+            Self::Full(id, ..) | Self::Selected { id, .. } => id,
+        }
+    }
+}
 
 #[derive(Clone, Default, PartialEq, serde::Serialize)]
 struct Details {
@@ -269,7 +321,7 @@ impl DesktopBackend {
             })
             .await
     }
-    pub async fn ui(&self, q: Ui) -> Result<UiSnapshot> {
+    pub async fn ui(&self, mut q: Ui) -> Result<UiSnapshot> {
         input::check_unlocked().await?;
         if q.pid.is_some() && q.active {
             return Err("invalid_target");
@@ -284,32 +336,64 @@ impl DesktopBackend {
             .or_else(|| window.as_ref()?.pid)
             .ok_or("pid_unavailable")?;
         let mut cache = self.agent.cache.lock().await;
+        if q.active_dialog {
+            if q.within.is_some() {
+                return Err("invalid_target");
+            }
+            let dialogs = accessibility::dialogs(self.access().await?, pid).await?;
+            q.within = Some(match dialogs.as_slice() {
+                [id] => id.clone(),
+                [] => return Err("dialog_not_found"),
+                _ => return Err("ambiguous_dialog"),
+            });
+        }
         let wid = window.as_ref().map(|w| cache.alias(&w.id)).transpose()?;
         let key = format!(
-            "{pid}:{wid:?}:{:?}:{}:{}:{:?}:{}:{:?}",
-            q.within, q.bounds, q.all, q.limit, q.brief, q.role
+            "{pid}:{wid:?}:{:?}:{}:{}:{:?}:{}:{:?}:{}:{}:{}:{:?}",
+            q.within,
+            q.bounds,
+            q.all,
+            q.limit,
+            q.brief,
+            q.role,
+            q.focused,
+            q.editable,
+            q.active_dialog,
+            q.fields
         );
+        let full = q.fields.is_empty();
+        let has = |field| full || q.fields.contains(&field);
         let cmd = accessibility::Find {
             pid,
             name: None,
-            role: q.role,
+            role: q.role.clone(),
             state: (!q.all).then(|| "showing".into()),
             all: false,
-            within: q.within,
+            within: q.within.clone(),
             exact: false,
-            compact: false,
-            bounds: q.bounds,
+            compact: ![
+                Field::Actions,
+                Field::Hint,
+                Field::Editable,
+                Field::Readable,
+                Field::States,
+            ]
+            .into_iter()
+            .any(has),
+            bounds: q.bounds || q.fields.contains(&Field::Bounds),
             timeout_ms: None,
             limit: Some(q.limit.unwrap_or(64)),
         };
         let tree =
-            accessibility::walk(self.access().await?, &cmd, &mut None, true, q.brief).await?;
+            accessibility::walk(self.access().await?, &cmd, &mut None, true, Some(&q)).await?;
         let mut rows = BTreeMap::new();
         let mut items = Vec::new();
         let partial = tree.partial();
         for row in tree.items {
             let id = cache.alias(&row.id)?;
-            let parent = cache.alias(row.parent.as_deref().unwrap_or_default())?;
+            let parent = has(Field::Parent)
+                .then(|| cache.alias(row.parent.as_deref().unwrap_or_default()))
+                .transpose()?;
             let states = row
                 .states
                 .unwrap_or_default()
@@ -322,22 +406,36 @@ impl DesktopBackend {
                 })
                 .collect();
             let details = Details {
-                actions: row.actions,
-                window_rect: row.window_rect,
-                editable: row.editable,
-                readable: row.readable,
-                hint: row.hint,
-                hint_source: row.hint_source,
-                folded: row.folded,
-                states,
+                actions: row.actions.filter(|_| has(Field::Actions)),
+                window_rect: row.window_rect.filter(|_| has(Field::Bounds)),
+                editable: row.editable.filter(|_| has(Field::Editable)),
+                readable: row.readable.filter(|_| has(Field::Readable)),
+                hint: row.hint.filter(|_| has(Field::Hint)),
+                hint_source: row.hint_source.filter(|_| has(Field::Hint)),
+                folded: row.folded.filter(|_| has(Field::Folded)),
+                states: if has(Field::States) {
+                    states
+                } else {
+                    Vec::new()
+                },
             };
-            let item = CompactRow(
-                id.clone(),
-                parent,
-                row.role,
-                row.name,
-                (details != Details::default()).then_some(details),
-            );
+            let item = if full {
+                CompactRow::Full(
+                    id.clone(),
+                    parent.unwrap_or_default(),
+                    row.role,
+                    row.name,
+                    (details != Details::default()).then_some(details),
+                )
+            } else {
+                CompactRow::Selected {
+                    id: id.clone(),
+                    parent,
+                    role: has(Field::Role).then_some(row.role),
+                    name: row.name.filter(|_| has(Field::Name)),
+                    details,
+                }
+            };
             rows.insert(id, item.clone());
             items.push(item);
         }
@@ -358,7 +456,7 @@ impl DesktopBackend {
             result.changed = Some(
                 items
                     .into_iter()
-                    .filter(|v| old.get(&v.0) != Some(v))
+                    .filter(|v| old.get(v.id()) != Some(v))
                     .collect(),
             );
             if !partial {
