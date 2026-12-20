@@ -9,6 +9,9 @@ Plain batch exits on error. With --interactive continue only on continuing=true.
 | permission_busy / secret_service_unavailable | Check for another grant operation or a missing secret-tool and unlocked Secret Service. |
 | invalid_command | Batch line and script validation step count from 1. Check missing_field or reason. Use `ydodesk COMMAND --help` for arguments and MCP schema for JSON keys. |
 | invalid_target / invalid_timeout | For app wait use one PID or one identifier. Timeout is 1–60000 ms. |
+| invalid_coordinate | JSON pixel values are integers without quotes. Percentages are strings like "50%". |
+| rebind_required | After focus loss, confirm the destination, issue target with the observed window ID, then check for partial effects. |
+| stream_required | After explicit authorization open a stream in this controlled batch or MCP session. |
 | invalid_limit | ui and find take 1–512. Narrow by subtree if truncated. |
 | snapshot_required | Take a fresh ui snapshot with the intended scope before diff. |
 | stale_id / ambiguous_window | Refresh inventory, confirm identity and narrow. Never choose the first match by default. |

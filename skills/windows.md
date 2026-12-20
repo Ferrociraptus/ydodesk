@@ -1,6 +1,6 @@
 # Identify the window
 
-For launchers that terminate children on exit, keep a separate batch open for launching. Replace DESKTOP_ID with an actual search result.
+requested=true means launch was submitted. Wait for a window, then wait for AT-SPI registration. If app_not_found follows activation, check the PID before considering a relaunch. Avoid repeated launch requests. For launchers that terminate children on exit, keep a separate batch open for launching. Replace DESKTOP_ID with an actual search result.
 
 ```jsonl
 {"cmd":"app","operation":"launch","query":"DESKTOP_ID"}

@@ -1,5 +1,15 @@
 # Inspect only authorized pixels
 
+Prefer pixel X Y --source FILE for one color. With permission to share one monitor, use a single controlled batch for the following commands. Stream pixels are frame coordinates. Compare the returned fingerprint for the same square using compare. No file is written unless you request stream save.
+
+```jsonl
+{"cmd":"stream","operation":"open"}
+{"cmd":"pixel","x":40,"y":50,"size":8,"screen":true}
+{"cmd":"stream","operation":"close"}
+```
+
+With explicitly authorized native capture use pixel --screen directly, without opening a stream. Use output-local logical coordinates for Wayland or root pixels for X11. A difference does not identify a shape.
+
 For an authorized visible element, reuse a reference in the same controlled process. Substitute the observed ID. Confirm that the area is unobstructed and contains no sensitive information.
 
 ```jsonl

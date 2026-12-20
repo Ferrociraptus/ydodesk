@@ -1,6 +1,6 @@
 # Authorized input
 
-Use `ydodesk batch --interactive --control` for one request at a time. Wait for each reply. A validation error with continuing=true keeps the process alive. Correct the request and verify prior effects. Plain batch stops on error.
+Use `ydodesk batch --interactive --control` for one request at a time. Wait for each reply. A validation error with continuing=true keeps the process alive. Correct the request and verify prior effects. Plain batch stops on error. In interactive mode target_lost pauses changes. Inspect the active window and document. Bind the verified window again in a separate target request. Never replay a partial gesture. Keep a single input-session with both devices when authorized.
 
 RemoteDesktop v2 may restore a previous grant for the exact device set. Only the owner should opt in with `ydodesk permissions grant --devices both`. Use `permissions status` for the same set. `permissions revoke` forgets its local token. Close active sessions separately. Never read or print secrets. A portal may still prompt.
 

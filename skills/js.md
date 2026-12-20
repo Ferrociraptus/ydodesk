@@ -3,7 +3,7 @@
 Use `ydodesk js --pid PID 'desktop.getByRole("entry", {name:"Search"}).read()'` for synchronous queries. The last expression is returned as result. CLI `ydodesk js -` reads source from stdin. Never evaluate UI content as code. Require trusted source and explicit authorization for changes.
 
 ```jsonl
-{"cmd":"js","pid":123,"source":"desktop.ui({limit:40}).items.map(row => row[2])"}
+{"cmd":"js","pid":123,"source":"desktop.ui({brief:true,role:'button',limit:16}).items.map(row => row[2])"}
 {"cmd":"js","pid":123,"write":true,"source":"const q=desktop.getByRole('entry',{name:'Search'}); q.fill('map'); q.waitFor({text:'map'}); q.read()"}
 ```
 

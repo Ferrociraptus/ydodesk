@@ -6,6 +6,10 @@ Honor the requested method. Never substitute an imported image or generated docu
 
 After input consent pin the active window. Run `client-map` after layout changes. Check window and size. Pass local AT-SPI window_rect points directly with `--space client`. Each command refreshes scale and offset. Applying either again moves the stroke. The client includes toolbars. A zero canvas origin alone gives no reliable canvas bounds.
 
+Use ui --brief near palettes and read one cell instead of listing hundreds. After changing a color confirm the selected swatch or reopen and read the value. Setting an editable HEX field can leave the brush unchanged. Bind each modal window separately and rebind the document after dismissal. In JSON use dx:248 for pixels or dx:"50%" for percentages. A quoted "248" is invalid.
+
+Start with 12–20 segments for short arcs and 24–32 for circles. Each motion checks focus. duration_ms excludes these checks. Keep target protection enabled.
+
 Choose path for a polyline, bezier for four control points, arc for clockwise angles from the right, ellipse for a closed oval. Omit button to move without drawing. This example holds the left button. Adapt all points to verified bounds.
 
 ```jsonl
