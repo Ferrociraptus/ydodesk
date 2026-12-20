@@ -550,6 +550,34 @@ async fn portal_grants_and_order() {
         *portal.log.lock().unwrap(),
         ["select:2", "button:272:1", "button:272:0"]
     );
+    portal.log.lock().unwrap().clear();
+    let rows = bus.pipe(
+        &["batch", "--interactive", "--control"],
+        r#"{"cmd":"input-session","devices":"both"}
+{"cmd":"target","pid":77}
+{"cmd":"gesture","sequence":[{"button-down":"left"},{"wait":10},{"move":[15,30]},{"button-up":"left"}]}
+{"cmd":"key","chord":"b"}
+{"cmd":"target","clear":true}
+{"cmd":"target","pid":77}
+{"cmd":"key","chord":"a"}
+{"cmd":"input-session","devices":"close"}"#,
+    );
+    assert_eq!(rows[2]["error"], "target_lost", "{rows:?}");
+    assert_eq!(rows[2]["continuing"], true);
+    assert_eq!(rows[3]["error"], "rebind_required");
+    assert_eq!(rows[4]["error"], "rebind_required");
+    assert_eq!(rows[5]["bound"], true);
+    assert_eq!(rows[6]["sent"], true);
+    assert_eq!(
+        *portal.log.lock().unwrap(),
+        [
+            "select:3",
+            "button:272:1",
+            "button:272:0",
+            "key:97:1",
+            "key:97:0"
+        ]
+    );
     for key in [
         "control_r+shift_r+alt_r+super_r+f20",
         "ctrl_l+shift_l+alt_l+super_l+f35",

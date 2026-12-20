@@ -339,6 +339,7 @@ struct Request {
 
 use agent::VecSteps;
 struct Desktop {
+    paused: std::sync::atomic::AtomicBool,
     events: OnceCell<tokio::sync::watch::Receiver<()>>,
     agent: agent::State,
     access: OnceCell<atspi_connection::AccessibilityConnection>,
@@ -419,6 +420,19 @@ impl Desktop {
                 | Scroll { .. }
                 | Mouse(_)
         );
+        use std::sync::atomic::Ordering;
+        if write
+            && self.paused.load(Ordering::Acquire)
+            && !matches!(
+                cmd,
+                Target { clear: false, .. }
+                    | InputSession {
+                        devices: input::Devices::Close
+                    }
+            )
+        {
+            return Err("rebind_required");
+        }
         let budget = if physical {
             90
         } else if matches!(cmd, App(_)) {
@@ -429,7 +443,7 @@ impl Desktop {
             6
         };
         let target = self.agent.target.lock().await.clone();
-        timeout(
+        let result = timeout(
             Duration::from_secs(budget),
             agent::TARGET.scope(target, async {
                 self.agent.expand(&mut cmd).await?;
@@ -439,7 +453,11 @@ impl Desktop {
                 match cmd {
                     Ui(q) => self.ui(q).await,
                     ClientMap {} => Ok(json!(self.client_map().await?)),
-                    Target { window, pid, clear } => self.agent.bind(window, pid, clear).await,
+                    Target { window, pid, clear } => {
+                        let reply = self.agent.bind(window, pid, clear).await?;
+                        self.paused.store(false, Ordering::Release);
+                        Ok(reply)
+                    }
                     App(q) => apps::execute(q).await,
                     Analyze {
                         source,
@@ -537,7 +555,11 @@ impl Desktop {
             }),
         )
         .await
-        .map_err(|_| if write { "outcome_unknown" } else { "timeout" })?
+        .map_err(|_| if write { "outcome_unknown" } else { "timeout" })?;
+        if result == Err("target_lost") {
+            self.paused.store(true, Ordering::Release);
+        }
+        result
     }
 }
 
@@ -615,6 +637,7 @@ async fn run() -> Result<(), Value> {
         return Ok(());
     }
     let desktop = Desktop {
+        paused: Default::default(),
         events: OnceCell::new(),
         agent: agent::State::default(),
         access: OnceCell::new(),
@@ -720,6 +743,9 @@ fn recoverable(e: &Value) -> bool {
             | "missing_name"
             | "unbalanced_input"
             | "outside_target"
+            | "target_lost"
+            | "rebind_required"
+            | "app_not_found"
     )
 }
 

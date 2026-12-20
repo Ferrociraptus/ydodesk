@@ -647,7 +647,10 @@ pub async fn send(slot: &mut Option<Session>, cmd: Command) -> Result<Value> {
     let mut recheck = false;
     for (i, event) in plan.events.into_iter().enumerate() {
         let result = async {
-            crate::agent::guard().await?;
+            // A short timer injects nothing. Always recheck before the next edge.
+            if !matches!(event, Event::Pause(0..=80)) {
+                crate::agent::guard().await?;
+            }
             if recheck || (i > 0 && i % 32 == 0) {
                 check_unlocked().await?;
             }
@@ -656,15 +659,18 @@ pub async fn send(slot: &mut Option<Session>, cmd: Command) -> Result<Value> {
         }
         .await;
         if let Err(error) = result {
+            let mut released = true;
             while let Some(&(method, code)) = held.1.last() {
-                let _ = portal.edge(method, code, false).await;
+                released &= portal.edge(method, code, false).await.is_ok();
                 held.1.pop();
             }
-            return Err(if error == "target_lost" {
-                error
-            } else {
-                "outcome_unknown"
-            });
+            drop(held);
+            if error == "target_lost" && released {
+                check_unlocked().await?;
+                *slot = Some(session);
+                return Err(error);
+            }
+            return Err("outcome_unknown");
         }
     }
     drop(held);
