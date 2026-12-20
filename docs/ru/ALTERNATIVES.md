@@ -27,6 +27,8 @@
 
 ## Что перенесли в ydodesk
 
+Дополнительный провайдер KWin использует [ScreenShot2 CaptureArea](https://github.com/KDE/kwin/blob/master/src/plugins/screenshot/screenshotdbusinterface2.cpp) и до декодирования проверяет [форматы QImage](https://doc.qt.io/qt-6/qimage.html#Format-enum). Он напрямую запрашивает логическую область, разрешение определяет композитор. См. [настройку сеанса](SESSIONS.md#kwin-screenshot2). При ожидании [MPRIS PlaybackStatus](https://specifications.freedesktop.org/mpris/latest/Player_Interface.html#Property:PlaybackStatus) проверяется владелец сервиса плеера.
+
 `client-map` сопоставляет [размеры AT-SPI](https://gnome.pages.gitlab.gnome.org/at-spi2-core/libatspi/method.Component.get_extents.html) с клиентской областью [KWin](https://github.com/KDE/kwin/blob/master/src/window.h), [Mutter](https://mutter.gnome.org/meta/class.Window.html) при наличии преобразования или [Sway IPC](https://github.com/swaywm/sway/blob/master/sway/sway-ipc.7.scd). [Примеры сеансов](SESSIONS.md) показывают автоматическое преобразование и тест рисования в изоляции.
 
 1. **Ожидание цели.** По примеру kwin-mcp команда `find PID --timeout-ms 1500` ждёт новый элемент в существующем приложении. Корень должен остаться прежним. Для каждой попытки действуют обычные ограничения обхода. Учитывайте несколько совпадений, пропуски и усечение. Новый диалог может быть соседом старого окна. В этом случае ищите во всём приложении.

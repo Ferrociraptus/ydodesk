@@ -27,6 +27,8 @@ This comparison is based on upstream code and documentation. It compares techniq
 
 ## What changed in ydodesk
 
+The optional KWin provider uses [ScreenShot2 CaptureArea](https://github.com/KDE/kwin/blob/master/src/plugins/screenshot/screenshotdbusinterface2.cpp) and validates [QImage formats](https://doc.qt.io/qt-6/qimage.html#Format-enum) before decoding. It requests a logical rectangle directly and leaves authorization to the compositor. See [session setup](SESSIONS.md#kwin-screenshot2). Playback waits use [MPRIS PlaybackStatus](https://specifications.freedesktop.org/mpris/latest/Player_Interface.html#Property:PlaybackStatus) on the same player owner.
+
 `client-map` pairs [AT-SPI extents](https://gnome.pages.gitlab.gnome.org/at-spi2-core/libatspi/method.Component.get_extents.html) with the client rectangle from [KWin](https://github.com/KDE/kwin/blob/master/src/window.h), [Mutter](https://mutter.gnome.org/meta/class.Window.html) where conversion is available, or [Sway IPC](https://github.com/swaywm/sway/blob/master/sway/sway-ipc.7.scd). [Session examples](SESSIONS.md) cover automatic input and the isolated drawing test.
 
 1. **Wait for the target.** Following kwin-mcp, `find PID --timeout-ms 1500` observes an existing application for a new element. The root must remain the same. Each attempt has the normal traversal limits. Check for multiple matches, skipped nodes and truncation. A new dialog can be a sibling of the old window, so search the application in that case.

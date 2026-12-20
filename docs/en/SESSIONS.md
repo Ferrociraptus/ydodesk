@@ -2,6 +2,37 @@
 
 [Русский](../ru/SESSIONS.md) · [Guide](GUIDE.md)
 
+## Small replies and independent checks
+
+Use a persistent batch or MCP session. Replace example IDs, PID and player with observed values. Each line is a separate example.
+
+```jsonl
+{"cmd":"window-search","fields":["ref","pid","active","app_id"]}
+{"cmd":"window-search","id":"@w1","fields":["geometry","client_geometry"]}
+{"cmd":"binding"}
+{"cmd":"diagnose","pid":123}
+{"cmd":"observe","checks":[{"cell":{"id":"@3","row":0,"column":2}},{"cell":{"id":"@3","row":0,"column":3}}]}
+{"cmd":"wait-player","player":"PLAYER","status":"paused","timeout_ms":1500}
+```
+
+- `window-search --fields id,pid,active` returns just the requested columns plus backend and truncation metadata. Other columns are ref, app_id, class, title (requires --titles), geometry, client_geometry, workspace and actions. Missing values are null. Omit fields for the existing full inventory. `--field` controls matching. Use id across processes and ref only in this session. With --compact read columns before indexing rows.
+- `binding` checks the current target without changing it. `diagnose PID` samples /proc visibility, window count, accessibility registration and input status separately. Null indicates an unavailable probe. An accessible process can have multiple windows or none. Check input permissions separately.
+- `app launch DESKTOP_ID --bind APP_ID` requires a known exact compositor app_id with no existing match. It waits for one active match with a PID and checks its identity again. The launcher cannot prove which process created the window. Verify the document. On launch_unverified or launch_ambiguous read state before explicit recovery. Never launch again automatically.
+- Geometry accepts JSON integers, numeric strings and percentage strings. A final geometry_mismatch reports requested axes, actual frame, verified=false and retry_safe=false. A one-pixel difference still fails. Missing readback after a change remains uncertain. For invalid JSON commands check missing_field, field and expected where available. Type hints do not validate every range.
+- UI partial_reasons can report folded tables, traversal limits, result limit, skipped objects or token_budget. Narrow the scope before concluding a control is absent. An active modal alert requires a verified parent. Cell checks take zero-based indices and share the 32-check limit. Wait for recalculation first.
+- Discover supported controls via `players --actions`. Wait for playing, paused or stopped on the same MPRIS owner, with a 1–10000 ms timeout. An empty list does not rule out playback.
+
+## KWin ScreenShot2
+
+```sh
+YDODESK_CAPTURE=kwin ydodesk screenshot --region 20,20,64,32
+YDODESK_CAPTURE=kwin ydodesk pixel 20 20 --screen
+```
+
+Select the provider before starting a controlled batch or MCP server. KWin decides access. No stream or portal is opened. Use --output NAME with multiple monitors. Coordinates are relative to that output in logical units. Areas cannot cross outputs. The maximum edge is 8192 and the raw limit is 192 MiB. Element screenshots request only the mapped rectangle. Native observe --screen samples one frame on a single output. Never use pixels for metadata-only tasks.
+
+Virtual KWin 6.8.4 accepted an unregistered caller here. Where local policy requires an approved application, the [desktop entry template](../../bridges/kwin/ydodesk.desktop.in) describes the restricted interface for packaging. Replace @EXECUTABLE@ with the trusted absolute binary path. Registration can grant ongoing capture access to that executable. Nothing is installed automatically. Stop on permission_denied. The default portal remains available for explicitly approved use. A portal_timeout during stream open leaves no usable grant. A cancelled request reports permission_denied. Never automatically retry or switch providers.
+
 ## Choose the execution mode
 
 First confirm the application and document. When a task branches on UI state in one process, start with `ydodesk --skill=js`. Replace the PID and observed name. This read-only script returns a boolean.
@@ -55,7 +86,7 @@ Start `ydodesk batch --interactive --compact`. Add `--control` for authorized wr
 
 Use observed IDs from this process. Region rows contain a stable reference, role and direct child count. Folded tables have a null count. Do not combine regions with fields or bounds. Use either role or roles. Multiple roles match any, interfaces require all (for example `--interfaces Text,EditableText`). Both lists allow 32 entries. `--token-budget` accepts 32–65536 and estimates three JSON bytes per token with space reserved for metadata. Narrow on partial. A diff uses the same query and budget. A truncated removal list leaves the baseline intact.
 
-`observe` accepts 1–32 single-key checks. It returns ordered readings with up to 256 characters per text page. Independent accessibility reads use at most eight concurrent operations. This is not an atomic snapshot. For explicitly authorized pixels, supply `--source FILE` or `--screen` with an open ScreenCast stream and control permission. All points use one decoded image or frame in source pixel coordinates. Do not request pixels in metadata-only work.
+`observe` accepts 1–32 single-key checks. It returns ordered readings with up to 256 characters per text page. Independent accessibility reads use at most eight concurrent operations. This is not an atomic snapshot. For explicitly authorized pixels, supply `--source FILE` or `--screen` with control permission and either an open ScreenCast stream or one explicitly selected native output. All points use one decoded image or frame in source pixel coordinates. Do not request pixels in metadata-only work.
 
 ```sh
 ydodesk observe '[{"pixel":[1,1]},{"pixel":[2,2]}]' --source test.png
