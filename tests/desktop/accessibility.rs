@@ -948,6 +948,18 @@ async fn targeted_text_and_numeric_controls() {
         bus.pipe(&["batch", "--control"], &fail.to_string())[0],
         serde_json::json!({"error":"condition_timeout","line":1,"step":2,"executed":1})
     );
+    let retry = bus.pipe(
+        &["batch", "--control", "--interactive"],
+        &format!("{fail}\n{{\"cmd\":\"status\"}}"),
+    );
+    assert_eq!(retry[0]["continuing"], true);
+    assert_eq!(retry.len(), 2);
+    let deadline = bus.pipe(
+        &["batch", "--interactive", "--operation-ms", "20"],
+        &format!("{}\n{{\"cmd\":\"status\"}}", fail["steps"][1]),
+    );
+    assert_eq!(deadline[0]["error"], "timeout");
+    assert_eq!(deadline.len(), 2);
     assert_eq!(bus.run(&["read", slider])["value"], 2.0);
     let strict = serde_json::json!([{"cmd":"set-value","id":slider,"value":1.25},{"cmd":"set-value","id":slider,"value":8}]);
     assert_eq!(

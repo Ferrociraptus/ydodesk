@@ -7,6 +7,7 @@ mod element;
 mod environment;
 mod input;
 mod javascript;
+mod meter;
 mod paths;
 mod pixel;
 mod services;
@@ -40,6 +41,12 @@ struct Cli {
     /// Pack repeated object keys into columns and array rows when smaller.
     #[arg(long, global = true)]
     compact: bool,
+    /// Emit call counts, timings and estimated token totals on stderr.
+    #[arg(long, global = true)]
+    stats: bool,
+    /// Lower per-operation deadlines (gestures stop at safe input checks).
+    #[arg(long, global = true, value_parser = clap::value_parser!(u64).range(1..=90000))]
+    operation_ms: Option<u64>,
     /// Save a local input preference (kwin or portal). YDODESK_INPUT overrides it.
     #[arg(long, exclusive=true,value_parser=["kwin","portal"])]
     set_input_backend: Option<String>,
@@ -373,7 +380,12 @@ use agent::VecSteps;
 use backend::{DesktopBackend, SessionPermissionBackend};
 
 impl DesktopBackend {
-    async fn execute_json(&self, cmd: Command, control: bool) -> Result<Value, Value> {
+    async fn execute_json(
+        &self,
+        cmd: Command,
+        control: bool,
+        compact: bool,
+    ) -> Result<Value, Value> {
         if let Command::Js { source, pid, write } = cmd {
             if write && !control {
                 return Err("read_only".into());
@@ -392,7 +404,7 @@ impl DesktopBackend {
                 .script(steps, control, strict, &mut progress)
                 .await
                 .map_err(|error| {
-                    if strict && progress.step > 0 {
+                    if (strict || compact) && progress.step > 0 {
                         json!({"error":error,"step":progress.step,"executed":progress.executed})
                     } else {
                         Value::from(error)
@@ -427,17 +439,28 @@ impl Server {
         &self,
         Parameters(request): Parameters<Request>,
     ) -> std::result::Result<CallToolResult, ErrorData> {
-        Ok(
-            match self
-                .desktop
-                .execute_json(request.command, self.control)
-                .await
-            {
-                Ok(data) => CallToolResult::structured(pack(data, self.compact || request.compact)),
-                Err(error) if error.is_object() => CallToolResult::structured_error(error),
-                Err(error) => CallToolResult::structured_error(json!({"error": error})),
-            },
-        )
+        let start = std::time::Instant::now();
+        let compact = self.compact || request.compact;
+        let reply = self
+            .desktop
+            .execute_json(request.command, self.control, compact)
+            .await;
+        Ok(match reply {
+            Ok(data) => {
+                let data = pack(data, compact);
+                meter::record(start, None, &data, false);
+                CallToolResult::structured(data)
+            }
+            Err(error) => {
+                let data = if error.is_object() {
+                    error
+                } else {
+                    json!({"error":error})
+                };
+                meter::record(start, None, &data, true);
+                CallToolResult::structured_error(data)
+            }
+        })
     }
 }
 
@@ -521,6 +544,7 @@ fn script_diagnostic(raw: &str, line: usize) -> Value {
 
 async fn run() -> Result<(), Value> {
     let args = Cli::parse();
+    meter::configure(args.stats, args.operation_ms);
     if let Some(name) = args.set_input_backend {
         input::save_backend(&name)?;
         println!("{}", json!({"input_backend":name}));
@@ -542,7 +566,7 @@ async fn run() -> Result<(), Value> {
             println!(
                 "{}",
                 desktop
-                    .execute_json(Command::Js { source, pid, write }, true)
+                    .execute_json(Command::Js { source, pid, write }, true, false)
                     .await?
             );
         }
@@ -586,34 +610,62 @@ async fn run() -> Result<(), Value> {
         } => {
             for (i, line) in io::stdin().lock().lines().enumerate() {
                 let line = line.map_err(|_| "invalid_input")?;
+                let start = std::time::Instant::now();
                 let parsed = serde_json::from_str::<Command>(&line);
                 let read = parsed.as_ref().is_ok_and(Command::is_read);
                 let result = match parsed {
                     Err(e) => Err(diagnostic(e, i + 1)),
-                    Ok(cmd) => desktop.execute_json(cmd, control).await.map_err(|mut e| {
-                        if e == "invalid_command" {
-                            script_diagnostic(&line, i + 1)
-                        } else if e.is_object() {
-                            e["line"] = json!(i + 1);
-                            e
-                        } else {
-                            json!({"error":e,"line":i+1})
-                        }
-                    }),
+                    Ok(cmd) => desktop
+                        .execute_json(cmd, control, args.compact)
+                        .await
+                        .map_err(|mut e| {
+                            if e == "invalid_command" || e["error"] == "invalid_command" {
+                                script_diagnostic(&line, i + 1)
+                            } else if e.is_object() {
+                                e["line"] = json!(i + 1);
+                                e
+                            } else {
+                                json!({"error":e,"line":i+1})
+                            }
+                        }),
                 };
                 match result {
-                    Ok(data) => println!("{}", pack(data, args.compact)),
+                    Ok(data) => {
+                        let data = pack(data, args.compact);
+                        meter::record(start, Some(line.len()), &data, false);
+                        println!("{data}");
+                    }
                     Err(mut e) if interactive && recoverable(&e, read) => {
                         e["continuing"] = json!(true);
+                        meter::record(start, Some(line.len()), &e, true);
                         println!("{e}");
                     }
-                    Err(e) => return Err(e),
+                    Err(e) => {
+                        meter::record(start, Some(line.len()), &e, true);
+                        return Err(e);
+                    }
                 }
             }
         }
         cmd => {
             let compact = args.compact && !matches!(cmd, Command::Find(_));
-            println!("{}", pack(desktop.execute_json(cmd, true).await?, compact));
+            let start = std::time::Instant::now();
+            let reply = desktop
+                .execute_json(cmd, true, compact)
+                .await
+                .map(|v| pack(v, compact));
+            if args.stats {
+                let bytes = std::env::args_os().skip(1).map(|s| s.len()).sum();
+                meter::record(
+                    start,
+                    Some(bytes),
+                    match &reply {
+                        Ok(v) | Err(v) => v,
+                    },
+                    reply.is_err(),
+                );
+            }
+            println!("{}", reply?);
         }
     }
     Ok(())
@@ -647,6 +699,16 @@ fn recoverable(e: &Value, read: bool) -> bool {
     matches!(
         code,
         "invalid_command"
+            | "invalid_condition"
+            | "condition_failed"
+            | "unknown_variable"
+            | "missing_target"
+            | "condition_timeout"
+            | "ambiguous_target"
+            | "ambiguous_action"
+            | "not_editable"
+            | "invalid_offset"
+            | "invalid_value"
             | "invalid_button"
             | "invalid_key"
             | "invalid_count"

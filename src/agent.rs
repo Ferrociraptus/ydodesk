@@ -251,6 +251,7 @@ pub async fn active() -> Result<wm::WindowSnapshot> {
     Ok(first.clone())
 }
 pub async fn guard() -> Result<()> {
+    crate::meter::check_input()?;
     if let Some(target) = TARGET.try_with(Clone::clone).ok().flatten()
         && !target.matches(&active().await.map_err(|_| "target_lost")?)
     {

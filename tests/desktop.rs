@@ -199,6 +199,69 @@ fn cli_offline_and_skill() {
     );
 }
 
+#[test]
+fn session_metrics_and_recoverable_steps() {
+    let mut child = binary()
+        .args([
+            "batch",
+            "--control",
+            "--compact",
+            "--stats",
+            "--interactive",
+            "--operation-ms",
+            "500",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let data = r#"{"cmd":"script","steps":[{"cmd":"status"},{"cmd":"read","id":"$missing"}]}
+{"cmd":"script","steps":[{"cmd":"find"}]}
+{"cmd":"status"}
+{"cmd":"apps"}"#;
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(data.as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    let parse = |bytes: Vec<u8>| {
+        String::from_utf8(bytes)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let rows = parse(out.stdout);
+    assert_eq!(
+        rows[0],
+        json!({"error":"unknown_variable","step":2,"executed":1,"line":1,"continuing":true})
+    );
+    assert_eq!(rows[1]["missing_field"], "pid");
+    assert_eq!(rows[2]["session_bus"], false);
+    assert_eq!(rows[3]["error"], "atspi_unavailable");
+    let stats = parse(out.stderr);
+    assert_eq!(stats.len(), 4);
+    assert_eq!(stats[3]["calls"], 4);
+    assert_eq!(stats[3]["errors"], 3);
+    assert_eq!(stats[3]["operations"], 3);
+    assert_eq!(stats[0]["input_bytes"], data.lines().next().unwrap().len());
+    assert!(stats[3]["estimated_tokens"].as_u64().unwrap() > 0);
+    assert!(!format!("{stats:?}").contains("missing"));
+    let out = binary().args(["status", "--stats"]).output().unwrap();
+    assert_eq!(parse(out.stderr)[0]["calls"], 1);
+    assert!(
+        !binary()
+            .args(["status", "--operation-ms", "0"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn locks_and_fail_fast() {
     let bus = Bus::new();

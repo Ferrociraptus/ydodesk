@@ -1,7 +1,7 @@
 //! Shared command policy and typed dispatch for transports and bounded scripts.
 use super::*;
 use crate::{Command, accessibility};
-use tokio::time::{Duration, timeout};
+use tokio::time::Duration;
 
 impl Command {
     pub(crate) fn is_read(&self) -> bool {
@@ -112,8 +112,20 @@ impl DesktopBackend {
             6
         };
         let target = self.agent.target.lock().await.clone();
-        let result = timeout(
-            Duration::from_secs(budget),
+        let result = crate::meter::timed(
+            budget,
+            matches!(
+                cmd,
+                Key { .. }
+                    | Move(_)
+                    | Drag { .. }
+                    | Gesture { .. }
+                    | Type { .. }
+                    | Click { .. }
+                    | Scroll { .. }
+                    | Mouse(_)
+                    | Strokes(_)
+            ),
             agent::TARGET.scope(target, async {
                 self.agent.expand(&mut cmd).await?;
                 use DesktopResponse as Reply;
