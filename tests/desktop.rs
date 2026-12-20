@@ -3,6 +3,8 @@ mod accessibility;
 mod common;
 #[path = "desktop/display.rs"]
 mod display;
+#[path = "desktop/eis.rs"]
+mod eis;
 #[path = "desktop/input.rs"]
 mod input;
 #[path = "desktop/native.rs"]
