@@ -61,6 +61,8 @@ pub(crate) enum DesktopResponse {
     Cell(Box<a::Cell>),
     Content(a::Content),
     Match(a::Match),
+    Fill(a::FillReceipt),
+    Observations(crate::observe::Report),
     Values(a::ValuesReceipt),
     Edit(a::EditReceipt),
     App(apps::ApplicationReply),

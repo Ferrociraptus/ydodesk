@@ -8,6 +8,7 @@ mod environment;
 mod input;
 mod javascript;
 mod meter;
+mod observe;
 mod paths;
 mod pixel;
 mod recovery;
@@ -83,6 +84,8 @@ enum Command {
     Ui(agent::Ui),
     /// Repeat the last UI query in this session and return changes only.
     SnapshotDiff {},
+    /// Read ordered text, values, focus and optional pixels from one frame.
+    Observe(observe::Observe),
     /// Resume writes after reviewing the effect and confirming the active window and PID.
     Recover {
         #[arg(long)]
@@ -727,6 +730,7 @@ fn recoverable(e: &Value, read: bool) -> bool {
             | "recovery_required"
             | "recovery_mismatch"
             | "invalid_condition"
+            | "invalid_sample"
             | "condition_failed"
             | "unknown_variable"
             | "missing_target"

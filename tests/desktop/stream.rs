@@ -94,6 +94,25 @@ async fn stream_and_pixels() {
     image.put_pixel(2, 2, image::Rgb([0, 22, 44]));
     image.save(&path).unwrap();
     assert_eq!(get(&compare)["changed"], true);
+    let points = r#"[{"pixel":[1,1]},{"pixel":[2,2]}]"#;
+    let colors = serde_json::json!([{"pixel":"#112233"},{"pixel":"#00162C"}]);
+    assert_eq!(
+        bus.run(&["observe", points, "--source", file])["readings"],
+        colors
+    );
+    assert_eq!(bus.run(&["observe", points])["error"], "invalid_sample");
+    assert_eq!(bus.run(&["observe", "[]"])["error"], "invalid_count");
+    assert_eq!(
+        bus.run(&["observe", r#"[{"pixel":[4,4]}]"#, "--source", file])["error"],
+        "invalid_region"
+    );
+    assert_eq!(
+        bus.pipe(
+            &["batch"],
+            r#"{"cmd":"observe","screen":true,"checks":[{"pixel":[0,0]}]}"#
+        )[0]["error"],
+        "read_only"
+    );
     assert_eq!(get(&["--size", "4"])["error"], "invalid_region");
     assert_eq!(get(&["--screen"])["error"], "invalid_sample");
     assert_eq!(get(&["--output", "A"])["error"], "invalid_sample");
@@ -135,6 +154,7 @@ async fn stream_and_pixels() {
 {"cmd":"pixel","x":1,"y":1,"screen":true}
 {"cmd":"pixel","x":2,"y":2,"screen":true}
 {"cmd":"stream","operation":"save"}
+{"cmd":"observe","screen":true,"checks":[{"pixel":[1,1]},{"pixel":[2,2]}]}
 {"cmd":"stream","operation":"close"}
 "#,
         )
@@ -149,5 +169,6 @@ async fn stream_and_pixels() {
     assert_eq!(rows[1]["hex"], "#112233");
     assert_eq!(rows[2]["hex"], "#00162C");
     assert_eq!(rows[3]["backend"], "screencast");
-    assert_eq!(rows[4]["open"], false);
+    assert_eq!(rows[4]["readings"], colors);
+    assert_eq!(rows[5]["open"], false);
 }

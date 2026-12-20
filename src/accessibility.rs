@@ -671,6 +671,13 @@ pub struct Fill {
     timeout_ms: Option<u64>,
 }
 
+#[derive(serde::Serialize)]
+pub struct FillReceipt {
+    accepted: bool,
+    matched: bool,
+    effect_verified: bool,
+}
+
 impl Fill {
     pub fn validate(&self) -> Result<()> {
         if self.value.chars().count() > 4096 {
@@ -689,10 +696,11 @@ impl Fill {
         Ok(())
     }
 
-    pub async fn apply(self, backend: &DesktopBackend) -> Result<Match> {
+    pub async fn apply(self, backend: &DesktopBackend) -> Result<FillReceipt> {
         self.validate()?;
         let access = backend.access().await?;
         let mut checks = self.checks.unwrap_or_else(|| Checks(Vec::new()));
+        let effect_verified = checks.0.iter().any(|c| c.id != self.id);
         for check in &checks.0 {
             resolve(access, &check.id).await?;
         }
@@ -709,8 +717,17 @@ impl Fill {
         // The write was accepted. A failed verification must never invite a retry.
         expect(access, checks, self.timeout_ms.unwrap_or(1500))
             .await
-            .map_err(|_| "fill_unverified")
+            .map_err(|_| "fill_unverified")?;
+        Ok(FillReceipt {
+            accepted: true,
+            matched: true,
+            effect_verified,
+        })
     }
+}
+
+pub async fn focused(access: &AccessibilityConnection, id: &str) -> Result<bool> {
+    Ok(resolve(access, id).await?.states.contains(State::Focused))
 }
 
 pub fn parse_checks(raw: &str) -> Result<Checks> {

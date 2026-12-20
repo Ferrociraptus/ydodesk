@@ -906,6 +906,19 @@ async fn targeted_text_and_numeric_controls() {
     );
     let checks = serde_json::json!([{"id":slider,"value":2.0},{"id":entry,"state":"focused"},{"id":entry,"text":"こんにちは"}]);
     assert_eq!(bus.run(&["expect", &checks.to_string()])["matched"], true);
+    let observations = serde_json::json!([{"text":entry},{"value":slider},{"focused":entry}]);
+    let observed = bus.run(&["observe", &observations.to_string()]);
+    assert_eq!(
+        observed["readings"][0]["text"]["text"], "こんにちは",
+        "{observed}"
+    );
+    assert_eq!(observed["readings"][1]["value"], 2.0);
+    assert_eq!(observed["readings"][2]["focused"], true);
+    let script = serde_json::json!([{"cmd":"find","pid":std::process::id(),"within":entry,"role":"entry","as":"e"},{"cmd":"observe","checks":[{"focused":"$e"}]}]);
+    assert_eq!(
+        bus.run(&["script", &script.to_string()])["result"]["readings"][0]["focused"],
+        true
+    );
     // This fixture acknowledges edits without applying them.
     assert_eq!(
         bus.run(&["fill", entry, "edited", "--timeout-ms", "80"])["error"],
@@ -941,11 +954,17 @@ async fn targeted_text_and_numeric_controls() {
         .at("/editor", TextField(contents.clone(), 0, None))
         .await
         .unwrap();
-    assert_eq!(bus.run(&["fill", entry, "edited"])["matched"], true);
+    assert_eq!(
+        bus.run(&["fill", entry, "edited"])["effect_verified"],
+        false
+    );
     let fill = serde_json::json!({"cmd":"fill","id":entry,"value":"こんにちは","checks":[{"id":slider,"value":2.0}]}).to_string();
     assert_eq!(bus.pipe(&["batch"], &fill)[0]["error"], "read_only");
     assert_eq!(contents.lock().unwrap().as_str(), "edited");
-    assert_eq!(bus.pipe(&["batch", "--control"], &fill)[0]["matched"], true);
+    assert_eq!(
+        bus.pipe(&["batch", "--control"], &fill)[0],
+        serde_json::json!({"accepted":true,"matched":true,"effect_verified":true})
+    );
     let fail_fill = serde_json::json!({"cmd":"transaction","steps":[{"cmd":"fill","id":entry,"value":"こんにちは","checks":[{"id":slider,"value":8.0}],"timeout_ms":100},{"cmd":"set-value","id":slider,"value":8}]});
     assert_eq!(
         bus.run(&["transaction", &fail_fill["steps"].to_string()])["error"],

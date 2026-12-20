@@ -707,6 +707,7 @@ impl DesktopBackend {
                     checks.validate(timeout_ms.unwrap_or(1500))?
                 }
                 Command::Fill(request) => request.validate()?,
+                Command::Observe(request) => request.validate()?,
                 _ => {}
             }
             plan.push((step, bind, condition, negate));
@@ -751,9 +752,18 @@ impl DesktopBackend {
                     substitute(value, &vars)?;
                 }
             }
+            let observe = step["cmd"] == "observe";
             if let Some(checks) = step.get_mut("checks").and_then(Value::as_array_mut) {
                 for check in checks {
-                    substitute(&mut check["id"], &vars)?;
+                    if observe {
+                        for key in ["text", "value", "focused"] {
+                            if let Some(id) = check.get_mut(key) {
+                                substitute(id, &vars)?;
+                            }
+                        }
+                    } else {
+                        substitute(&mut check["id"], &vars)?;
+                    }
                 }
             }
             let cmd = serde_json::from_value(step).map_err(|_| "invalid_command")?;

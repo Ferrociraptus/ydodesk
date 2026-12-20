@@ -9,6 +9,7 @@ impl Command {
         matches!(
             self,
             Status {}
+                | Observe(crate::observe::Observe { screen: false, .. })
                 | Pixel(pixel::PixelSampleRequest {
                     source: Some(_),
                     screen: false,
@@ -67,6 +68,7 @@ impl DesktopBackend {
         let physical = matches!(
             cmd,
             Key { .. }
+                | Observe(crate::observe::Observe { screen: true, .. })
                 | Stream { .. }
                 | Pixel(_)
                 | InputSession { .. }
@@ -88,6 +90,7 @@ impl DesktopBackend {
             && !matches!(
                 cmd,
                 Recover { .. }
+                    | Observe(_)
                     | InputSession {
                         devices: input::Devices::Close
                     }
@@ -103,6 +106,7 @@ impl DesktopBackend {
             && !matches!(
                 cmd,
                 Recover { .. }
+                    | Observe(_)
                     | Target { clear: false, .. }
                     | WaitTarget { .. }
                     | Stream {
@@ -156,6 +160,7 @@ impl DesktopBackend {
                 let slot = writer.as_deref_mut().ok_or("read_only");
                 match cmd {
                     SnapshotDiff {} => self.ui(self.repeat_ui().await?).await.map(Reply::Ui),
+                    Observe(q) => q.run(self).await.map(Reply::Observations),
                     Recover {
                         window,
                         pid,
@@ -429,7 +434,7 @@ impl DesktopBackend {
                                 .await?,
                             )),
                             Focus { id } => Ok(Reply::Edit(self.edit(&id, Edit::Focus).await?)),
-                            Fill(request) => Ok(Reply::Match(request.apply(self).await?)),
+                            Fill(request) => Ok(Reply::Fill(request.apply(self).await?)),
                             Text { id, value } => {
                                 Ok(Reply::Edit(self.edit(&id, Edit::Text { value }).await?))
                             }
