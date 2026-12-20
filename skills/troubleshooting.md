@@ -12,7 +12,7 @@ Plain batch exits on error. With --interactive continue only on continuing=true.
 | invalid_coordinate | JSON pixel values are integers without quotes. Percentages are strings like "50%". |
 | kwin_eis_unavailable | Check the selected session and KWin EIS support. Stop on denial. |
 | focus_timeout | Verify the original window and document before continuing. |
-| fill_unverified | Check applied state independently. Never automatically repeat this edit. |
+| fill_unverified | The field accepted an edit. Read the actual state and independent effects. Writes stay blocked pending explicit review, as for outcome_unknown. |
 | condition_timeout | Inspect prior steps and confirm the target. An expired check can follow successful writes. |
 | rebind_required | After focus loss, confirm the destination, issue target with the observed window ID, then check for partial effects. |
 | stream_required | After explicit authorization open a stream in this controlled batch or MCP session. |
@@ -23,5 +23,6 @@ Plain batch exits on error. With --interactive continue only on continuing=true.
 | layout_unavailable / outside_target | Check client-map, client size, active PID and local bounds. Prefer semantic actions if geometry is missing. |
 | ambiguous_output | Select an exact name from outputs. |
 | partial / truncated / skipped | Narrow the search. Absence is inconclusive. |
-| condition_timeout / outcome_unknown | Read the expected state before deciding whether any action remains necessary. |
+| outcome_unknown | Stop writes. Inspect the affected document via metadata. completed counts finished paths, interrupted is one-based. last_verified confirms only a pointer location. Never replay. |
+| recovery_required | Review actual effects. Confirm the current window and PID again. Only then send {"cmd":"recover","window":"@w1","pid":123,"reviewed":true} with observed values in the same process. This resets the binding and never retries a write. If unsure, stop. |
 | locked / permission_denied | Stop. Never grant consent, change the locker or switch providers to bypass denial. |

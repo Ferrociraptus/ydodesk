@@ -1,5 +1,7 @@
 # Find and verify controls
 
+For multi-step inspection use --skill=js. For a compact map use ui --regions, then --within ID --roles entry,button --interfaces Component. Roles are alternatives. All named interfaces must be present. Region rows contain ref, role and direct child count. Folded counts are null.
+
 Use `ui --active-dialog --editable --fields name,readable,bounds` for compact objects with id. Add --focused only for the current field. Omit --fields for positional rows. Use `values @1 @2 @3 --set 10,20,30` in the same process via JSON ids and set arrays. Verify matched and values. For CLI calls use full IDs.
 
 For an authorized visible crop, use `screenshot --element ID` with a full ID or a session reference. Check the vision topic for portal restrictions.

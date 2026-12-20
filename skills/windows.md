@@ -1,5 +1,7 @@
 # Identify the window
 
+Prefer `window-search --active --pid PID` or `window-search --id ID` to repeated inventories. For multiple AT-SPI operations within this process switch to `ydodesk --skill=js`. For cross-window checks capture an active ui step with as and use $name.window in target or wait.window_active. Recheck the intended document before changing it. Never bind an unexpected active window just because it has focus.
+
 requested=true means launch was submitted. Wait for a window, then wait for AT-SPI registration. If app_not_found follows activation, check the PID before considering a relaunch. Avoid repeated launch requests. For launchers that terminate children on exit, keep a separate batch open for launching. Replace DESKTOP_ID with an actual search result.
 
 ```jsonl

@@ -2,6 +2,20 @@
 
 Independent examples. Substitute observed IDs, state names and labels in the same session.
 
+If the next step depends on the answer, use a single JS request. This read-only script returns the focused field count and completeness, keeping names and values local.
+
+```jsonl
+{"cmd":"js","pid":123,"source":"const u=desktop.ui({focused:true,editable:true,fields:['role'],limit:2}); ({count:u.items.length,partial:u.partial})"}
+```
+
+Explore one region, then read independent controls. Enter each observed reference separately.
+
+```jsonl
+{"cmd":"ui","active":true,"regions":true,"token_budget":240}
+{"cmd":"ui","active":true,"within":"@2","roles":["entry","button"],"interfaces":["Component"],"limit":8}
+{"cmd":"observe","checks":[{"text":"@3"},{"focused":"@3"},{"value":"@5"}]}
+```
+
 Find the current input and verify its text and state in one round.
 
 ```jsonl

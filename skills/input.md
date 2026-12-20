@@ -41,7 +41,7 @@ For a focused, non-sensitive field choose **one** alternative. Use type on suppo
 
 Use transaction with the same steps plus explicit expect checks for postconditions. A mismatch stops the sequence. step is one-based. executed counts returned actions including a rounded write. No rollback. Bindings work in ids and checks[].id. See --skill=recipes.
 
-Use script for 1–32 non-nested commands under --control. Bind a complete unique find result with as. Substitute $name only in id, within, window, changed, closed or window_active. An if guard skips empty items or matched=false. It does not establish uniqueness. Only executed and the last result are returned. No rollback.
+Use script for 1–32 non-nested commands under --control. Bind a complete unique find result with as. Use $name in id, ids, checks, within, window, changed, closed or window_active. Use $name.window for an active ui result. An if guard skips empty items or a negative match or acceptance. Use if_not for the opposite branch only with a complete result. It does not establish uniqueness. Only executed and the last result are returned. No rollback.
 
 ```jsonl
 {"cmd":"script","steps":[{"cmd":"find","pid":123,"role":"entry","name":"Search","exact":true,"as":"field"},{"cmd":"read","id":"$field","limit":80,"if":"$field"}]}

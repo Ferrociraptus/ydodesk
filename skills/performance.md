@@ -2,8 +2,11 @@
 
 Keep one batch or MCP connection. Reuse @ references and input-session. A PTY can echo your request before its reply. Do not send it again.
 
+- Avoid repeated window inventories. Filter window-search by active, pid or id. A window manager can see a window before its accessibility tree is ready.
+- Use schema OP before guessing JSON. Start with ui --regions --token-budget 240. Expand a confirmed region with --within. Token budgets estimate three bytes per token.
 - Keep UI results to 8–16 rows. Select fields. Use brief for large tables. Ask for bounds only when locating a control. Use --compact on batch to pack homogeneous items into columns and array rows when smaller.
 - Follow the same UI scope with snapshot-diff. On an empty diff check whether the requested fields include the state of interest. For text and numbers read the actual element.
+- Move loops and conditions into one js request. Return a scalar. Each desktop call still performs work locally. For mixed reads use observe, which samples all authorized points on one frame. Never enable screen access just for speed.
 - Use one values call per related group of controls. Use expect with multiple checks instead of separate polls. Combine related gestures only while focus and layout remain stable.
 - In transaction use as and $names to avoid copying IDs. Only the final result comes back. Failures report step and executed. Earlier effects remain. JS can branch on metadata and return scalars.
 - Measure help requests, CLI starts, batch lines and expanded steps separately. Count model-visible text separately from raw terminal bytes. Avoid tracing private data.
