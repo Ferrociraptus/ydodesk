@@ -41,6 +41,7 @@ pub(crate) enum DesktopResponse {
     Status(input::SessionStatus),
     Session(input::SessionInfo),
     Input(InputReceipt),
+    Strokes(paths::StrokeReceipt),
     ClientMap(paths::ClientMap),
     Ui(agent::UiSnapshot),
     Target(agent::TargetBinding),

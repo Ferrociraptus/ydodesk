@@ -657,6 +657,9 @@ impl Endpoint {
                     held.push((method, code));
                 }
                 self.edge(method, code, down).await?;
+                if down && method != plan::KEY && matches!(self, Self::KWin(_)) {
+                    tokio::time::sleep(std::time::Duration::from_millis(32)).await;
+                }
                 if !down {
                     held.retain(|pair| *pair != (method, code));
                 }
@@ -795,6 +798,10 @@ impl Drop for Pressed<'_> {
     }
 }
 
+pub(crate) fn validate(request: InputRequest) -> Result<()> {
+    plan::Plan::build(request).map(|_| ())
+}
+
 pub async fn send(slot: &mut Option<Session>, cmd: InputRequest) -> Result<InputReceipt> {
     let plan = plan::Plan::build(cmd)?;
     crate::agent::guard().await?;
@@ -859,6 +866,9 @@ pub async fn send(slot: &mut Option<Session>, cmd: InputRequest) -> Result<Input
         }
     }
     drop(held);
+    if let Endpoint::KWin(k) = portal {
+        k.drain().await?;
+    }
     if let Some(target) = plan.target {
         for delay in [0, 40, 120] {
             tokio::time::sleep(std::time::Duration::from_millis(delay)).await;

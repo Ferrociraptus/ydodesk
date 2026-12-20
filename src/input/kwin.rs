@@ -14,7 +14,7 @@ const LOST: &str = "outcome_unknown";
 
 pub struct Devices {
     _bus: zbus::Connection,
-    stop: oneshot::Sender<()>,
+    sync: tokio::sync::mpsc::Sender<oneshot::Sender<()>>,
     conn: Connection,
     devices: Vec<Device>,
 }
@@ -44,7 +44,7 @@ impl Devices {
         let (fd, _cookie): (zbus::zvariant::OwnedFd, i32) =
             reply.body().deserialize().map_err(|_| BAD)?;
         let context = ei::Context::new(OwnedFd::from(fd).into()).map_err(|_| BAD)?;
-        let (stop, closed) = oneshot::channel();
+        let (sync, mut requests) = tokio::sync::mpsc::channel::<oneshot::Sender<()>>(1);
         let (ready, rx) = oneshot::channel();
         // The converter holds non-Send callbacks. Drive it on one worker until
         // cancellation, including during handshake and while the caller is idle.
@@ -55,16 +55,32 @@ impl Devices {
             else {
                 return;
             };
-            runtime.block_on(async move {
-                let pump = async {
-                    let (conn, mut events) = context
-                        .handshake_tokio("ydodesk", ei::handshake::ContextType::Sender)
-                        .await
-                        .ok()?;
-                    let mut devices = Vec::new();
-                    let mut ready = Some(ready);
-                    let mut missing = caps;
-                    while let Some(Ok(event)) = events.next().await {
+            let _: Option<()> = runtime.block_on(async move {
+                let mut events = reis::tokio::EiEventStream::new(context.clone()).ok()?;
+                let handshake = reis::tokio::ei_handshake(
+                    &mut events, "ydodesk", ei::handshake::ContextType::Sender,
+                );
+                let response = tokio::time::timeout(Duration::from_secs(3), handshake)
+                    .await.ok()?.ok()?;
+                let mut converter = reis::event::EiEventConverter::new(&context, response);
+                let conn = converter.connection().clone();
+                let mut devices = Vec::new();
+                let mut ready = Some(ready);
+                let mut missing = caps;
+                loop {
+                    tokio::select! {
+                        request = requests.recv() => {
+                            let reply = request?;
+                            let callback = conn.connection().sync(1);
+                            converter.add_callback_handler(callback, move |_| { let _ = reply.send(()); });
+                            conn.flush().ok()?;
+                        }
+                        event = events.next() => {
+                            let reis::PendingRequestResult::Request(event) = event?.ok()? else { return None };
+                            converter.handle_event(event).ok()?;
+                        }
+                    }
+                    while let Some(event) = converter.next_event() {
                         match event {
                             EiEvent::SeatAdded(e) => e.seat.bind_capabilities(caps),
                             EiEvent::DeviceResumed(e) => {
@@ -87,15 +103,13 @@ impl Devices {
                             EiEvent::Disconnected(_)
                             | EiEvent::DeviceRemoved(_)
                             | EiEvent::DevicePaused(_)
-                            | EiEvent::SeatRemoved(_) => break,
+                            | EiEvent::SeatRemoved(_) => return None,
                             _ => (),
                         }
                         conn.flush().ok()?;
                     }
-                    Some(())
-                };
-                tokio::select! {_=closed=>(),_=pump=>()}
-            })
+                }
+            });
         });
         let (conn, devices) = tokio::time::timeout(Duration::from_secs(3), rx)
             .await
@@ -103,14 +117,24 @@ impl Devices {
             .map_err(|_| BAD)?;
         Ok(Self {
             _bus: bus,
-            stop,
+            sync,
             conn,
             devices,
         })
     }
 
+    // Wait until KWin consumes all preceding frames before releasing the bus owner.
+    pub async fn drain(&self) -> Result<()> {
+        let (reply, received) = oneshot::channel();
+        self.sync.try_send(reply).map_err(|_| LOST)?;
+        tokio::time::timeout(Duration::from_secs(1), received)
+            .await
+            .map_err(|_| LOST)?
+            .map_err(|_| LOST)
+    }
+
     fn emit<T: ei::Interface>(&self, action: impl FnOnce(T)) -> Result<()> {
-        if self.stop.is_closed() {
+        if self.sync.is_closed() {
             return Err(LOST);
         }
         let (d, interface) = self

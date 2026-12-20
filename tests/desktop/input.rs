@@ -534,6 +534,38 @@ async fn portal_grants_and_order() {
         ])["verified"],
         true
     );
+    portal.log.lock().unwrap().clear();
+    assert_eq!(
+        bus.run(&["click", "left", "--x", "20"])["error"],
+        "invalid_coordinate"
+    );
+    assert_eq!(
+        bus.run(&["click", "bad", "--x", "20", "--y", "2"])["error"],
+        "invalid_button"
+    );
+    let invalid = r#"[{"kind":"path","points":[[20,2],[20,3]]},{"kind":"arc"}]"#;
+    assert_eq!(bus.run(&["strokes", invalid])["error"], "invalid_path");
+    assert!(portal.log.lock().unwrap().is_empty());
+    assert_eq!(
+        bus.run(&[
+            "click", "left", "--x", "20", "--y", "2", "--space", "desktop"
+        ])["verified"],
+        true
+    );
+    let paths = r#"[{"kind":"path","points":[[20,2],[21,2],[20,2]]},{"kind":"path","points":[[20,2],[19,3],[20,2]]}]"#;
+    assert_eq!(
+        bus.run(&["strokes", paths, "--duration-ms", "0"])["executed"],
+        2
+    );
+    let commands = format!(
+        r#"{{"cmd":"click","button":"left","x":20,"y":2}}
+{{"cmd":"strokes","duration_ms":0,"paths":{paths}}}"#
+    );
+    let results = bus.pipe(&["batch", "--control"], &commands);
+    assert_eq!(
+        results[1],
+        serde_json::json!({"executed":2,"verified":true,"end":[20,2]})
+    );
     conn.object_server()
         .remove::<Cursor, _>("/org/ydodesk/Windows")
         .await

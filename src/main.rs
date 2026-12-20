@@ -102,6 +102,8 @@ enum Command {
     App(apps::App),
     /// Trace an absolute path, cubic Bezier, arc or ellipse.
     Mouse(paths::Path),
+    /// Draw 1 to 12 ordered JSON paths, with shared defaults and left button.
+    Strokes(paths::Strokes),
     /// Measure local image colors and changed pixels, optionally in a region.
     Analyze {
         source: String,
@@ -266,9 +268,15 @@ enum Command {
         #[arg(long)]
         button: Option<String>,
     },
-    /// Click at the current pointer location (left, middle or right).
+    /// Click here or at --x X --y Y in an optional coordinate space.
     Click {
         button: String,
+        #[arg(long, allow_negative_numbers = true)]
+        x: Option<paths::Coord>,
+        #[arg(long, allow_negative_numbers = true)]
+        y: Option<paths::Coord>,
+        #[arg(long)]
+        space: Option<String>,
         /// Clicks in one sequence (1 to 4).
         #[arg(long)]
         count: Option<u8>,

@@ -77,6 +77,7 @@ impl DesktopBackend {
                 | Click { .. }
                 | Scroll { .. }
                 | Mouse(_)
+                | Strokes(_)
         );
         use std::sync::atomic::Ordering;
         if write
@@ -141,6 +142,7 @@ impl DesktopBackend {
                     } => vision::analyze(source, compare, region)
                         .await
                         .map(Reply::Analysis),
+                    Strokes(q) => Ok(Reply::Strokes(self.strokes(q, slot?).await?)),
                     Mouse(path) => Ok(Reply::Input(self.trace(path, slot?).await?)),
                     Wait {
                         id,
@@ -224,10 +226,52 @@ impl DesktopBackend {
                         self.pointer(slot?, PointerAction::Scroll { steps, horizontal })
                             .await?,
                     )),
-                    Click { button, count } => Ok(Reply::Input(
-                        self.pointer(slot?, PointerAction::Click { button, count })
-                            .await?,
-                    )),
+                    Click {
+                        button,
+                        count,
+                        x,
+                        y,
+                        space,
+                    } => {
+                        let slot = slot?;
+                        let verified = match (x, y) {
+                            (None, None) if space.is_none() => None,
+                            (Some(dx), Some(dy)) => {
+                                input::validate(input::InputRequest::Pointer(
+                                    PointerAction::Click {
+                                        button: button.clone(),
+                                        count,
+                                    },
+                                ))?;
+                                let moved = self
+                                    .pointer(
+                                        slot,
+                                        PointerAction::Move(input::Motion {
+                                            dx,
+                                            dy,
+                                            absolute: true,
+                                            space,
+                                            duration_ms: None,
+                                        }),
+                                    )
+                                    .await?;
+                                // EIS sync acknowledges dispatch. Allow the application to
+                                // process the pointer enter before the button press.
+                                if moved.backend == Some("kwin") {
+                                    tokio::time::sleep(Duration::from_millis(25)).await;
+                                }
+                                moved.verified
+                            }
+                            _ => return Err("invalid_coordinate"),
+                        };
+                        let mut reply = self
+                            .pointer(slot, PointerAction::Click { button, count })
+                            .await?;
+                        if verified.is_some() {
+                            reply.verified = verified;
+                        }
+                        Ok(Reply::Input(reply))
+                    }
                     Gesture { sequence } => Ok(Reply::Input(
                         input::send(slot?, input::InputRequest::Gesture { sequence }).await?,
                     )),

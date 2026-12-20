@@ -59,7 +59,40 @@ fn pair(raw: &str) -> Result<Vec<i32>> {
         .map(|s| s.parse().map_err(|_| "invalid_coordinate"))
         .collect()
 }
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(transparent)]
+struct Paths(Vec<Path>);
+fn parse_paths(raw: &str) -> Result<Paths> {
+    serde_json::from_str(raw).map_err(|_| "invalid_path")
+}
+
 #[derive(Debug, clap::Args, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Strokes {
+    #[arg(value_parser=parse_paths)]
+    paths: Paths,
+    #[arg(long)]
+    space: Option<String>,
+    #[arg(long)]
+    button: Option<String>,
+    #[arg(long)]
+    duration_ms: Option<u64>,
+    #[arg(long)]
+    segments: Option<usize>,
+}
+struct Prepared {
+    start: [i32; 2],
+    end: [i32; 2],
+    sequence: input::Sequence,
+}
+#[derive(serde::Serialize)]
+pub struct StrokeReceipt {
+    executed: usize,
+    verified: bool,
+    end: [i32; 2],
+}
+
+#[derive(Debug, Clone, clap::Args, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Path {
     kind: Kind,
@@ -335,6 +368,43 @@ impl DesktopBackend {
         p: Path,
         slot: &mut Option<input::Session>,
     ) -> Result<input::InputReceipt> {
+        let prepared = self.prepare_path(p).await?;
+        Self::draw(prepared, slot).await
+    }
+    pub async fn strokes(
+        &self,
+        q: Strokes,
+        slot: &mut Option<input::Session>,
+    ) -> Result<StrokeReceipt> {
+        let count = q.paths.0.len();
+        if !(1..=12).contains(&count) {
+            return Err("invalid_count");
+        }
+        let mut paths = Vec::with_capacity(count);
+        for mut p in q.paths.0 {
+            p.space = p.space.or_else(|| q.space.clone());
+            p.duration_ms = p.duration_ms.or(q.duration_ms);
+            p.segments = p.segments.or(q.segments);
+            p.button = Some(
+                p.button
+                    .or_else(|| q.button.clone())
+                    .unwrap_or_else(|| "left".into()),
+            );
+            paths.push(self.prepare_path(p).await?);
+        }
+        let mut receipt = StrokeReceipt {
+            executed: 0,
+            verified: true,
+            end: paths[count - 1].end,
+        };
+        for path in paths {
+            let reply = Self::draw(path, slot).await?;
+            receipt.verified &= reply.verified == Some(true);
+            receipt.executed += 1;
+        }
+        Ok(receipt)
+    }
+    async fn prepare_path(&self, p: Path) -> Result<Prepared> {
         let mut points = p.samples()?;
         let space = p.space.as_deref().unwrap_or("desktop");
         if space == "client" {
@@ -377,7 +447,24 @@ impl DesktopBackend {
             steps.push(Step::ButtonUp(b.clone()));
         }
         let sequence = input::Sequence(steps);
-        let [x, y] = points[0];
+        input::validate(InputRequest::Gesture {
+            sequence: sequence.clone(),
+        })?;
+        Ok(Prepared {
+            start: points[0],
+            end: *points.last().ok_or("invalid_path")?,
+            sequence,
+        })
+    }
+    async fn draw(
+        prepared: Prepared,
+        slot: &mut Option<input::Session>,
+    ) -> Result<input::InputReceipt> {
+        let Prepared {
+            start: [x, y],
+            end: [a, b],
+            sequence,
+        } = prepared;
         let first = input::send(
             slot,
             InputRequest::Pointer(PointerCommand::Move(input::Motion {
@@ -390,7 +477,6 @@ impl DesktopBackend {
         )
         .await?;
         input::send(slot, InputRequest::Gesture { sequence }).await?;
-        let [a, b] = *points.last().unwrap();
         let verified = first.verified == Some(true);
         if verified && input::cursor().await? != (a, b) {
             return Err("outcome_unknown");

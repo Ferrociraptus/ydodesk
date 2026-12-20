@@ -267,6 +267,72 @@ fn lab(eis: bool) {
         ]);
         assert_eq!(run(&["wait", id, "--text", "5"])["matched"], true);
         assert_eq!(run(&["read", id])["text"], "5");
+        run(&["key", "esc"]);
+        run(&["window", wid, "fullscreen"]);
+        std::thread::sleep(Duration::from_millis(400));
+        assert_eq!(run(&["read", id])["text"], "");
+        let buttons = run(&[
+            "find",
+            &pid,
+            "--role",
+            "button",
+            "--state",
+            "showing",
+            "--bounds",
+            "--compact",
+            "--limit",
+            "50",
+        ]);
+        for (name, expected) in [
+            ("Two", "2"),
+            ("Add", "2+"),
+            ("Three", "2+3"),
+            ("Equals", "5"),
+        ] {
+            let item = buttons["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["name"] == name)
+                .unwrap();
+            let rect = &item["window_rect"];
+            let center = |i: usize| {
+                (rect[i].as_i64().unwrap() + rect[i + 2].as_i64().unwrap() / 2).to_string()
+            };
+            assert_eq!(
+                run(&[
+                    "click",
+                    "left",
+                    "--space",
+                    "client",
+                    "--x",
+                    &center(0),
+                    "--y",
+                    &center(1)
+                ])["verified"],
+                true
+            );
+            assert_eq!(run(&["wait", id, "--text", expected])["matched"], true);
+        }
+        assert_eq!(run(&["read", id])["text"], "5");
+        let full = run(&["ui", "--pid", &pid, "--all", "--limit", "200"]);
+        let reduced = run(&[
+            "ui",
+            "--pid",
+            &pid,
+            "--all",
+            "--editable",
+            "--fields",
+            "role,name",
+            "--limit",
+            "1",
+        ]);
+        assert_eq!(reduced["items"][0]["role"], "text");
+        println!(
+            "KCalc UI bytes {} -> {}",
+            full.to_string().len(),
+            reduced.to_string().len()
+        );
         run(&["--set-input-backend", "portal"]);
         assert_eq!(
             std::fs::read_to_string(runtime.path().join(".config/ydodesk/input-backend")).unwrap(),
