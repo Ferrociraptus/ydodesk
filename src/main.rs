@@ -98,6 +98,18 @@ enum Command {
         #[serde(default)]
         clear: bool,
     },
+    /// Require 1–16 AT-SPI checks (JSON array of id with text, state or value) in one polling round.
+    Expect {
+        #[arg(value_parser=accessibility::parse_checks)]
+        checks: accessibility::Checks,
+        #[arg(long)]
+        timeout_ms: Option<u64>,
+    },
+    /// Execute up to 32 ordered steps including expect checks. Stops on mismatch. No rollback.
+    Transaction {
+        #[arg(value_parser=agent::parse_steps)]
+        steps: VecSteps,
+    },
     /// Run up to 32 ordered JSON commands with local references and conditions.
     Script {
         #[arg(value_parser=agent::parse_steps)]
@@ -352,17 +364,31 @@ use agent::VecSteps;
 use backend::{DesktopBackend, SessionPermissionBackend};
 
 impl DesktopBackend {
-    async fn execute_json(&self, cmd: Command, control: bool) -> Result<Value> {
+    async fn execute_json(&self, cmd: Command, control: bool) -> Result<Value, Value> {
         if let Command::Js { source, pid, write } = cmd {
             if write && !control {
-                return Err("read_only");
+                return Err("read_only".into());
             }
             let _guard = self.agent.serial.write().await;
-            return self.javascript(source, pid, write).await;
+            return self
+                .javascript(source, pid, write)
+                .await
+                .map_err(Value::from);
         }
-        if let Command::Script { steps } = cmd {
+        let strict = matches!(cmd, Command::Transaction { .. });
+        if let Command::Script { steps } | Command::Transaction { steps } = cmd {
             let _guard = self.agent.serial.write().await;
-            return self.script(steps, control).await;
+            let mut progress = agent::Progress::default();
+            return self
+                .script(steps, control, strict, &mut progress)
+                .await
+                .map_err(|error| {
+                    if strict && progress.step > 0 {
+                        json!({"error":error,"step":progress.step,"executed":progress.executed})
+                    } else {
+                        Value::from(error)
+                    }
+                });
         }
         if matches!(cmd, Command::SnapshotDiff {}) {
             let _guard = self.agent.serial.write().await;
@@ -399,6 +425,7 @@ impl Server {
                 .await
             {
                 Ok(data) => CallToolResult::structured(pack(data, self.compact || request.compact)),
+                Err(error) if error.is_object() => CallToolResult::structured_error(error),
                 Err(error) => CallToolResult::structured_error(json!({"error": error})),
             },
         )
@@ -554,13 +581,16 @@ async fn run() -> Result<(), Value> {
                 let read = parsed.as_ref().is_ok_and(Command::is_read);
                 let result = match parsed {
                     Err(e) => Err(diagnostic(e, i + 1)),
-                    Ok(cmd) => desktop
-                        .execute_json(cmd, control)
-                        .await
-                        .map_err(|e| match e {
-                            "invalid_command" => script_diagnostic(&line, i + 1),
-                            _ => json!({"error":e,"line":i+1}),
-                        }),
+                    Ok(cmd) => desktop.execute_json(cmd, control).await.map_err(|mut e| {
+                        if e == "invalid_command" {
+                            script_diagnostic(&line, i + 1)
+                        } else if e.is_object() {
+                            e["line"] = json!(i + 1);
+                            e
+                        } else {
+                            json!({"error":e,"line":i+1})
+                        }
+                    }),
                 };
                 match result {
                     Ok(data) => println!("{}", pack(data, args.compact)),

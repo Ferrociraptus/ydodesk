@@ -881,6 +881,31 @@ async fn targeted_text_and_numeric_controls() {
         bus.pipe(&["batch", "--control"], &group)[0]["matched"],
         true
     );
+    let checks = serde_json::json!([{"id":slider,"value":2.0},{"id":entry,"state":"focused"},{"id":entry,"text":"こんにちは"}]);
+    assert_eq!(bus.run(&["expect", &checks.to_string()])["matched"], true);
+    let invalid = serde_json::json!([{"cmd":"set-value","id":slider,"value":8},{"cmd":"expect","checks":[{"id":entry,"state":"focused","text":"x"}]}]);
+    assert_eq!(
+        bus.run(&["transaction", &invalid.to_string()]),
+        serde_json::json!({"error":"invalid_condition","executed":0,"step":2})
+    );
+    let fail = serde_json::json!({"cmd":"transaction","steps":[{"cmd":"expect","checks":checks},{"cmd":"expect","checks":[{"id":slider,"value":0}],"timeout_ms":100},{"cmd":"set-value","id":slider,"value":8}]});
+    assert_eq!(
+        bus.pipe(&["batch", "--control"], &fail.to_string())[0],
+        serde_json::json!({"error":"condition_timeout","line":1,"step":2,"executed":1})
+    );
+    assert_eq!(bus.run(&["read", slider])["value"], 2.0);
+    let strict = serde_json::json!([{"cmd":"set-value","id":slider,"value":1.25},{"cmd":"set-value","id":slider,"value":8}]);
+    assert_eq!(
+        bus.run(&["transaction", &strict.to_string()])["error"],
+        "condition_failed"
+    );
+    assert_eq!(bus.run(&["read", slider])["value"], 1.5);
+    let steps = serde_json::json!([{"cmd":"find","pid":std::process::id(),"name":"Volume","within":slider,"exact":true,"as":"v"},{"cmd":"values","ids":["$v"],"set":[2]},{"cmd":"expect","checks":[{"id":"$v","value":2}]}]);
+    let tx = bus.run(&["transaction", &steps.to_string()]);
+    assert_eq!(
+        tx,
+        serde_json::json!({"executed":3,"result":{"matched":true}})
+    );
     let check = bus.run(&["inspect", entry]);
     assert_eq!(
         check["window_rect"],

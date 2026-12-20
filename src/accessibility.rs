@@ -642,6 +642,86 @@ async fn detail(proxies: &Proxies<'_>, out: &mut Element) {
     }
 }
 
+#[derive(Clone, Debug, serde::Deserialize, rmcp::schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+#[serde(deny_unknown_fields)]
+pub struct Check {
+    pub id: String,
+    text: Option<String>,
+    value: Option<f64>,
+    state: Option<String>,
+}
+
+#[derive(Clone, Debug, serde::Deserialize, rmcp::schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+#[serde(transparent)]
+pub struct Checks(pub Vec<Check>);
+
+pub fn parse_checks(raw: &str) -> Result<Checks> {
+    serde_json::from_str(raw).map_err(|_| "invalid_condition")
+}
+
+impl Checks {
+    pub fn validate(&self, ms: u64) -> Result<()> {
+        if !(1..=16).contains(&self.0.len()) {
+            return Err("invalid_count");
+        }
+        if !(1..=4000).contains(&ms) {
+            return Err("invalid_timeout");
+        }
+        for c in &self.0 {
+            c.condition()?;
+        }
+        Ok(())
+    }
+}
+impl Check {
+    fn condition(&self) -> Result<Condition> {
+        match (&self.text, self.value, &self.state) {
+            (Some(t), None, None) if t.chars().count() <= 4096 => Ok(Condition::Text(t.clone())),
+            (None, Some(v), None) if v.is_finite() => Ok(Condition::Value(v)),
+            (None, None, Some(s)) if !s.is_empty() => Ok(Condition::State(s.clone())),
+            _ => Err("invalid_condition"),
+        }
+    }
+}
+
+pub async fn expect(access: &AccessibilityConnection, checks: Checks, ms: u64) -> Result<Match> {
+    use futures_util::TryStreamExt;
+    checks.validate(ms)?;
+    timeout(Duration::from_millis(ms), async {
+        let mut delay = 50;
+        loop {
+            // Re-evaluate every assertion in each round. A previously true condition can change.
+            let results = stream::iter(0..checks.0.len())
+                .map(|i| {
+                    let check = &checks.0[i];
+                    async move {
+                        let node = resolve(access, &check.id).await?;
+                        check
+                            .condition()?
+                            .observed(access.connection(), &node)
+                            .await
+                    }
+                })
+                .buffered(FANOUT)
+                .try_collect::<Vec<_>>()
+                .await?;
+            if results.into_iter().all(|v| v) {
+                return Ok(Match {
+                    matched: true,
+                    ..Default::default()
+                });
+            }
+            tokio::time::sleep(Duration::from_millis(delay)).await;
+            delay = (delay * 2).min(250);
+            crate::input::check_unlocked().await?;
+        }
+    })
+    .await
+    .map_err(|_| "condition_timeout")?
+}
+
 pub enum Condition {
     Text(String),
     Value(f64),

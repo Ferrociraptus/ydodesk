@@ -34,6 +34,7 @@ impl Command {
                 | Find(_)
                 | Inspect { .. }
                 | Cell { .. }
+                | Expect { .. }
                 | Wait { .. }
                 | Values { set: None, .. }
                 | Read { .. }
@@ -282,7 +283,8 @@ impl DesktopBackend {
                         if write
                             || matches!(
                                 cmd,
-                                Values { .. }
+                                Expect { .. }
+                                    | Values { .. }
                                     | Read { .. }
                                     | Inspect { .. }
                                     | Wait { .. }
@@ -314,6 +316,14 @@ impl DesktopBackend {
                             Read { id, offset, limit } => Ok(Reply::Content(
                                 self.read(&id, offset.unwrap_or(0), limit.unwrap_or(512))
                                     .await?,
+                            )),
+                            Expect { checks, timeout_ms } => Ok(Reply::Match(
+                                accessibility::expect(
+                                    self.access().await?,
+                                    checks,
+                                    timeout_ms.unwrap_or(1500),
+                                )
+                                .await?,
                             )),
                             Wait {
                                 id,

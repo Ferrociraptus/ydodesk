@@ -286,6 +286,14 @@ impl State {
     }
     pub async fn expand(&self, cmd: &mut Command) -> Result<()> {
         use Command::*;
+        if let Expect { checks, timeout_ms } = cmd {
+            checks.validate(timeout_ms.unwrap_or(1500))?;
+            let cache = self.cache.lock().await;
+            for check in &mut checks.0 {
+                check.id = cache.resolve(&check.id)?;
+            }
+            return Ok(());
+        }
         if let Values { ids, .. } = cmd {
             if !(1..=16).contains(&ids.len()) {
                 return Err("invalid_count");
@@ -513,8 +521,44 @@ pub fn parse_steps(raw: &str) -> Result<VecSteps> {
     serde_json::from_str(raw).map_err(|_| "invalid_script")
 }
 
+#[derive(Default)]
+pub struct Progress {
+    pub step: usize,
+    pub executed: usize,
+}
+
+fn substitute(value: &mut Value, vars: &HashMap<String, Value>) -> Result<()> {
+    let Some(name) = value.as_str().and_then(|s| s.strip_prefix('$')) else {
+        return Ok(());
+    };
+    let v = vars.get(name).ok_or("unknown_variable")?;
+    let target = if let Some(items) = v["items"].as_array() {
+        if items.len() != 1
+            || v["truncated"] == true
+            || v["partial"] == true
+            || v["skipped"].as_u64().unwrap_or_default() > 0
+        {
+            return Err("ambiguous_target");
+        }
+        &items[0]
+    } else {
+        v
+    };
+    *value = target["id"]
+        .as_str()
+        .map(Value::from)
+        .ok_or("missing_target")?;
+    Ok(())
+}
+
 impl DesktopBackend {
-    pub async fn script(&self, steps: VecSteps, control: bool) -> Result<Value> {
+    pub async fn script(
+        &self,
+        steps: VecSteps,
+        control: bool,
+        strict: bool,
+        progress: &mut Progress,
+    ) -> Result<Value> {
         if !control {
             return Err("read_only");
         }
@@ -522,24 +566,29 @@ impl DesktopBackend {
             return Err("invalid_script");
         }
         let mut plan = Vec::new();
-        for mut step in steps.0 {
+        for (i, mut step) in steps.0.into_iter().enumerate() {
+            progress.step = i + 1;
             let map = step.as_object_mut().ok_or("invalid_script")?;
             let bind = map.remove("as");
             let condition = map.remove("if");
             if matches!(
                 map.get("cmd").and_then(Value::as_str),
-                Some("script" | "js")
+                Some("script" | "js" | "transaction")
             ) || bind.iter().chain(&condition).any(|s| !s.is_string())
             {
                 return Err("invalid_script");
             }
-            serde_json::from_value::<Command>(step.clone()).map_err(|_| "invalid_command")?;
+            if let Command::Expect { checks, timeout_ms } =
+                serde_json::from_value::<Command>(step.clone()).map_err(|_| "invalid_command")?
+            {
+                checks.validate(timeout_ms.unwrap_or(1500))?;
+            }
             plan.push((step, bind, condition));
         }
         let mut vars = HashMap::<String, Value>::new();
         let mut result = Value::Null;
-        let mut count = 0;
-        for (mut step, bind, condition) in plan {
+        for (i, (mut step, bind, condition)) in plan.into_iter().enumerate() {
+            progress.step = i + 1;
             if let Some(cond) = condition {
                 let v = vars
                     .get(cond.as_str().unwrap().trim_start_matches('$'))
@@ -556,33 +605,30 @@ impl DesktopBackend {
                 "closed",
                 "window_active",
             ] {
-                if let Some(name) = step[field].as_str().and_then(|s| s.strip_prefix('$')) {
-                    let v = vars.get(name).ok_or("unknown_variable")?;
-                    let target = if let Some(items) = v["items"].as_array() {
-                        if items.len() != 1
-                            || v["truncated"] == true
-                            || v["partial"] == true
-                            || v["skipped"].as_u64().unwrap_or_default() > 0
-                        {
-                            return Err("ambiguous_target");
-                        }
-                        &items[0]
-                    } else {
-                        v
-                    };
-                    step[field] = target["id"]
-                        .as_str()
-                        .map(|s| json!(s))
-                        .ok_or("missing_target")?;
+                if let Some(value) = step.get_mut(field) {
+                    substitute(value, &vars)?;
+                }
+            }
+            if let Some(ids) = step.get_mut("ids").and_then(Value::as_array_mut) {
+                for value in ids {
+                    substitute(value, &vars)?;
+                }
+            }
+            if let Some(checks) = step.get_mut("checks").and_then(Value::as_array_mut) {
+                for check in checks {
+                    substitute(&mut check["id"], &vars)?;
                 }
             }
             let cmd = serde_json::from_value(step).map_err(|_| "invalid_command")?;
             result = json!(self.dispatch(cmd, control).await?);
-            count += 1;
+            progress.executed += 1;
+            if strict && (result["matched"] == false || result["accepted"] == false) {
+                return Err("condition_failed");
+            }
             if let Some(key) = bind {
                 vars.insert(key.as_str().unwrap().to_owned(), result.clone());
             }
         }
-        Ok(json!({"executed":count,"result":result}))
+        Ok(json!({"executed":progress.executed,"result":result}))
     }
 }

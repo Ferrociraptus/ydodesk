@@ -312,6 +312,7 @@ fn check_mcp(target: Option<(&Bus, &str)>) {
     assert_eq!(next()["result"]["structuredContent"]["error"], "read_only");
     for command in [
         json!({"cmd":"target","pid":77}),
+        json!({"cmd":"transaction","steps":[{"cmd":"key","chord":"b"}]}),
         json!({"cmd":"script","steps":[{"cmd":"key","chord":"b"}]}),
         json!({"cmd":"mouse","kind":"ellipse","center":"10,10","radius":"2"}),
         json!({"cmd":"app","operation":"launch","query":"example"}),
@@ -360,6 +361,30 @@ fn check_mcp(target: Option<(&Bus, &str)>) {
         )
         .unwrap();
         assert_eq!(next()["result"]["structuredContent"]["value"], 2.5);
+        for (command, key) in [
+            (
+                json!({"cmd":"expect","checks":[{"id":id,"value":2.5}]}),
+                "matched",
+            ),
+            (
+                json!({"cmd":"ui","pid":pid,"interactive_only":true,"all":true,"fields":["name","role"]}),
+                "columns",
+            ),
+            (json!({"cmd":"snapshot-diff"}), "changed"),
+        ] {
+            writeln!(
+                stdin,
+                "{}",
+                json!({"jsonrpc":"2.0","id":19,"method":"tools/call",
+                "params":{"name":"desktop","arguments":{"command":command,"compact":true}}})
+            )
+            .unwrap();
+            let response = next();
+            assert!(
+                response["result"]["structuredContent"].get(key).is_some(),
+                "{response}"
+            );
+        }
         writeln!(
             stdin,
             "{}",
