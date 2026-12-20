@@ -162,8 +162,18 @@ async fn shell_extension_is_optional_and_validates_replies() {
     assert_eq!(bus.run(&["diagnose", "0"])["error"], "invalid_target");
     assert_eq!(
         bus.run(&["window-search", "--fields", "title"])["error"],
-        "invalid_field"
+        "title_requires_titles"
     );
+    let rows = bus.pipe(
+        &["batch", "--interactive"],
+        r#"{"cmd":"window-search","fields":["ref"]}
+{"cmd":"window-search","fields":["title"]}
+{"cmd":"window-search","fields":["id","id"]}
+{"cmd":"window-search","id":"@w1","fields":["title"],"titles":true}"#,
+    );
+    assert_eq!(rows[1]["continuing"], true);
+    assert_eq!(rows[2]["continuing"], true);
+    assert_eq!(rows[3]["items"][0], json!({"title":"private"}));
     assert_eq!(
         bus.run(&["window-search", "--fields", "id,id"])["error"],
         "invalid_field"

@@ -743,6 +743,8 @@ fn recoverable(e: &Value, read: bool) -> bool {
         && matches!(
             code,
             "invalid_reply"
+                | "invalid_field"
+                | "title_requires_titles"
                 | "stale_id"
                 | "no_active_window"
                 | "incomplete_inventory"

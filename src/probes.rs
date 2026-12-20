@@ -117,11 +117,13 @@ impl DesktopBackend {
         if fields.is_empty() {
             return self.search_windows(q).await.map(DesktopResponse::Windows);
         }
-        if (fields.contains(&Column::Title) && !q.titles)
-            || fields
-                .iter()
-                .enumerate()
-                .any(|(i, f)| fields[..i].contains(f))
+        if fields.contains(&Column::Title) && !q.titles {
+            return Err("title_requires_titles");
+        }
+        if fields
+            .iter()
+            .enumerate()
+            .any(|(i, f)| fields[..i].contains(f))
         {
             return Err("invalid_field");
         }
