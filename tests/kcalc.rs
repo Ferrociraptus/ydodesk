@@ -171,6 +171,23 @@ fn lab(eis: bool) {
         wid
     );
     assert!(run(&["pointer"])["x"].is_number());
+    // A mapped window can precede the virtual session's lock-state readiness.
+    wait_for("unlocked virtual session", || {
+        private("busctl")
+            .args([
+                "--user",
+                "--auto-start=no",
+                "call",
+                "org.freedesktop.ScreenSaver",
+                "/ScreenSaver",
+                "org.freedesktop.ScreenSaver",
+                "GetActive",
+            ])
+            .output()
+            .unwrap()
+            .stdout
+            == b"b false\n"
+    });
     assert_eq!(
         run(&["window-geometry", wid, "--x", "10", "--y", "20"])["verified"],
         true
