@@ -198,7 +198,7 @@ fn cli_offline_and_skill() {
     assert!(output.status.success());
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        include_str!("../SKILL.md")
+        include_str!("../prompts/SKILL.md")
     );
     for (command, expected) in [
         ("status", json!({"session_bus":false})),

@@ -410,7 +410,7 @@ async fn sandboxed_desktop_javascript() {
         "{read}"
     );
     assert_eq!(read["calls"], 4);
-    let quick = include_str!("../../SKILL.md")
+    let quick = include_str!("../../prompts/SKILL.md")
         .split("ydodesk js '")
         .nth(1)
         .unwrap()

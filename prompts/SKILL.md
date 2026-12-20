@@ -1,8 +1,3 @@
----
-name: ydodesk
-description: Control Linux desktop apps using accessibility metadata, bounded scripts and authorized input. Verify the applied result.
----
-
 # Choose the shortest verified workflow
 
 Keep one `ydodesk batch --interactive --compact` for @ references. Add --control only for authorized changes. In MCP wrap each command under command for desktop.

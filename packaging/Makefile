@@ -19,7 +19,7 @@ build:
 	strip --strip-unneeded --remove-section=.comment $(BINARY)
 	install -m644 README.md $(STAGE)/README.md
 	$(BINARY) --version
-	$(BINARY) --skill | cmp - SKILL.md
+	$(BINARY) --skill | cmp - prompts/SKILL.md
 
 deb: build
 	mkdir -p $(STAGE)/deb/DEBIAN

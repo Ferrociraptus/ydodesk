@@ -12,7 +12,7 @@ pub fn skill(topic: &str) -> Result<&'static str> {
         "planning" => include_str!("../skills/planning.md"),
         "performance" => include_str!("../skills/performance.md"),
         "recipes" => include_str!("../skills/recipes.md"),
-        "core" => include_str!("../SKILL.md"),
+        "core" => include_str!("../prompts/SKILL.md"),
         "accessibility" => include_str!("../skills/accessibility.md"),
         "windows" => include_str!("../skills/windows.md"),
         "input" => include_str!("../skills/input.md"),

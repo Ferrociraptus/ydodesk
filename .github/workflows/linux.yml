@@ -59,7 +59,7 @@ jobs:
           cargo coverage
           cargo build --release --locked
           target/release/ydodesk --help
-          target/release/ydodesk --skill | cmp - SKILL.md
+          target/release/ydodesk --skill | cmp - prompts/SKILL.md
           CHECKS
 
   packages:
