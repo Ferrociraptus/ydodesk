@@ -65,12 +65,10 @@ impl Request {
     }
 }
 
-enum Provider {
-    Kwin(Connection, String),
-    Gnome(Connection, String),
-    Sway(PathBuf),
-    Wayland,
-}
+mod backend;
+use backend::{DesktopBackend, Gnome, Kwin, Sway, Wayland};
+
+struct Provider(Box<dyn DesktopBackend>);
 
 pub(crate) async fn shell_lock(bus: &Connection, owner: &str) -> Option<bool> {
     let reply = bridge::gnome(
@@ -111,7 +109,7 @@ impl Provider {
         if enabled("sway")
             && let Some(path) = std::env::var_os("SWAYSOCK").filter(|p| !p.is_empty())
         {
-            return Ok(Self::Sway(path.into()));
+            return Ok(Self(Box::new(Sway(path.into()))));
         }
         if (enabled("kwin") || enabled("gnome"))
             && let Ok(bus) = Connection::session().await
@@ -122,56 +120,30 @@ impl Provider {
                     && let Ok(owner) = dbus.get_name_owner(name.try_into().unwrap()).await
                 {
                     return Ok(if kind == "kwin" {
-                        Self::Kwin(bus.clone(), owner.to_string())
+                        Self(Box::new(Kwin(bus.clone(), owner.to_string())))
                     } else {
-                        Self::Gnome(bus.clone(), owner.to_string())
+                        Self(Box::new(Gnome(bus.clone(), owner.to_string())))
                     });
                 }
             }
         }
         if enabled("wayland") {
-            Ok(Self::Wayland)
+            Ok(Self(Box::new(Wayland)))
         } else {
             Err("backend_unavailable")
         }
     }
 
     fn name(&self) -> &'static str {
-        match self {
-            Self::Kwin(..) => "kwin",
-            Self::Gnome(..) => "gnome",
-            Self::Sway(_) => "sway",
-            Self::Wayland => "wayland",
-        }
+        self.0.name()
     }
 
     fn prefix(&self) -> String {
-        use std::os::unix::fs::MetadataExt;
-        let stamp = match self {
-            Self::Kwin(bus, owner) | Self::Gnome(bus, owner) => {
-                fingerprint((bus.server_guid().as_str(), owner))
-            }
-            Self::Sway(path) => fingerprint((path, path.metadata().ok().map(|m| m.ino()))),
-            Self::Wayland => {
-                let path = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").unwrap_or_default())
-                    .join(
-                        std::env::var_os("WAYLAND_DISPLAY").unwrap_or_else(|| "wayland-0".into()),
-                    );
-                fingerprint((&path, path.metadata().ok().map(|m| m.ino())))
-            }
-        };
-        format!("{}:{stamp}:", self.name())
+        format!("{}:{}:", self.0.name(), self.0.stamp())
     }
 
     async fn call(&self, req: Request) -> Result<Value> {
-        let mut reply = match self {
-            Self::Kwin(bus, owner) => bridge::kwin(bus, owner, &req).await?,
-            Self::Gnome(bus, owner) => bridge::gnome(bus, owner, &req).await?,
-            Self::Sway(path) => sway::call(path, &req).await?,
-            Self::Wayland => tokio::task::spawn_blocking(move || protocol::call(req))
-                .await
-                .map_err(|_| "wayland_failed")??,
-        };
+        let mut reply = self.0.request(req).await?;
         if !reply.is_object() {
             return Err("invalid_reply");
         }
@@ -249,7 +221,7 @@ impl Provider {
             let after = self.inventory(false).await.map_err(|_| "outcome_unknown")?;
             let found = lookup(&after, id).map_err(|_| "outcome_unknown")?;
             let verified = match (action, found) {
-                (Close, None) => after["truncated"] == false && !matches!(self, Self::Wayland),
+                (Close, None) => after["truncated"] == false && !self.0.event_wait(),
                 (Focus, Some(r)) => r["active"] == true,
                 (Raise, Some(r)) => r["topmost"] == true,
                 (Minimize | Restore, Some(r)) => r["minimized"] == (action == Minimize),
@@ -283,7 +255,7 @@ pub(crate) async fn wait_window(id: &str, closed: bool) -> Result<()> {
     let provider = Provider::detect().await?;
     let prefix = provider.prefix();
     let raw = id.strip_prefix(&prefix).ok_or("stale_id")?;
-    if matches!(provider, Provider::Wayland) {
+    if provider.0.event_wait() {
         return protocol::observe(raw, closed).await;
     }
     loop {
@@ -343,8 +315,8 @@ pub async fn execute(cmd: Command) -> Result<Value> {
         Command::Workspace { number } => Some(number),
         _ => None,
     };
-    if let Provider::Kwin(bus, owner) = &provider {
-        return bridge::workspaces(bus, owner, number).await;
+    if let Some(result) = provider.0.workspaces(number).await {
+        return result;
     }
     let reply = provider.call(Request::spaces(number)).await?;
     let Some(n) = number else {

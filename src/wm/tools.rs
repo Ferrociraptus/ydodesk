@@ -142,7 +142,7 @@ impl Provider {
     }
 
     pub(super) async fn pointer(&self) -> Result<Value> {
-        if !matches!(self, Self::Kwin(..) | Self::Gnome(..)) {
+        if !self.0.pointer_readback() {
             return Err("pointer_unavailable");
         }
         let mut data = self
@@ -188,7 +188,7 @@ impl Provider {
             }
             patch[key] = json!(n);
         }
-        if matches!(self, Self::Sway(_)) {
+        if self.0.paired_geometry() {
             for (a, b) in [("x", "y"), ("width", "height")] {
                 if !patch[a].is_null() || !patch[b].is_null() {
                     for k in [a, b] {

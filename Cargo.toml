@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+async-trait = "0.1"
 atspi = { version = "0.30", default-features = false, features = ["proxies", "tokio"] }
 atspi-connection = { version = "0.14", default-features = false }
 base64 = "0.22"
