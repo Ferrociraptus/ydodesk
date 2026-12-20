@@ -8,6 +8,7 @@ mod environment;
 mod input;
 mod javascript;
 mod paths;
+mod pixel;
 mod services;
 mod vision;
 mod watch;
@@ -66,6 +67,10 @@ enum Command {
     },
     /// Compact UI tree with session references. Use --diff after a snapshot.
     Ui(agent::Ui),
+    /// Sample a pixel or fingerprint an area without returning an image.
+    Pixel(pixel::Sample),
+    /// Share one monitor through ScreenCast for on-demand frames in batch or MCP.
+    Stream { operation: input::stream::Operation },
     /// Resolve active AT-SPI client coordinates to logical desktop coordinates.
     ClientMap {},
     /// Pin global input to the currently active window until cleared.
@@ -339,6 +344,7 @@ struct Request {
 
 use agent::VecSteps;
 struct Desktop {
+    stream: input::stream::Session,
     paused: std::sync::atomic::AtomicBool,
     events: OnceCell<tokio::sync::watch::Receiver<()>>,
     agent: agent::State,
@@ -370,6 +376,11 @@ impl Desktop {
         let write = !matches!(
             cmd,
             Status {}
+                | Pixel(pixel::Sample {
+                    source: Some(_),
+                    screen: false,
+                    ..
+                })
                 | Ui(_)
                 | ClientMap {}
                 | App(apps::App {
@@ -408,6 +419,8 @@ impl Desktop {
         let physical = matches!(
             cmd,
             Key { .. }
+                | Stream { .. }
+                | Pixel(_)
                 | InputSession { .. }
                 | Screenshot { .. }
                 | Locate(_)
@@ -426,6 +439,9 @@ impl Desktop {
             && !matches!(
                 cmd,
                 Target { clear: false, .. }
+                    | Stream {
+                        operation: input::stream::Operation::Close
+                    }
                     | InputSession {
                         devices: input::Devices::Close
                     }
@@ -452,6 +468,8 @@ impl Desktop {
                 }
                 match cmd {
                     Ui(q) => self.ui(q).await,
+                    Pixel(q) => q.run(&self.stream).await,
+                    Stream { operation } => self.stream.manage(operation).await,
                     ClientMap {} => Ok(json!(self.client_map().await?)),
                     Target { window, pid, clear } => {
                         let reply = self.agent.bind(window, pid, clear).await?;
@@ -637,6 +655,7 @@ async fn run() -> Result<(), Value> {
         return Ok(());
     }
     let desktop = Desktop {
+        stream: Default::default(),
         paused: Default::default(),
         events: OnceCell::new(),
         agent: agent::State::default(),

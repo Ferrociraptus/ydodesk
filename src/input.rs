@@ -1,5 +1,6 @@
 use crate::{Command, Result};
 pub mod grants;
+pub mod stream;
 use futures_util::StreamExt;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -335,6 +336,11 @@ async fn request(
         None => {
             options.insert("session_handle_token", Variant::from(token.as_str()));
             portal.call(method, &(options,)).await
+        }
+        Some(handle) if method == "SelectSources" => {
+            options.insert("types", Variant::from(1u32));
+            options.insert("multiple", Variant::from(false));
+            portal.call(method, &(handle, options)).await
         }
         Some(handle) if method == "SelectDevices" => {
             options.insert("types", Variant::from(device));

@@ -9,6 +9,8 @@ mod input;
 mod native;
 #[path = "desktop/services.rs"]
 mod services;
+#[path = "desktop/stream.rs"]
+mod stream;
 #[path = "desktop/vision.rs"]
 mod vision;
 

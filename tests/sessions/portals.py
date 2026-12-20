@@ -69,6 +69,8 @@ def launch():
     (home / "Pictures" / "Screenshots").mkdir()
     if wm != "sway":
         start("pipewire")
+        if shutil.which("wireplumber"):
+            start("wireplumber")
     if wm == "kde":
         start(
             "kwin_wayland",
@@ -145,18 +147,29 @@ def test_dialog(command):
         assert yd("act", control["id"], control["actions"][0])["accepted"]
         time.sleep(0.6)
     if wm == "kde":
-        title = {"input-session": "Remote Control Requested", "screenshot": "Screenshot Requested"}[
-            command
-        ]
+        title = {
+            "input-session": "Remote Control Requested",
+            "screenshot": "Screenshot Requested",
+            "stream": "Screen Sharing Requested",
+        }[command]
         if title not in names:
             return
+        if command == "stream":
+            for item in objects:
+                if (
+                    item["role"] == "check box"
+                    and "asking next time" in item["name"]
+                    and "checked" in item["states"]
+                ):
+                    assert yd("act", item["id"], item["actions"][0])["accepted"]
+                    return
         assert not any(
             c["role"] == "check box"
             and "asking next time" in c["name"]
             and "checked" in c["states"]
             for c in objects
         )
-        for label in ("Allow", "Take Screenshot"):
+        for label in ("Allow", "Take Screenshot", "Virtual-0"):
             matches = [
                 c
                 for c in objects
@@ -179,6 +192,7 @@ def request(cmd, **options):
             return data
         if wm != "sway" and (
             cmd == "screenshot" or (cmd == "input-session" and options["devices"] != "close")
+            or (cmd == "stream" and options["operation"] == "open")
         ):
             assert client_connected(batch.pid)
             test_dialog(cmd)
@@ -458,6 +472,13 @@ def test():
     capture()
     if wm in ("kde", "sway"):
         element_capture(second.pid)
+    if wm == "kde" and shutil.which("gst-launch-1.0"):
+        assert request("stream", operation="open")["open"]
+        first = request("pixel", x=1, y=1, screen=True)
+        again = request("pixel", x=1, y=1, screen=True, compare=first["fingerprint"])
+        assert not again["changed"]
+        assert not request("stream", operation="close")["open"]
+        print("STREAM repeated pixel", first["hex"], flush=True)
     if wm == "sway":
         second.terminate()
         second.wait(3)

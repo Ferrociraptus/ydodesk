@@ -82,6 +82,10 @@ pub(crate) fn decode(path: &str, side: u32) -> Result<RgbImage> {
         }
         bytes
     };
+    decode_bytes(bytes, side)
+}
+
+pub(crate) fn decode_bytes(bytes: Vec<u8>, side: u32) -> Result<RgbImage> {
     let mut reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|_| "invalid_image")?;
