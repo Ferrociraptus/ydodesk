@@ -170,6 +170,10 @@ async fn app_catalog() {
 
 #[test]
 fn cli_offline_and_skill() {
+    let schema = binary().args(["schema", "values"]).output().unwrap();
+    let data: Value = serde_json::from_slice(&schema.stdout).unwrap();
+    assert_eq!(data["required"], json!(["ids"]));
+    assert_eq!(data["optional"], json!(["set"]));
     let output = binary().arg("--skill").output().unwrap();
     assert!(output.status.success());
     assert_eq!(
@@ -249,6 +253,10 @@ fn session_metrics_and_recoverable_steps() {
     assert_eq!(stats[3]["operations"], 3);
     assert_eq!(stats[0]["input_bytes"], data.lines().next().unwrap().len());
     assert!(stats[3]["estimated_tokens"].as_u64().unwrap() > 0);
+    assert_eq!(stats[3]["ui_queries"], 0);
+    assert!(stats[3]["estimated_input_tokens"].as_u64().unwrap() > 0);
+    assert!(stats[3]["estimated_output_tokens"].as_u64().unwrap() > 0);
+    assert!(stats[3]["total_elapsed_us"].as_u64().unwrap() > 0);
     assert!(!format!("{stats:?}").contains("missing"));
     let out = binary().args(["status", "--stats"]).output().unwrap();
     assert_eq!(parse(out.stderr)[0]["calls"], 1);
@@ -320,6 +328,8 @@ fn check_mcp(target: Option<(&Bus, &str)>) {
     }
     let mut child = cmd
         .arg("serve")
+        .arg("--stats")
+        .stderr(Stdio::null())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -347,6 +357,11 @@ fn check_mcp(target: Option<(&Bus, &str)>) {
     assert_eq!(list["result"]["tools"][0]["name"], "desktop");
     assert!(list["result"]["tools"][0]["inputSchema"]["properties"]["command"].is_object());
     assert!(list["result"]["tools"][0]["inputSchema"]["properties"]["compact"].is_object());
+    writeln!(stdin,"{}",json!({"jsonrpc":"2.0","id":90,"method":"tools/call","params":{"name":"desktop","arguments":{"command":{"cmd":"schema","operation":"values"}}}})).unwrap();
+    assert_eq!(
+        next()["result"]["structuredContent"]["required"],
+        json!(["ids"])
+    );
     for (id, command) in [
         (3, json!({"cmd":"status"})),
         (4, json!({"cmd":"key","chord":"a"})),

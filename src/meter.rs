@@ -14,7 +14,24 @@ struct Totals {
     calls: AtomicU64,
     operations: AtomicU64,
     errors: AtomicU64,
-    bytes: AtomicU64,
+    input: AtomicU64,
+    output: AtomicU64,
+    micros: AtomicU64,
+    queries: AtomicU64,
+    diffs: AtomicU64,
+}
+
+pub fn enabled() -> bool {
+    TOTALS.get().is_some()
+}
+
+pub fn query(diff: bool) {
+    if let Some(t) = TOTALS.get() {
+        t.queries.fetch_add(1, Relaxed);
+        if diff {
+            t.diffs.fetch_add(1, Relaxed);
+        }
+    }
 }
 
 pub fn configure(stats: bool, limit: Option<u64>) {
@@ -59,14 +76,22 @@ pub fn record(start: Instant, input: Option<usize>, output: &Value, failed: bool
     let Some(totals) = TOTALS.get() else {
         return;
     };
-    let bytes = output.to_string().len();
-    let size = (input.unwrap_or_default() + bytes) as u64;
-    let total = totals.bytes.fetch_add(size, Relaxed) + size;
+    let us = start.elapsed().as_micros() as u64;
+    let bytes = output.to_string().len() as u64;
+    let request = input.unwrap_or_default() as u64;
+    let incoming = totals.input.fetch_add(request, Relaxed) + request;
+    let outgoing = totals.output.fetch_add(bytes, Relaxed) + bytes;
+    let total = incoming + outgoing;
     let stats = json!({
         "calls": totals.calls.fetch_add(1, Relaxed) + 1,
         "operations": totals.operations.load(Relaxed),
         "errors": totals.errors.fetch_add(u64::from(failed), Relaxed) + u64::from(failed),
-        "elapsed_ms": start.elapsed().as_millis(),
+        "elapsed_ms": us/1000,
+        "total_elapsed_us":totals.micros.fetch_add(us,Relaxed)+us,
+        "ui_queries":totals.queries.load(Relaxed),
+        "ui_diffs":totals.diffs.load(Relaxed),
+        "estimated_input_tokens":incoming.div_ceil(3),
+        "estimated_output_tokens":outgoing.div_ceil(3),
         "input_bytes": input,
         "output_bytes": bytes,
         "estimated_tokens": total.div_ceil(3),

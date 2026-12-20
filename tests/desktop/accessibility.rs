@@ -306,6 +306,30 @@ async fn sandboxed_desktop_javascript() {
     let answer = bus.run(&["js", "--pid", &pid, "--write", snippet]);
     assert_eq!(answer["result"], true, "{answer}");
     assert_eq!(answer["calls"], 3);
+    let bind = serde_json::json!([{"cmd":"ui","active":true,"regions":true,"as":"screen"},{"cmd":"target","window":"$screen.window"}]);
+    assert_eq!(
+        bus.run(&["transaction", &bind.to_string()])["result"]["bound"],
+        true
+    );
+    // Same fixture, predicate and PID for separate reads and the documented local branch.
+    let query = serde_json::json!({"cmd":"find","pid":std::process::id(),"role":"entry","name":"Message","exact":true});
+    let found = bus.pipe(&["batch"], &query.to_string()).remove(0);
+    let field = found["items"][0]["id"].as_str().unwrap();
+    let read = serde_json::json!({"cmd":"read","id":field});
+    let wait = serde_json::json!({"cmd":"wait","id":field,"text":"ok","timeout_ms":1200});
+    let results = bus.pipe(&["batch"], &format!("{read}\n{wait}"));
+    assert_eq!(results[0]["text"], "ok");
+    assert_eq!(results[1]["matched"], answer["result"]);
+    if std::env::var_os("YDODESK_MEASURE").is_some() {
+        let script =
+            serde_json::json!({"cmd":"js","write":true,"pid":std::process::id(),"source":snippet});
+        let result = bus.pipe(&["batch", "--control"], &script.to_string());
+        assert_eq!(result[0], answer);
+        println!(
+            "SYNTHETIC {}",
+            serde_json::json!({"separate":[[query,read,wait],[found,results[0],results[1]]],"js":[[script],result]})
+        );
+    }
     assert_eq!(
         js("desktop.getByRole('entry').fill('blocked')")["error"],
         "read_only"

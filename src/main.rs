@@ -12,6 +12,7 @@ mod observe;
 mod paths;
 mod pixel;
 mod recovery;
+mod schema;
 mod services;
 mod vision;
 mod watch;
@@ -62,6 +63,8 @@ struct Cli {
 #[derive(Debug, Subcommand, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "cmd", rename_all = "kebab-case", deny_unknown_fields)]
 enum Command {
+    /// Print compact JSON fields for a desktop operation without contacting a desktop.
+    Schema { operation: String },
     /// Run synchronous sandboxed JavaScript. See --skill=js. Use - for CLI stdin.
     Js {
         source: String,
@@ -386,7 +389,23 @@ enum Command {
 struct Request {
     #[serde(default)]
     compact: bool,
-    command: Command,
+    #[schemars(with = "Command")]
+    command: MeasuredCommand,
+}
+
+#[derive(Debug)]
+struct MeasuredCommand(Command, Option<usize>);
+
+impl<'de> Deserialize<'de> for MeasuredCommand {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        if !meter::enabled() {
+            return Command::deserialize(d).map(|cmd| Self(cmd, None));
+        }
+        let value = Value::deserialize(d)?;
+        let size = value.to_string().len();
+        let cmd = serde_json::from_value(value).map_err(serde::de::Error::custom)?;
+        Ok(Self(cmd, Some(size)))
+    }
 }
 
 mod backend;
@@ -409,6 +428,9 @@ impl DesktopBackend {
         control: bool,
         compact: bool,
     ) -> Result<Value, Value> {
+        if let Command::Schema { operation } = cmd {
+            return schema::describe(&operation).map_err(Value::from);
+        }
         if let Command::Js { source, pid, write } = cmd {
             if write && !control {
                 return Err("read_only".into());
@@ -469,12 +491,12 @@ impl Server {
         let compact = self.compact || request.compact;
         let reply = self
             .desktop
-            .execute_json(request.command, self.control, compact)
+            .execute_json(request.command.0, self.control, compact)
             .await;
         Ok(match reply {
             Ok(data) => {
                 let data = pack(data, compact);
-                meter::record(start, None, &data, false);
+                meter::record(start, request.command.1, &data, false);
                 CallToolResult::structured(data)
             }
             Err(error) => {
@@ -483,7 +505,7 @@ impl Server {
                 } else {
                     json!({"error":error})
                 };
-                meter::record(start, None, &data, true);
+                meter::record(start, request.command.1, &data, true);
                 CallToolResult::structured_error(data)
             }
         })
@@ -732,6 +754,7 @@ fn recoverable(e: &Value, read: bool) -> bool {
             | "invalid_condition"
             | "invalid_sample"
             | "invalid_interface"
+            | "unknown_operation"
             | "condition_failed"
             | "unknown_variable"
             | "missing_target"

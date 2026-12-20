@@ -488,6 +488,7 @@ impl DesktopBackend {
         Ok(query)
     }
     pub async fn ui(&self, mut q: Ui) -> Result<UiSnapshot> {
+        crate::meter::query(q.diff);
         if q.token_budget.is_some_and(|n| !(32..=65536).contains(&n))
             || q.roles.len() > 32
             || q.interfaces.len() > 32
@@ -755,7 +756,7 @@ impl DesktopBackend {
             let condition = inverse.or_else(|| map.remove("if"));
             if matches!(
                 map.get("cmd").and_then(Value::as_str),
-                Some("script" | "js" | "transaction" | "recover")
+                Some("script" | "js" | "transaction" | "recover" | "schema")
             ) || bind.iter().chain(&condition).any(|s| !s.is_string())
             {
                 return Err("invalid_script");
