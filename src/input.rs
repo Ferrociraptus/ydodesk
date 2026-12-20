@@ -1,4 +1,5 @@
 use crate::{Command, Result};
+pub mod grants;
 use futures_util::StreamExt;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -242,6 +243,8 @@ pub async fn status() -> Value {
 }
 
 pub struct Session {
+    saved: bool,
+    restoring: bool,
     device: u32,
     granted: u32,
     transport: Transport,
@@ -282,10 +285,14 @@ pub async fn configure(slot: &mut Option<Session>, devices: Devices) -> Result<V
     check_unlocked().await?;
     let session = match slot.take() {
         Some(s) if s.device == device => s,
-        _ => Session::start(device).await?,
+        _ => Session::start(device, false).await?,
     };
     check_unlocked().await?;
     let mut answer = json!({"open":true,"requested":device,"granted":session.granted});
+    if session.restoring {
+        answer["restore_requested"] = json!(true);
+        answer["saved"] = json!(session.saved);
+    }
     if matches!(session.transport, Transport::Wayland(_)) {
         answer["backend"] = json!("wayland");
     }
@@ -298,6 +305,7 @@ async fn request(
     method: &str,
     handle: Option<&OwnedObjectPath>,
     device: u32,
+    persistence: Option<Option<&str>>,
 ) -> Result<Reply> {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let token = format!("ydodesk_{}", NEXT.fetch_add(1, Ordering::Relaxed));
@@ -330,6 +338,12 @@ async fn request(
         }
         Some(handle) if method == "SelectDevices" => {
             options.insert("types", Variant::from(device));
+            if let Some(token) = persistence {
+                options.insert("persist_mode", Variant::from(2u32));
+                if let Some(token) = token {
+                    options.insert("restore_token", Variant::from(token));
+                }
+            }
             portal.call(method, &(handle, options)).await
         }
         Some(handle) => portal.call(method, &(handle, "", options)).await,
@@ -354,7 +368,7 @@ pub async fn screenshot() -> Result<String> {
     let portal = Proxy::new(&bus, SERVICE, PATH, "org.freedesktop.portal.Screenshot")
         .await
         .map_err(|_| "portal_unavailable")?;
-    let mut reply = request(&portal, "Screenshot", None, 0).await?;
+    let mut reply = request(&portal, "Screenshot", None, 0, None).await?;
     check_unlocked().await?;
     let uri =
         String::try_from(reply.remove("uri").ok_or("portal_reply")?).map_err(|_| "portal_reply")?;
@@ -369,10 +383,15 @@ pub async fn screenshot() -> Result<String> {
 }
 
 impl Session {
-    async fn start(device: u32) -> Result<Self> {
+    async fn start(device: u32, remember: bool) -> Result<Self> {
         match std::env::var("YDODESK_INPUT").as_deref() {
             Ok("wayland") => {
+                if remember {
+                    return Err("unsupported_portal");
+                }
                 return Ok(Self {
+                    saved: false,
+                    restoring: false,
                     device,
                     granted: device,
                     transport: Transport::Wayland(native::Devices::open(device).await?),
@@ -385,18 +404,65 @@ impl Session {
         let portal = Proxy::new(&bus, SERVICE, PATH, REMOTE)
             .await
             .map_err(|_| "portal_unavailable")?;
-        let mut reply = request(&portal, "CreateSession", None, device).await?;
+        let supported = portal
+            .get_property::<u32>("version")
+            .await
+            .unwrap_or_default()
+            >= 2;
+        if remember && !supported {
+            return Err("unsupported_portal");
+        }
+        let (store, token) = if supported {
+            match grants::Store::open(device) {
+                Ok(store) => match store.secret("lookup", None).await {
+                    Ok(t) if remember || t.is_some() => (Some(store), t),
+                    Err(e) if remember => return Err(e),
+                    _ => (None, None),
+                },
+                Err(e) if remember || e == "permission_busy" => return Err(e),
+                _ => (None, None),
+            }
+        } else {
+            (None, None)
+        };
+        let mut reply = request(&portal, "CreateSession", None, device, None).await?;
         let path = String::try_from(reply.remove("session_handle").ok_or("portal_reply")?)
             .map_err(|_| "portal_reply")?;
         let handle = OwnedObjectPath::try_from(path).map_err(|_| "portal_reply")?;
-        request(&portal, "SelectDevices", Some(&handle), device).await?;
-        let mut reply = request(&portal, "Start", Some(&handle), device).await?;
+        if let Some(s) = &store
+            && token.is_some()
+        {
+            s.secret("clear", None).await?;
+        }
+        request(
+            &portal,
+            "SelectDevices",
+            Some(&handle),
+            device,
+            store.as_ref().map(|_| token.as_deref()),
+        )
+        .await?;
+        let mut reply = request(&portal, "Start", Some(&handle), device, None).await?;
         let granted = u32::try_from(reply.remove("devices").ok_or("portal_reply")?)
             .map_err(|_| "portal_reply")?;
         if granted & device != device {
             return Err("permission_denied");
         }
+        check_unlocked().await?;
+        let saved = if let Some(store) = store
+            && let Some(next) = reply
+                .remove("restore_token")
+                .and_then(|v| String::try_from(v).ok())
+            && !next.is_empty()
+            && next.len() <= 4096
+        {
+            store.secret("store", Some(&next)).await.is_ok()
+        } else {
+            false
+        };
         Ok(Self {
+            saved,
+            restoring: token.is_some(),
             transport: Transport::Portal(Portal { portal, handle }),
             device,
             granted,
@@ -561,7 +627,7 @@ pub async fn send(slot: &mut Option<Session>, cmd: Command) -> Result<Value> {
     check_unlocked().await?;
     let session = match slot.take() {
         Some(s) if s.device & plan.device == plan.device => s,
-        _ => Session::start(plan.device).await?,
+        _ => Session::start(plan.device, false).await?,
     };
     check_unlocked().await?;
     let portal = match &session.transport {

@@ -44,6 +44,13 @@ struct Cli {
 #[derive(Debug, Subcommand, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "cmd", rename_all = "kebab-case", deny_unknown_fields)]
 enum Command {
+    /// Manage local RemoteDesktop v2 restoration. Revoke forgets the stored token only.
+    #[serde(skip)]
+    Permissions {
+        operation: input::grants::Operation,
+        #[arg(long, default_value = "both")]
+        devices: input::Devices,
+    },
     /// Compact UI tree with session references. Use --diff after a snapshot.
     Ui(agent::Ui),
     /// Resolve active AT-SPI client coordinates to logical desktop coordinates.
@@ -578,6 +585,15 @@ async fn run() -> Result<(), Value> {
         readers: Semaphore::new(4),
     };
     match args.command.ok_or("missing_command")? {
+        Command::Permissions { operation, devices } => {
+            let reply = timeout(
+                Duration::from_secs(100),
+                input::grants::manage(operation, devices),
+            )
+            .await
+            .map_err(|_| "timeout")??;
+            println!("{reply}");
+        }
         Command::SwaylockService {} => input::serve_locker().await?,
         Command::Swaylock {} => {
             input::lock_screen().await?;

@@ -200,6 +200,12 @@ impl Portal {
         #[zbus(header)] header: Header<'_>,
     ) -> OwnedObjectPath {
         assert_eq!(handle.as_str(), SESSION);
+        if let Some(mode) = options.get("persist_mode") {
+            assert_eq!(u32::try_from(mode).unwrap(), 2);
+            if let Some(token) = options.get("restore_token") {
+                self.record(<&str>::try_from(token).unwrap().to_owned());
+            }
+        }
         self.record(format!(
             "select:{}",
             u32::try_from(&options["types"]).unwrap()
@@ -216,11 +222,25 @@ impl Portal {
     ) -> OwnedObjectPath {
         assert_eq!(handle.as_str(), SESSION);
         assert!(parent.is_empty());
+        let next = if self
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|v| v == "fixture-first")
+        {
+            "fixture-next"
+        } else {
+            "fixture-first"
+        };
         self.respond(
             bus,
             header,
             options,
-            HashMap::from([("devices", Value::from(3u32))]),
+            HashMap::from([
+                ("devices", Value::from(3u32)),
+                ("restore_token", Value::from(next)),
+            ]),
         )
         .await
     }
@@ -258,6 +278,65 @@ impl Portal {
     ) {
         self.record(format!("scroll:{axis}:{steps}"));
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn persistent_grants_rotate_and_forget() {
+    use std::os::unix::fs::PermissionsExt;
+    let bus = Bus::new();
+    let conn = bus.connect().await;
+    screen(&conn, false).await;
+    conn.request_name("org.freedesktop.portal.Desktop")
+        .await
+        .unwrap();
+    let portal = Portal::default();
+    conn.object_server()
+        .at("/org/freedesktop/portal/desktop", portal.clone())
+        .await
+        .unwrap();
+    let dir = tempfile::Builder::new()
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .unwrap();
+    let tool = dir.path().join("secret-tool");
+    let run = |args: &[&str]| {
+        let output = super::binary()
+            .env("DBUS_SESSION_BUS_ADDRESS", &bus.address)
+            .env("XDG_RUNTIME_DIR", dir.path())
+            .env("PATH", dir.path())
+            .args(args)
+            .output()
+            .unwrap();
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(!text.contains("fixture-"));
+        serde_json::from_str::<serde_json::Value>(&text).unwrap()
+    };
+    assert_eq!(
+        run(&["permissions", "grant"])["error"],
+        "secret_service_unavailable"
+    );
+    std::fs::copy("tests/fixtures/secret-tool.py", &tool).unwrap();
+    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let status = &["permissions", "status"];
+    assert_eq!(run(status)["saved"], false);
+    let grant = run(&["permissions", "grant"]);
+    assert_eq!(grant["saved"], true, "{grant}");
+    assert_eq!(run(status)["saved"], true);
+    assert_eq!(
+        run(&["permissions", "status", "--devices", "pointer"])["saved"],
+        false
+    );
+    for token in ["fixture-first", "fixture-next"] {
+        let opened = run(&["input-session", "both"]);
+        assert_eq!(opened["restore_requested"], true, "{opened}");
+        assert!(portal.log.lock().unwrap().iter().any(|s| s == token));
+    }
+    assert_eq!(run(&["permissions", "revoke"])["saved"], false);
+    assert_eq!(run(status)["saved"], false);
+    assert_eq!(
+        run(&["input-session", "both"])["restore_requested"],
+        serde_json::Value::Null
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
