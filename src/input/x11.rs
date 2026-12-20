@@ -1,9 +1,9 @@
+use super::InputReceipt;
 use super::{
     Event, Result, check_unlocked,
     plan::{KEY, Plan},
 };
 use crate::x11::{BAD, X11DisplayConnection};
-use serde_json::{Value, json};
 use tokio::task::block_in_place;
 use x11rb::{
     connection::Connection,
@@ -78,7 +78,7 @@ impl X11InputDevices {
         }
         Ok(())
     }
-    pub async fn send(&self, mut plan: Plan) -> Result<Value> {
+    pub async fn send(&self, mut plan: Plan) -> Result<InputReceipt> {
         block_in_place(|| self.prepare(&mut plan.events))?;
         let mut held = PressedX11Inputs(self, Vec::new());
         for event in plan.events {
@@ -143,6 +143,11 @@ impl X11InputDevices {
         {
             return Err("outcome_unknown");
         }
-        Ok(json!({"backend":"x11","sent":true,"verified":plan.target.is_some()}))
+        Ok(InputReceipt {
+            sent: true,
+            backend: Some("x11"),
+            verified: Some(plan.target.is_some()),
+            end: None,
+        })
     }
 }

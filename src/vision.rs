@@ -1,5 +1,5 @@
 //! Optional, explicit image matching. No screen access from metadata queries.
-use crate::{Command, Result, input};
+use crate::{Result, input};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use image::{ImageReader, RgbImage};
 use rayon::prelude::*;
@@ -359,7 +359,13 @@ impl Templates {
                 duration_ms: None,
                 absolute: true,
             };
-            reply["motion"] = input::send(slot, Command::Move(motion)).await?;
+            reply["motion"] = json!(
+                input::send(
+                    slot,
+                    input::InputRequest::Pointer(input::PointerCommand::Move(motion))
+                )
+                .await?
+            );
         }
         Ok(reply)
     }

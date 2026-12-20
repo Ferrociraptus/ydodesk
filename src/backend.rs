@@ -20,7 +20,67 @@ pub(crate) trait WorkspaceManagementBackend {
     async fn workspaces(&self) -> Result<wm::WorkspaceInventory>;
     async fn switch_workspace(&self, number: u32) -> Result<wm::WorkspaceInventory>;
 }
+use crate::input::{
+    self, Devices, InputReceipt, InputRequest, KeyboardCommand, PointerCommand, grants,
+};
+type SessionSlot = Option<input::Session>;
+
+pub(crate) trait SessionPermissionBackend {
+    async fn status(&self) -> input::SessionStatus;
+    async fn configure(
+        &self,
+        slot: &mut SessionSlot,
+        devices: Devices,
+    ) -> Result<input::SessionInfo>;
+    async fn permissions(
+        &self,
+        operation: grants::Operation,
+        devices: Devices,
+    ) -> Result<grants::GrantInfo>;
+}
+impl SessionPermissionBackend for DesktopBackend {
+    async fn status(&self) -> input::SessionStatus {
+        input::status().await
+    }
+    async fn configure(
+        &self,
+        slot: &mut SessionSlot,
+        devices: Devices,
+    ) -> Result<input::SessionInfo> {
+        input::configure(slot, devices).await
+    }
+    async fn permissions(
+        &self,
+        operation: grants::Operation,
+        devices: Devices,
+    ) -> Result<grants::GrantInfo> {
+        grants::manage(operation, devices).await
+    }
+}
+
+pub(crate) trait KeyboardInputBackend {
+    async fn keyboard(
+        &self,
+        slot: &mut SessionSlot,
+        command: KeyboardCommand,
+    ) -> Result<InputReceipt>;
+}
+impl KeyboardInputBackend for DesktopBackend {
+    async fn keyboard(
+        &self,
+        slot: &mut SessionSlot,
+        command: KeyboardCommand,
+    ) -> Result<InputReceipt> {
+        input::send(slot, InputRequest::Keyboard(command)).await
+    }
+}
+
 pub(crate) trait PointerInputBackend {
+    async fn pointer(
+        &self,
+        slot: &mut SessionSlot,
+        command: PointerCommand,
+    ) -> Result<InputReceipt>;
     async fn pointer_position(&self) -> Result<wm::PointerPosition>;
 }
 impl WindowManagementBackend for DesktopBackend {
@@ -69,6 +129,16 @@ impl WorkspaceManagementBackend for DesktopBackend {
     }
 }
 impl PointerInputBackend for DesktopBackend {
+    async fn pointer(
+        &self,
+        slot: &mut SessionSlot,
+        mut command: PointerCommand,
+    ) -> Result<InputReceipt> {
+        if let PointerCommand::Move(m) | PointerCommand::Drag { motion: m, .. } = &mut command {
+            self.map_motion(m).await?;
+        }
+        input::send(slot, InputRequest::Pointer(command)).await
+    }
     async fn pointer_position(&self) -> Result<wm::PointerPosition> {
         DesktopBackendDispatcher::detect().await?.pointer().await
     }

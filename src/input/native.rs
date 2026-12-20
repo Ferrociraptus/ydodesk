@@ -1,7 +1,7 @@
 //! Explicit direct Wayland transport. No retries through another backend.
+use super::InputReceipt;
 use super::{Event, check_unlocked, plan::Plan};
 use crate::Result;
-use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     io::{Seek, Write},
@@ -265,7 +265,7 @@ impl Devices {
         Ok(codes)
     }
 
-    pub async fn send(&self, plan: Plan) -> Result<Value> {
+    pub async fn send(&self, plan: Plan) -> Result<InputReceipt> {
         for e in &plan.events {
             match *e {
                 Event::Move(_, _, ms) if plan.target.is_some() && ms != 0 => {
@@ -388,10 +388,11 @@ impl Devices {
             .await
             .map_err(|_| "outcome_unknown")?
             .map_err(|_| "outcome_unknown")?;
-        let mut reply = json!({"sent":true,"backend":"wayland"});
-        if target.is_some() {
-            reply["verified"] = json!(false);
-        }
-        Ok(reply)
+        Ok(InputReceipt {
+            sent: true,
+            backend: Some("wayland"),
+            verified: target.map(|_| false),
+            end: None,
+        })
     }
 }

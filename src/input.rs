@@ -1,8 +1,56 @@
-use crate::{Command, Result};
+use crate::Result;
 pub mod grants;
 pub mod stream;
 use futures_util::StreamExt;
-use serde_json::{Value, json};
+use serde::Serialize;
+
+#[derive(Serialize)]
+pub struct InputReceipt {
+    pub sent: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub backend: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub verified: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub end: Option<[i32; 2]>,
+}
+
+#[derive(Serialize)]
+pub struct SessionStatus {
+    session_bus: bool,
+    #[serde(flatten)]
+    details: Option<SessionDetails>,
+}
+#[derive(Serialize)]
+struct SessionDetails {
+    locked: Option<bool>,
+    atspi_enabled: Option<bool>,
+    portal_versions: PortalVersions,
+    local_x11: bool,
+    portal_device_mask: Option<u32>,
+    wayland_display: bool,
+}
+#[derive(Serialize)]
+struct PortalVersions {
+    remote_desktop: Option<u32>,
+    screenshot: Option<u32>,
+    screencast: Option<u32>,
+}
+
+#[derive(Serialize, Default)]
+pub struct SessionInfo {
+    open: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    requested: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    granted: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    restore_requested: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    saved: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    backend: Option<&'static str>,
+}
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use zbus::{
@@ -205,9 +253,12 @@ pub async fn check_unlocked() -> Result<()> {
     }
 }
 
-pub async fn status() -> Value {
+pub async fn status() -> SessionStatus {
     let Ok(bus) = Connection::session().await else {
-        return json!({"session_bus":false});
+        return SessionStatus {
+            session_bus: false,
+            details: None,
+        };
     };
     let version = async |interface: &'static str| {
         Proxy::new(&bus, SERVICE, PATH, interface)
@@ -239,10 +290,21 @@ pub async fn status() -> Value {
         version("org.freedesktop.portal.Screenshot"),
         version("org.freedesktop.portal.ScreenCast"),
     );
-    json!({"session_bus":true, "locked":lock, "atspi_enabled":access,
-        "portal_versions":{"remote_desktop":remote,"screenshot":screenshot,"screencast":screencast},
-        "local_x11":crate::x11::local(),
-        "portal_device_mask":devices, "wayland_display":std::env::var_os("WAYLAND_DISPLAY").is_some()})
+    SessionStatus {
+        session_bus: true,
+        details: Some(SessionDetails {
+            locked: lock,
+            atspi_enabled: access,
+            portal_versions: PortalVersions {
+                remote_desktop: remote,
+                screenshot,
+                screencast,
+            },
+            local_x11: crate::x11::local(),
+            portal_device_mask: devices,
+            wayland_display: std::env::var_os("WAYLAND_DISPLAY").is_some(),
+        }),
+    }
 }
 
 pub struct Session {
@@ -275,7 +337,7 @@ pub enum Devices {
     Close,
 }
 
-pub async fn configure(slot: &mut Option<Session>, devices: Devices) -> Result<Value> {
+pub async fn configure(slot: &mut Option<Session>, devices: Devices) -> Result<SessionInfo> {
     let device = match devices {
         Devices::Keyboard => 1,
         Devices::Pointer => 2,
@@ -283,7 +345,7 @@ pub async fn configure(slot: &mut Option<Session>, devices: Devices) -> Result<V
         Devices::Close => {
             // Dedicated portal connections have no other users. Disconnecting ends the grant.
             slot.take();
-            return Ok(json!({"open":false}));
+            return Ok(SessionInfo::default());
         }
     };
     check_unlocked().await?;
@@ -292,17 +354,18 @@ pub async fn configure(slot: &mut Option<Session>, devices: Devices) -> Result<V
         _ => Session::start(device, false).await?,
     };
     check_unlocked().await?;
-    let mut answer = json!({"open":true,"requested":device,"granted":session.granted});
-    if session.restoring {
-        answer["restore_requested"] = json!(true);
-        answer["saved"] = json!(session.saved);
-    }
-    if matches!(session.transport, Transport::Wayland(_)) {
-        answer["backend"] = json!("wayland");
-    }
-    if matches!(session.transport, Transport::X11(_)) {
-        answer["backend"] = json!("x11");
-    }
+    let answer = SessionInfo {
+        open: true,
+        requested: Some(device),
+        granted: Some(session.granted),
+        restore_requested: session.restoring.then_some(true),
+        saved: session.restoring.then_some(session.saved),
+        backend: match &session.transport {
+            Transport::Wayland(_) => Some("wayland"),
+            Transport::X11(_) => Some("x11"),
+            Transport::Portal(_) => None,
+        },
+    };
     *slot = Some(session);
     Ok(answer)
 }
@@ -572,6 +635,7 @@ impl Portal {
 mod native;
 mod plan;
 mod x11;
+pub(crate) use plan::{InputRequest, KeyboardCommand, PointerCommand, Step};
 pub use plan::{Motion, Sequence, parse_sequence};
 
 enum Event {
@@ -642,7 +706,7 @@ impl Drop for Pressed<'_> {
     }
 }
 
-pub async fn send(slot: &mut Option<Session>, cmd: Command) -> Result<Value> {
+pub async fn send(slot: &mut Option<Session>, cmd: InputRequest) -> Result<InputReceipt> {
     let plan = plan::Plan::build(cmd)?;
     crate::agent::guard().await?;
     check_unlocked().await?;
@@ -705,11 +769,21 @@ pub async fn send(slot: &mut Option<Session>, cmd: Command) -> Result<Value> {
             tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
             if cursor().await.ok() == Some(target) {
                 *slot = Some(session);
-                return Ok(json!({"sent":true,"verified":true}));
+                return Ok(InputReceipt {
+                    sent: true,
+                    verified: Some(true),
+                    backend: None,
+                    end: None,
+                });
             }
         }
         return Err("outcome_unknown");
     }
     *slot = Some(session);
-    Ok(json!({"sent":true}))
+    Ok(InputReceipt {
+        sent: true,
+        verified: None,
+        backend: None,
+        end: None,
+    })
 }

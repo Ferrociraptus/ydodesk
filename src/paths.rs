@@ -1,7 +1,7 @@
-use crate::{Command, DesktopBackend, Result, accessibility, display, input, wm};
+use crate::{DesktopBackend, Result, accessibility, display, input, wm};
+use input::{InputRequest, PointerCommand, Step};
 use rmcp::schemars::{self, JsonSchema};
 use serde::Deserialize;
-use serde_json::{Value, json};
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(untagged)]
@@ -333,7 +333,11 @@ impl DesktopBackend {
         }
         Ok(())
     }
-    pub async fn trace(&self, p: Path, slot: &mut Option<input::Session>) -> Result<Value> {
+    pub async fn trace(
+        &self,
+        p: Path,
+        slot: &mut Option<input::Session>,
+    ) -> Result<input::InputReceipt> {
         let mut points = p.samples()?;
         let space = p.space.as_deref().unwrap_or("desktop");
         if space == "client" {
@@ -356,12 +360,12 @@ impl DesktopBackend {
         }
         let n = (points.len() - 1) as u64;
         let duration = p.duration_ms.unwrap_or(600);
-        let mut steps = vec![json!({"wait":40})];
+        let mut steps = vec![Step::Wait(40)];
         if let Some(b) = &p.button {
             if !matches!(b.as_str(), "left" | "right" | "middle") {
                 return Err("invalid_button");
             }
-            steps.push(json!({"button-down":b}));
+            steps.push(Step::ButtonDown(b.clone()));
         }
         for (i, pair) in points.windows(2).enumerate() {
             let i = i as u64;
@@ -369,31 +373,36 @@ impl DesktopBackend {
             if delta.iter().any(|d| d.unsigned_abs() > 8_000_000) {
                 return Err("invalid_motion");
             }
-            steps.push(json!({"wait":duration*(i+1)/n-duration*i/n}));
-            steps.push(json!({"move":delta}));
+            steps.push(Step::Wait(duration * (i + 1) / n - duration * i / n));
+            steps.push(Step::Move(delta));
         }
         if let Some(b) = &p.button {
-            steps.push(json!({"button-up":b}));
+            steps.push(Step::ButtonUp(b.clone()));
         }
-        let sequence = input::parse_sequence(&json!(steps).to_string())?;
+        let sequence = input::Sequence(steps);
         let [x, y] = points[0];
         let first = input::send(
             slot,
-            Command::Move(input::Motion {
+            InputRequest::Pointer(PointerCommand::Move(input::Motion {
                 dx: Coord::Px(x),
                 dy: Coord::Px(y),
                 absolute: true,
                 space: None,
                 duration_ms: None,
-            }),
+            })),
         )
         .await?;
-        input::send(slot, Command::Gesture { sequence }).await?;
+        input::send(slot, InputRequest::Gesture { sequence }).await?;
         let [a, b] = *points.last().unwrap();
-        let verified = first["verified"] == true;
+        let verified = first.verified == Some(true);
         if verified && input::cursor().await? != (a, b) {
             return Err("outcome_unknown");
         }
-        Ok(json!({"sent":true,"verified":verified,"end":[a,b]}))
+        Ok(input::InputReceipt {
+            sent: true,
+            verified: Some(verified),
+            backend: None,
+            end: Some([a, b]),
+        })
     }
 }

@@ -468,9 +468,8 @@ impl DesktopBackend {
             Duration::from_secs(budget),
             agent::TARGET.scope(target, async {
                 self.agent.expand(&mut cmd).await?;
-                if let Move(m) | Drag { motion: m, .. } = &mut cmd {
-                    self.map_motion(m).await?;
-                }
+                use input::{KeyboardCommand as Keyboard, PointerCommand as PointerAction};
+                let slot = writer.as_deref_mut().ok_or("read_only");
                 match cmd {
                     Ui(q) => self.ui(q).await,
                     Pixel(q) => q.run(&self.stream).await,
@@ -487,10 +486,7 @@ impl DesktopBackend {
                         compare,
                         region,
                     } => vision::analyze(source, compare, region).await,
-                    Mouse(path) => {
-                        self.trace(path, writer.as_deref_mut().ok_or("read_only")?)
-                            .await
-                    }
+                    Mouse(path) => Ok(json!(self.trace(path, slot?).await?)),
                     Wait {
                         id,
                         watch,
@@ -505,10 +501,8 @@ impl DesktopBackend {
                         input::check_unlocked().await?;
                         self.watch(watch, timeout_ms.unwrap_or(1500)).await
                     }
-                    Status {} => Ok(input::status().await),
-                    InputSession { devices } => {
-                        input::configure(writer.as_deref_mut().ok_or("read_only")?, devices).await
-                    }
+                    Status {} => Ok(json!(self.status().await)),
+                    InputSession { devices } => Ok(json!(self.configure(slot?, devices).await?)),
                     Screenshot {
                         output,
                         region,
@@ -522,11 +516,7 @@ impl DesktopBackend {
                         _ => Err("invalid_capture_options"),
                     },
                     Template { name, path } => self.templates.store(name, path).await,
-                    Locate(query) => {
-                        self.templates
-                            .locate(query, writer.as_deref_mut().ok_or("read_only")?)
-                            .await
-                    }
+                    Locate(query) => self.templates.locate(query, slot?).await,
                     Toplevels { titles } => Ok(json!(self.toplevels(titles).await?)),
                     Window {
                         id,
@@ -548,15 +538,28 @@ impl DesktopBackend {
                     Outputs {} => tokio::task::spawn_blocking(display::outputs)
                         .await
                         .map_err(|_| "wayland_failed")?,
-                    Key { .. }
-                    | Move(_)
-                    | Drag { .. }
-                    | Gesture { .. }
-                    | Type { .. }
-                    | Click { .. }
-                    | Scroll { .. } => {
-                        input::send(writer.as_deref_mut().ok_or("read_only")?, cmd).await
+                    Key { chord } => {
+                        Ok(json!(self.keyboard(slot?, Keyboard::Key { chord }).await?))
                     }
+                    Type { value } => {
+                        Ok(json!(self.keyboard(slot?, Keyboard::Type { value }).await?))
+                    }
+                    Move(m) => Ok(json!(self.pointer(slot?, PointerAction::Move(m)).await?)),
+                    Drag { motion, button } => Ok(json!(
+                        self.pointer(slot?, PointerAction::Drag { motion, button })
+                            .await?
+                    )),
+                    Scroll { steps, horizontal } => Ok(json!(
+                        self.pointer(slot?, PointerAction::Scroll { steps, horizontal })
+                            .await?
+                    )),
+                    Click { button, count } => Ok(json!(
+                        self.pointer(slot?, PointerAction::Click { button, count })
+                            .await?
+                    )),
+                    Gesture { sequence } => Ok(json!(
+                        input::send(slot?, input::InputRequest::Gesture { sequence }).await?
+                    )),
                     _ => {
                         if write
                             || matches!(
@@ -686,11 +689,11 @@ async fn run() -> Result<(), Value> {
         Command::Permissions { operation, devices } => {
             let reply = timeout(
                 Duration::from_secs(100),
-                input::grants::manage(operation, devices),
+                desktop.permissions(operation, devices),
             )
             .await
             .map_err(|_| "timeout")??;
-            println!("{reply}");
+            println!("{}", json!(reply));
         }
         Command::SwaylockService {} => input::serve_locker().await?,
         Command::Swaylock {} => {

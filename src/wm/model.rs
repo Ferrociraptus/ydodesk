@@ -139,11 +139,21 @@ pub struct WorkspaceInventory {
 pub struct PointerPosition {
     #[serde(skip_deserializing)]
     pub backend: &'static str,
+    #[serde(serialize_with = "pointer_coordinate")]
     pub x: f64,
+    #[serde(serialize_with = "pointer_coordinate")]
     pub y: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub screen: Option<i32>,
     pub id: Option<String>,
+}
+
+fn pointer_coordinate<S: serde::Serializer>(n: &f64, serializer: S) -> Result<S::Ok, S::Error> {
+    if n.fract() == 0.0 && n.abs() <= f64::from(i32::MAX) {
+        serializer.serialize_i64(*n as i64)
+    } else {
+        serializer.serialize_f64(*n)
+    }
 }
 
 #[derive(Debug, Serialize)]

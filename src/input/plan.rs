@@ -1,5 +1,30 @@
 use super::{Event, keysym};
-use crate::{Command, Result};
+use crate::Result;
+
+pub enum KeyboardCommand {
+    Key { chord: String },
+    Type { value: String },
+}
+pub enum PointerCommand {
+    Click {
+        button: String,
+        count: Option<u8>,
+    },
+    Move(Motion),
+    Drag {
+        motion: Motion,
+        button: Option<String>,
+    },
+    Scroll {
+        steps: i32,
+        horizontal: bool,
+    },
+}
+pub enum InputRequest {
+    Keyboard(KeyboardCommand),
+    Pointer(PointerCommand),
+    Gesture { sequence: Sequence },
+}
 use rmcp::schemars::{self, JsonSchema};
 use serde::Deserialize;
 
@@ -27,11 +52,11 @@ pub struct Motion {
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(transparent)]
-pub struct Sequence(Vec<Step>);
+pub struct Sequence(pub(crate) Vec<Step>);
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
-enum Step {
+pub(crate) enum Step {
     Key(String),
     Down(String),
     Up(String),
@@ -124,10 +149,10 @@ impl Plan {
         }
         Ok(())
     }
-    pub fn build(cmd: Command) -> Result<Self> {
+    pub fn build(cmd: InputRequest) -> Result<Self> {
         let mut p = Self::default();
         match cmd {
-            Command::Type { value } => {
+            InputRequest::Keyboard(KeyboardCommand::Type { value }) => {
                 if value.is_empty() || value.chars().count() > 256 {
                     return Err("invalid_text");
                 }
@@ -143,8 +168,8 @@ impl Plan {
                     p.edge(KEY, code, false);
                 }
             }
-            Command::Key { chord } => p.chord(&chord)?,
-            Command::Gesture { sequence } => {
+            InputRequest::Keyboard(KeyboardCommand::Key { chord }) => p.chord(&chord)?,
+            InputRequest::Gesture { sequence } => {
                 if sequence.0.len() > 128 {
                     return Err("invalid_sequence");
                 }
@@ -163,10 +188,10 @@ impl Plan {
                     }
                 }
             }
-            Command::Click {
+            InputRequest::Pointer(PointerCommand::Click {
                 button: name,
                 count,
-            } => {
+            }) => {
                 let code = button(&name)?;
                 let n = count.unwrap_or(1);
                 if !(1..=4).contains(&n) {
@@ -180,21 +205,20 @@ impl Plan {
                     p.edge(BUTTON, code, false);
                 }
             }
-            Command::Move(m) => p.motion(m)?,
-            Command::Drag {
+            InputRequest::Pointer(PointerCommand::Move(m)) => p.motion(m)?,
+            InputRequest::Pointer(PointerCommand::Drag {
                 motion,
                 button: name,
-            } => {
+            }) => {
                 let code = button(name.as_deref().unwrap_or("left"))?;
                 p.edge(BUTTON, code, true);
                 p.motion(motion)?;
                 p.edge(BUTTON, code, false);
             }
-            Command::Scroll { steps, horizontal } => {
+            InputRequest::Pointer(PointerCommand::Scroll { steps, horizontal }) => {
                 p.device = 2;
                 p.events.push(Event::Scroll(horizontal.into(), steps));
             }
-            _ => return Err("invalid_command"),
         }
         p.validate()?;
         Ok(p)

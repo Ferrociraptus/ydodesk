@@ -1,6 +1,18 @@
 //! One-use RemoteDesktop tokens. Only the secret service receives their contents.
 use super::{Devices, Result, Session, check_unlocked};
-use serde_json::{Value, json};
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+pub enum GrantInfo {
+    Grant {
+        granted: u32,
+        saved: bool,
+        restore_requested: bool,
+    },
+    State {
+        requested: u32,
+        saved: bool,
+    },
+}
 use std::{fs::File, path::PathBuf, process::Stdio, time::Duration};
 use tokio::{io::AsyncWriteExt, process::Command, time::timeout};
 
@@ -93,7 +105,7 @@ impl Store {
     }
 }
 
-pub async fn manage(operation: Operation, devices: Devices) -> Result<Value> {
+pub async fn manage(operation: Operation, devices: Devices) -> Result<GrantInfo> {
     use Operation::*;
     let mask = match devices {
         Devices::Keyboard => 1,
@@ -104,14 +116,19 @@ pub async fn manage(operation: Operation, devices: Devices) -> Result<Value> {
     check_unlocked().await?;
     if matches!(operation, Grant) {
         let session = Session::start(mask, true).await?;
-        return Ok(
-            json!({"granted":session.granted,"saved":session.saved,"restore_requested":session.restoring}),
-        );
+        return Ok(GrantInfo::Grant {
+            granted: session.granted,
+            saved: session.saved,
+            restore_requested: session.restoring,
+        });
     }
     let store = Store::open(mask)?;
     let exists = store.secret("lookup", None).await?.is_some();
     if matches!(operation, Revoke) && exists {
         store.secret("clear", None).await?;
     }
-    Ok(json!({"requested":mask,"saved":exists && matches!(operation,Status)}))
+    Ok(GrantInfo::State {
+        requested: mask,
+        saved: exists && matches!(operation, Status),
+    })
 }
