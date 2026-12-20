@@ -1,5 +1,5 @@
 //! Map a verified AT-SPI rectangle to one visible output before requesting pixels.
-use crate::{Desktop, Result, accessibility, capture, display, input, vision};
+use crate::{DesktopBackend, Result, accessibility, capture, display, input, vision};
 use serde_json::{Value, json};
 
 #[derive(PartialEq)]
@@ -36,7 +36,7 @@ fn select(list: &Value, [x, y, w, h]: [i32; 4], portal: bool) -> Result<(Value, 
     hit.ok_or("outside_target")
 }
 
-impl Desktop {
+impl DesktopBackend {
     async fn area(&self, id: &str, portal: bool) -> Result<Area> {
         let map = self.client_map().await?;
         let local = accessibility::element_rect(self.access().await?, id, &map.root).await?;

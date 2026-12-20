@@ -1,5 +1,8 @@
 //! EWMH on Xfwm, Openbox, Muffin and compatible window managers.
-use super::{Request, Result, Value, backend::DesktopBackend, fingerprint, json};
+use super::{
+    Action, PointerPosition, Rectangle, Request, Response, Result, WindowInventory, WindowSnapshot,
+    WorkspaceInventory, backend::CompositorBackend, fingerprint,
+};
 use crate::x11::{BAD, X11DisplayConnection};
 use std::sync::Arc;
 use x11rb::protocol::xproto::*;
@@ -43,7 +46,7 @@ impl X11WindowManagerBackend {
 }
 
 #[async_trait::async_trait]
-impl DesktopBackend for X11WindowManagerBackend {
+impl CompositorBackend for X11WindowManagerBackend {
     fn name(&self) -> &'static str {
         "x11"
     }
@@ -57,7 +60,7 @@ impl DesktopBackend for X11WindowManagerBackend {
     fn pointer_readback(&self) -> bool {
         true
     }
-    async fn request(&self, req: Request) -> Result<Value> {
+    async fn request(&self, req: Request) -> Result<Response> {
         let connection = self.0.clone();
         tokio::task::spawn_blocking(move || connection.request(req))
             .await
@@ -84,7 +87,7 @@ impl X11WindowManagerConnection {
         }
         Ok(reply.value32().into_iter().flatten().collect())
     }
-    fn request(&self, req: Request) -> Result<Value> {
+    fn request(&self, req: Request) -> Result<Response> {
         let root = self.display.root;
         let atoms = &self.atoms;
         let bus = &self.display.bus;
@@ -94,19 +97,27 @@ impl X11WindowManagerConnection {
         {
             return Err("stale_id");
         }
-        if req.op == "pointer" {
+        if matches!(req, Request::Pointer) {
             let (x, y) = self.display.pointer()?;
-            return Ok(json!({"x":x,"y":y}));
+            return Ok(Response::Pointer(PointerPosition {
+                x: x.into(),
+                y: y.into(),
+                ..Default::default()
+            }));
         }
         let count = self
             .first_property_value(root, atoms._NET_NUMBER_OF_DESKTOPS)
             .unwrap_or_default();
-        if req.op == "spaces" {
+        if matches!(req, Request::Workspaces) {
             let current = self
                 .first_property_value(root, atoms._NET_CURRENT_DESKTOP)
                 .and_then(|n| n.checked_add(1))
                 .ok_or("workspaces_unavailable")?;
-            return Ok(json!({"current":current,"count":count}));
+            return Ok(Response::Workspaces(WorkspaceInventory {
+                current: Some(current),
+                count: count as usize,
+                ..Default::default()
+            }));
         }
         let supported = self.property_values(root, atoms._NET_SUPPORTED)?;
         let clients = self.property_values(root, atoms._NET_CLIENT_LIST)?;
@@ -118,15 +129,15 @@ impl X11WindowManagerConnection {
                     .unwrap_or_default()
             )
         };
-        if req.op == "list" {
+        if let Request::List { titles } = req {
             let active = self.first_property_value(root, atoms._NET_ACTIVE_WINDOW);
             let mut actions = vec![];
             for (op, key) in [
-                ("focus", atoms._NET_ACTIVE_WINDOW),
-                ("move", atoms._NET_WM_DESKTOP),
-                ("close", atoms._NET_CLOSE_WINDOW),
-                ("fullscreen", atoms._NET_WM_STATE_FULLSCREEN),
-                ("unfullscreen", atoms._NET_WM_STATE_FULLSCREEN),
+                (Action::Focus, atoms._NET_ACTIVE_WINDOW),
+                (Action::Move, atoms._NET_WM_DESKTOP),
+                (Action::Close, atoms._NET_CLOSE_WINDOW),
+                (Action::Fullscreen, atoms._NET_WM_STATE_FULLSCREEN),
+                (Action::Unfullscreen, atoms._NET_WM_STATE_FULLSCREEN),
             ] {
                 if supported.contains(&key) {
                     actions.push(op);
@@ -153,52 +164,89 @@ impl X11WindowManagerConnection {
                     .map_err(|_| BAD)?
                     .reply()
                     .map_err(|_| BAD)?;
-                let client = json!({"x":reply.dst_x,"y":reply.dst_y,"width":geometry.width,"height":geometry.height});
-                let mut row = json!({"id":id(window),"pid":self.first_property_value(window,atoms._NET_WM_PID),"app_id":field(1),"class":field(1),"class_name":field(0),"active":Some(window)==active,"actions":actions,"client_geometry":client,
-                    "fullscreen":self.property_values(window,atoms._NET_WM_STATE)?.contains(&atoms._NET_WM_STATE_FULLSCREEN),
-                    "workspace":self.first_property_value(window,atoms._NET_WM_DESKTOP).and_then(|n|n.checked_add(1))});
-                if req.titles {
+                let client = Rectangle {
+                    x: reply.dst_x.into(),
+                    y: reply.dst_y.into(),
+                    width: geometry.width.into(),
+                    height: geometry.height.into(),
+                };
+                let mut row = WindowSnapshot {
+                    id: id(window),
+                    pid: self.first_property_value(window, atoms._NET_WM_PID),
+                    app_id: field(1),
+                    class: field(1),
+                    class_name: field(0),
+                    active: Some(Some(window) == active),
+                    actions: actions.clone(),
+                    client_geometry: Some(client),
+                    fullscreen: Some(
+                        self.property_values(window, atoms._NET_WM_STATE)?
+                            .contains(&atoms._NET_WM_STATE_FULLSCREEN),
+                    ),
+                    workspace: self
+                        .first_property_value(window, atoms._NET_WM_DESKTOP)
+                        .and_then(|n| n.checked_add(1))
+                        .map(i64::from),
+                    ..Default::default()
+                };
+                if titles {
                     let mut title = self.property(window, atoms._NET_WM_NAME)?.value;
                     if title.is_empty() {
                         title = self.property(window, AtomEnum::WM_NAME.into())?.value;
                     }
-                    row["title"] = json!(
+                    row.title = Some(
                         String::from_utf8_lossy(&title)
                             .chars()
                             .take(160)
-                            .collect::<String>()
+                            .collect::<String>(),
                     );
                 }
                 items.push(row);
             }
-            return Ok(json!({"items":items}));
+            return Ok(Response::Windows(WindowInventory {
+                items,
+                ..Default::default()
+            }));
         }
-        if matches!(req.op, "switch" | "move") && !(1..=count).contains(&req.number) {
-            return Err("invalid_workspace");
-        }
-        let window = if req.op == "switch" {
-            root
-        } else {
-            clients
-                .into_iter()
-                .find(|&window| id(window) == req.id)
-                .ok_or("stale_id")?
+        let index = |n: u32| {
+            (1..=count)
+                .contains(&n)
+                .then(|| n - 1)
+                .ok_or("invalid_workspace")
         };
-        let (atom, data) = match req.op {
-            "focus" => (atoms._NET_ACTIVE_WINDOW, [2, 0, 0, 0, 0]),
-            "close" => (atoms._NET_CLOSE_WINDOW, [0, 2, 0, 0, 0]),
-            "move" => (atoms._NET_WM_DESKTOP, [req.number - 1, 2, 0, 0, 0]),
-            "switch" => (atoms._NET_CURRENT_DESKTOP, [req.number - 1, 0, 0, 0, 0]),
-            "fullscreen" | "unfullscreen" => (
-                atoms._NET_WM_STATE,
-                [
-                    u32::from(req.op == "fullscreen"),
-                    atoms._NET_WM_STATE_FULLSCREEN,
-                    0,
-                    2,
-                    0,
-                ],
-            ),
+        let (window, atom, data) = match req {
+            Request::Switch(n) => (root, atoms._NET_CURRENT_DESKTOP, [index(n)?, 0, 0, 0, 0]),
+            Request::Change {
+                id: target,
+                action,
+                workspace,
+            } => {
+                let window = clients
+                    .into_iter()
+                    .find(|&w| id(w) == target)
+                    .ok_or("stale_id")?;
+                match action {
+                    Action::Focus => (window, atoms._NET_ACTIVE_WINDOW, [2, 0, 0, 0, 0]),
+                    Action::Close => (window, atoms._NET_CLOSE_WINDOW, [0, 2, 0, 0, 0]),
+                    Action::Move => (
+                        window,
+                        atoms._NET_WM_DESKTOP,
+                        [index(workspace.unwrap_or_default())?, 2, 0, 0, 0],
+                    ),
+                    Action::Fullscreen | Action::Unfullscreen => (
+                        window,
+                        atoms._NET_WM_STATE,
+                        [
+                            u32::from(action == Action::Fullscreen),
+                            atoms._NET_WM_STATE_FULLSCREEN,
+                            0,
+                            2,
+                            0,
+                        ],
+                    ),
+                    _ => return Err("unsupported_action"),
+                }
+            }
             _ => return Err("unsupported_action"),
         };
         if !supported.contains(&atom) {
@@ -214,6 +262,6 @@ impl X11WindowManagerConnection {
         .map_err(|_| "outcome_unknown")?
         .check()
         .map_err(|_| "outcome_unknown")?;
-        Ok(json!({}))
+        Ok(Response::Accepted)
     }
 }

@@ -6,9 +6,11 @@ mod tools;
 mod x11;
 pub use tools::{Geometry, Properties, Search};
 
-use crate::{Command, Result};
+use crate::Result;
+mod model;
+pub use model::*;
+use model::{CompositorRequest as Request, CompositorResponse as Response};
 use serde::Serialize;
-use serde_json::{Value, json};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -39,59 +41,22 @@ pub enum Action {
     Close,
 }
 
-#[derive(Default, Serialize)]
-struct Request {
-    op: &'static str,
-    id: String,
-    number: u32,
-    titles: bool,
-    patch: Value,
-}
-
-impl Request {
-    fn spaces(number: Option<u32>) -> Self {
-        Self {
-            op: if number.is_some() { "switch" } else { "spaces" },
-            number: number.unwrap_or(0),
-            ..Self::default()
-        }
-    }
-
-    fn list(titles: bool) -> Self {
-        Self {
-            op: "list",
-            titles,
-            ..Self::default()
-        }
-    }
-}
+// The typed requests are converted to wire data only by the relevant adapter.
 
 mod backend;
 use backend::{
-    DesktopBackend, GnomeShellDesktopBackend, KWinDesktopBackend, SwayDesktopBackend,
+    CompositorBackend, GnomeShellDesktopBackend, KWinDesktopBackend, SwayDesktopBackend,
     WaylandDesktopBackend,
 };
 
-struct DesktopBackendDispatcher(Box<dyn DesktopBackend>);
+pub(crate) struct DesktopBackendDispatcher(Box<dyn CompositorBackend>);
 
 pub(crate) async fn shell_lock(bus: &Connection, owner: &str) -> Option<bool> {
-    let reply = bridge::gnome(
-        bus,
-        owner,
-        &Request {
-            op: "lock",
-            ..Default::default()
-        },
-    )
-    .await
-    .ok()?;
-    if reply["error"] == "locked" {
-        return Some(true);
+    match bridge::gnome(bus, owner, &Request::Lock).await {
+        Ok(Response::Lock(state)) => state,
+        Err("locked") => Some(true),
+        _ => None,
     }
-    if !reply["error"].is_null() {
-        return None;
-    }
-    reply["locked"].as_bool()
 }
 
 fn fingerprint(value: impl Hash) -> String {
@@ -101,7 +66,7 @@ fn fingerprint(value: impl Hash) -> String {
 }
 
 impl DesktopBackendDispatcher {
-    async fn detect() -> Result<Self> {
+    pub(crate) async fn detect() -> Result<Self> {
         let choice = std::env::var("YDODESK_WM").unwrap_or_else(|_| "auto".into());
         if !matches!(
             choice.as_str(),
@@ -152,42 +117,40 @@ impl DesktopBackendDispatcher {
         format!("{}:{}:", self.0.name(), self.0.stamp())
     }
 
-    async fn call(&self, req: Request) -> Result<Value> {
-        let mut reply = self.0.request(req).await?;
-        if !reply.is_object() {
+    async fn inventory(&self, titles: bool) -> Result<WindowInventory> {
+        let Response::Windows(mut list) = self.0.request(Request::List { titles }).await? else {
             return Err("invalid_reply");
-        }
-        if let Some(error) = reply["error"].as_str() {
-            return Err(match error {
-                "stale_id" => "stale_id",
-                "invalid_workspace" => "invalid_workspace",
-                "unsupported_action" => "unsupported_action",
-                "locked" => "locked",
-                _ => "action_rejected",
-            });
-        }
-        reply["backend"] = json!(self.name());
-        Ok(reply)
-    }
-
-    async fn inventory(&self, titles: bool) -> Result<Value> {
-        let mut reply = self.call(Request::list(titles)).await?;
-        let rows = reply["items"].as_array_mut().ok_or("invalid_reply")?;
+        };
+        list.backend = self.name();
+        list.truncated |= list.items.len() > 256;
+        list.items.truncate(256);
         let prefix = self.prefix();
-        let truncated = rows.len() > 256;
-        rows.truncate(256);
-        for row in rows {
-            let raw = row["id"].as_str().ok_or("invalid_reply")?;
-            row["id"] = json!(format!("{prefix}{raw}"));
-            if !titles && let Some(data) = row.as_object_mut() {
-                data.remove("title");
+        for row in &mut list.items {
+            if row.id.is_empty() {
+                return Err("invalid_reply");
+            }
+            row.id.insert_str(0, &prefix);
+            if !titles {
+                row.title = None;
             }
         }
-        reply["truncated"] = json!(truncated);
-        Ok(reply)
+        Ok(list)
     }
 
-    async fn change(&self, id: &str, action: Action, workspace: Option<u32>) -> Result<Value> {
+    async fn apply(&self, req: Request) -> Result<()> {
+        crate::input::check_unlocked().await?;
+        match self.0.request(req).await? {
+            Response::Accepted => Ok(()),
+            _ => Err("outcome_unknown"),
+        }
+    }
+
+    pub(crate) async fn change(
+        &self,
+        id: &str,
+        action: Action,
+        workspace: Option<u32>,
+    ) -> Result<VerifiedWindowChange> {
         use Action::*;
         let raw = id.strip_prefix(&self.prefix()).ok_or("stale_id")?;
         if (action == Move) != workspace.is_some() || workspace == Some(0) {
@@ -195,35 +158,15 @@ impl DesktopBackendDispatcher {
         }
         let before = self.inventory(false).await?;
         let row = lookup(&before, id)?.ok_or("stale_id")?;
-        let action_name = match action {
-            Focus => "focus",
-            Raise => "raise",
-            Minimize => "minimize",
-            Restore => "restore",
-            Maximize => "maximize",
-            Unmaximize => "unmaximize",
-            Fullscreen => "fullscreen",
-            Unfullscreen => "unfullscreen",
-            Move => "move",
-            Close => "close",
-        };
-        if !row["actions"]
-            .as_array()
-            .is_some_and(|a| a.iter().any(|v| v == action_name))
-        {
+        if !row.actions.contains(&action) {
             return Err("unsupported_action");
         }
-        let number = workspace.unwrap_or(0);
-        crate::input::check_unlocked().await?;
-        self.call(Request {
-            op: action_name,
+        self.apply(Request::Change {
             id: raw.into(),
-            number,
-            titles: false,
-            patch: Value::Null,
+            action,
+            workspace,
         })
         .await?;
-        // Never repeat a mutation. A close request may trigger a confirmation dialog.
         for delay in [0, 40, 100, 200] {
             if delay > 0 {
                 tokio::time::sleep(Duration::from_millis(delay)).await;
@@ -231,29 +174,79 @@ impl DesktopBackendDispatcher {
             let after = self.inventory(false).await.map_err(|_| "outcome_unknown")?;
             let found = lookup(&after, id).map_err(|_| "outcome_unknown")?;
             let verified = match (action, found) {
-                (Close, None) => after["truncated"] == false && !self.0.event_wait(),
-                (Focus, Some(r)) => r["active"] == true,
-                (Raise, Some(r)) => r["topmost"] == true,
-                (Minimize | Restore, Some(r)) => r["minimized"] == (action == Minimize),
-                (Maximize | Unmaximize, Some(r)) => r["maximized"] == (action == Maximize),
-                (Fullscreen | Unfullscreen, Some(r)) => r["fullscreen"] == (action == Fullscreen),
-                (Move, Some(r)) => r["workspace"] == number,
+                (Close, None) => !after.truncated && !self.0.event_wait(),
+                (Focus, Some(r)) => r.active == Some(true),
+                (Raise, Some(r)) => r.topmost == Some(true),
+                (Minimize | Restore, Some(r)) => r.minimized == Some(action == Minimize),
+                (Maximize | Unmaximize, Some(r)) => r.maximized == Some(action == Maximize),
+                (Fullscreen | Unfullscreen, Some(r)) => r.fullscreen == Some(action == Fullscreen),
+                (Move, Some(r)) => r.workspace == workspace.map(i64::from),
                 _ => false,
             };
             if verified {
-                return Ok(json!({"backend":self.name(),"verified":true}));
+                return Ok(VerifiedWindowChange {
+                    backend: self.name(),
+                    verified,
+                    applied: None,
+                });
             }
+        }
+        Err("outcome_unknown")
+    }
+
+    pub(crate) async fn toplevels(&self, titles: bool) -> Result<WindowInventory> {
+        let mut list = self.inventory(titles).await?;
+        for row in &mut list.items {
+            row.properties.clear();
+            row.screen = None;
+            row.geometry = None;
+            row.client_geometry = None;
+            row.role = None;
+            row.class = None;
+            row.class_name = None;
+            row.topmost = None;
+        }
+        Ok(list)
+    }
+
+    async fn read_workspaces(&self) -> Result<WorkspaceInventory> {
+        let Response::Workspaces(mut list) = self.0.request(Request::Workspaces).await? else {
+            return Err("invalid_reply");
+        };
+        list.backend = self.name();
+        Ok(list)
+    }
+
+    pub(crate) async fn workspaces(&self, number: Option<u32>) -> Result<WorkspaceInventory> {
+        let Some(n) = number else {
+            return self.read_workspaces().await;
+        };
+        if n == 0 {
+            return Err("invalid_workspace");
+        }
+        crate::input::check_unlocked().await?;
+        if let Response::Workspaces(mut list) = self.0.request(Request::Switch(n)).await? {
+            list.backend = self.name();
+            if list.current == Some(n) {
+                return Ok(list);
+            }
+        }
+        for _ in 0..5 {
+            let now = self
+                .read_workspaces()
+                .await
+                .map_err(|_| "outcome_unknown")?;
+            if now.current == Some(n) || now.active.as_ref().is_some_and(|v| v.contains(&n)) {
+                return Ok(now);
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
         }
         Err("outcome_unknown")
     }
 }
 
-fn lookup<'a>(list: &'a Value, id: &str) -> Result<Option<&'a Value>> {
-    let mut rows = list["items"]
-        .as_array()
-        .ok_or("invalid_reply")?
-        .iter()
-        .filter(|r| r["id"] == id);
+fn lookup<'a>(list: &'a WindowInventory, id: &str) -> Result<Option<&'a WindowSnapshot>> {
+    let mut rows = list.items.iter().filter(|r| r.id == id);
     let first = rows.next();
     if rows.next().is_some() {
         return Err("ambiguous_window");
@@ -270,84 +263,24 @@ pub(crate) async fn wait_window(id: &str, closed: bool) -> Result<()> {
     }
     loop {
         let list = provider.inventory(false).await?;
-        if list["truncated"] == true || prefix != provider.prefix() {
+        if list.truncated || prefix != provider.prefix() {
             return Err("incomplete_inventory");
         }
         let row = lookup(&list, id)?;
-        if closed && row.is_none() || !closed && row.is_some_and(|w| w["active"] == true) {
+        if closed && row.is_none() || !closed && row.is_some_and(|w| w.active == Some(true)) {
             return Ok(());
         }
         tokio::time::sleep(Duration::from_millis(75)).await;
     }
 }
 
-pub(crate) async fn inventory() -> Result<Vec<Value>> {
-    let mut list = DesktopBackendDispatcher::detect()
+pub(crate) async fn inventory() -> Result<Vec<WindowSnapshot>> {
+    let list = DesktopBackendDispatcher::detect()
         .await?
         .inventory(false)
         .await?;
-    if list["truncated"] == true {
+    if list.truncated {
         return Err("incomplete_inventory");
     }
-    serde_json::from_value(list["items"].take()).map_err(|_| "invalid_reply")
-}
-
-pub async fn execute(cmd: Command) -> Result<Value> {
-    let provider = DesktopBackendDispatcher::detect().await?;
-    let number = match cmd {
-        Command::Toplevels { titles } => {
-            let mut list = provider.inventory(titles).await?;
-            for item in list["items"].as_array_mut().ok_or("invalid_reply")? {
-                if let Some(fields) = item.as_object_mut() {
-                    for field in [
-                        "properties",
-                        "screen",
-                        "geometry",
-                        "client_geometry",
-                        "role",
-                        "class",
-                        "class_name",
-                        "topmost",
-                    ] {
-                        fields.remove(field);
-                    }
-                }
-            }
-            return Ok(list);
-        }
-        Command::WindowSearch(search) => return provider.search(search).await,
-        Command::WindowGeometry(geometry) => return provider.place(geometry).await,
-        Command::WindowState(state) => return provider.properties(state).await,
-        Command::Pointer {} => return provider.pointer().await,
-        Command::Window {
-            id,
-            action,
-            workspace,
-        } => return provider.change(&id, action, workspace).await,
-        Command::Workspace { number: 0 } => return Err("invalid_workspace"),
-        Command::Workspace { number } => Some(number),
-        _ => None,
-    };
-    if let Some(result) = provider.0.workspaces(number).await {
-        return result;
-    }
-    let reply = provider.call(Request::spaces(number)).await?;
-    let Some(n) = number else {
-        return Ok(reply);
-    };
-    for _ in 0..5 {
-        let now = provider
-            .call(Request::spaces(None))
-            .await
-            .map_err(|_| "outcome_unknown")?;
-        if now["current"] == n
-            || now["active"]
-                .as_array()
-                .is_some_and(|a| a.iter().any(|v| *v == n))
-        {
-            return Ok(now);
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    Err("outcome_unknown")
+    Ok(list.items)
 }

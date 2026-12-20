@@ -1,4 +1,4 @@
-use crate::{Command, Desktop, Result, accessibility, agent, input, wm};
+use crate::{Command, DesktopBackend, Result, accessibility, agent, input, wm};
 use futures_util::StreamExt;
 use rmcp::schemars::{self, JsonSchema};
 use serde::Deserialize;
@@ -53,7 +53,7 @@ impl Watch {
             .or(self.window_active.as_mut())
     }
 }
-impl Desktop {
+impl DesktopBackend {
     pub async fn watch(&self, q: Watch, ms: u64) -> Result<Value> {
         if q.count() != 1 || !(1..=10000).contains(&ms) || q.idle.is_some_and(|v| v == 0 || v > ms)
         {
@@ -107,9 +107,7 @@ impl Desktop {
                     .unwrap()
                     .parse()
                     .map_err(|_| "invalid_id")?,
-                _ => agent::active().await?["pid"]
-                    .as_u64()
-                    .ok_or("pid_unavailable")? as u32,
+                _ => agent::active().await?.pid.ok_or("pid_unavailable")?,
             };
             let mut previous = Value::Null;
             let mut since = Instant::now();

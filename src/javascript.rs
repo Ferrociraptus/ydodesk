@@ -1,5 +1,5 @@
 //! A disposable Boa process speaks bounded JSON Lines to a typed AT-SPI broker.
-use crate::{Desktop, Result};
+use crate::{DesktopBackend, Result};
 use boa_engine::{
     Context, JsNativeError, JsValue, NativeFunction, Source, js_string, object::ObjectInitializer,
     property::Attribute,
@@ -209,7 +209,7 @@ fn options(arg: Option<&Value>, allowed: &[&str]) -> Result<Value> {
     Ok(value)
 }
 
-impl Desktop {
+impl DesktopBackend {
     async fn js_call(&self, msg: Value, pid: u32, write: bool) -> Result<Value> {
         let method = msg["method"].as_str().ok_or(BAD)?;
         let args = msg["args"].as_array().ok_or(BAD)?;
@@ -352,10 +352,7 @@ impl Desktop {
                 let scope = match pid {
                     Some(p) => p,
                     None => {
-                        let p = crate::agent::active().await?["pid"]
-                            .as_u64()
-                            .and_then(|v| u32::try_from(v).ok())
-                            .ok_or("pid_unavailable")?;
+                        let p = crate::agent::active().await?.pid.ok_or("pid_unavailable")?;
                         pid = Some(p);
                         p
                     }

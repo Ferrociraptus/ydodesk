@@ -1,4 +1,4 @@
-use crate::{Command, Desktop, Result, accessibility, display, input, wm};
+use crate::{Command, DesktopBackend, Result, accessibility, display, input, wm};
 use rmcp::schemars::{self, JsonSchema};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -166,14 +166,11 @@ impl Path {
     }
 }
 
-fn rect(v: &Value) -> Result<[i32; 4]> {
+fn rect(v: Option<wm::Rectangle>) -> Result<[i32; 4]> {
+    let r = v.ok_or("layout_unavailable")?;
     let mut nums = [0; 4];
-    for (n, item) in nums.iter_mut().zip(["x", "y", "width", "height"]) {
-        *n = v[item]
-            .as_f64()
-            .filter(|n| n.is_finite())
-            .ok_or("layout_unavailable")?
-            .round() as i32;
+    for (n, item) in nums.iter_mut().zip([r.x, r.y, r.width, r.height]) {
+        *n = item.try_into().map_err(|_| "layout_unavailable")?;
     }
     Ok(nums)
 }
@@ -245,26 +242,23 @@ impl ClientMap {
     }
 }
 
-impl Desktop {
+impl DesktopBackend {
     pub async fn client_map(&self) -> Result<ClientMap> {
         input::check_unlocked().await?;
         let before = crate::agent::active().await?;
         let bad = "layout_unavailable";
-        let window = before["id"].as_str().ok_or(bad)?.to_owned();
-        let pid = before["pid"]
-            .as_u64()
-            .and_then(|v| u32::try_from(v).ok())
-            .ok_or(bad)?;
-        let [x, y, w, h] = rect(&before["client_geometry"])?;
+        let window = before.id.clone();
+        let pid = before.pid.ok_or(bad)?;
+        let [x, y, w, h] = rect(before.client_geometry)?;
         let ([a, b], root) = accessibility::client_size(self.access().await?, pid).await?;
         let scale = [f64::from(w) / f64::from(a), f64::from(h) / f64::from(b)];
         if w <= 0 || h <= 0 || (scale[0] - scale[1]).abs() * f64::from(a.min(b)) > 2.0 {
             return Err(bad);
         }
         let after = crate::agent::active().await?;
-        if ["id", "pid", "client_geometry"]
-            .iter()
-            .any(|k| before[*k] != after[*k])
+        if before.id != after.id
+            || before.pid != after.pid
+            || before.client_geometry != after.client_geometry
         {
             return Err("target_lost");
         }
@@ -283,8 +277,8 @@ impl Desktop {
             "window" => {
                 let id = self.agent.resolve(key).await?;
                 let screens = wm::inventory().await?;
-                let mut hits = screens.iter().filter(|w| w["id"] == id);
-                let result = rect(&hits.next().ok_or(bad)?["geometry"])?;
+                let mut hits = screens.iter().filter(|w| w.id == id);
+                let result = rect(hits.next().ok_or(bad)?.geometry)?;
                 if hits.next().is_some() {
                     return Err("ambiguous_window");
                 }

@@ -1,4 +1,4 @@
-use crate::{Command, Result, input, wm};
+use crate::{Result, input, wm};
 use rmcp::schemars::{self, JsonSchema};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -99,14 +99,14 @@ pub async fn execute(q: App) -> Result<Value> {
         let id = tokio::time::timeout(Duration::from_millis(ms), async {
             loop {
                 let mut matches = wm::inventory().await?.into_iter().filter(|w| {
-                    q.pid.is_some_and(|p| w["pid"] == p)
-                        || query.is_some_and(|s| w["id"] == *s || w["app_id"] == *s)
+                    q.pid.is_some_and(|p| w.pid == Some(p))
+                        || query.is_some_and(|s| w.id == *s || w.app_id.as_ref() == Some(s))
                 });
                 if let Some(row) = matches.next() {
                     if matches.next().is_some() {
                         return Err("ambiguous_window");
                     }
-                    return Ok(row["id"].as_str().ok_or("invalid_reply")?.to_owned());
+                    return Ok(row.id);
                 }
                 tokio::time::sleep(Duration::from_millis(80)).await;
             }
@@ -115,12 +115,12 @@ pub async fn execute(q: App) -> Result<Value> {
         .map_err(|_| "condition_timeout")??;
         if matches!(q.operation, Focus) {
             input::check_unlocked().await?;
-            return wm::execute(Command::Window {
-                id,
-                action: wm::Action::Focus,
-                workspace: None,
-            })
-            .await;
+            return Ok(json!(
+                wm::DesktopBackendDispatcher::detect()
+                    .await?
+                    .change(&id, wm::Action::Focus, None)
+                    .await?
+            ));
         }
         return Ok(json!({"id":id}));
     }

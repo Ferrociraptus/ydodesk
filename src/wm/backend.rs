@@ -1,13 +1,13 @@
 //! Native compositor adapters. Bind every request to the discovered owner.
-use super::{Connection, PathBuf, Request, Result, Value, bridge, fingerprint, protocol, sway};
+use super::{Connection, PathBuf, Request, Response, Result, bridge, fingerprint, protocol, sway};
 use async_trait::async_trait;
 use std::os::unix::fs::MetadataExt;
 
 #[async_trait]
-pub(super) trait DesktopBackend: Send + Sync {
+pub(super) trait CompositorBackend: Send + Sync {
     fn name(&self) -> &'static str;
     fn stamp(&self) -> String;
-    async fn request(&self, req: Request) -> Result<Value>;
+    async fn request(&self, req: Request) -> Result<Response>;
     fn pointer_readback(&self) -> bool {
         false
     }
@@ -17,9 +17,6 @@ pub(super) trait DesktopBackend: Send + Sync {
     fn event_wait(&self) -> bool {
         false
     }
-    async fn workspaces(&self, _: Option<u32>) -> Option<Result<Value>> {
-        None
-    }
 }
 
 pub(super) struct KWinDesktopBackend(pub Connection, pub String);
@@ -28,7 +25,7 @@ pub(super) struct SwayDesktopBackend(pub PathBuf);
 pub(super) struct WaylandDesktopBackend;
 
 #[async_trait]
-impl DesktopBackend for KWinDesktopBackend {
+impl CompositorBackend for KWinDesktopBackend {
     fn name(&self) -> &'static str {
         "kwin"
     }
@@ -38,16 +35,17 @@ impl DesktopBackend for KWinDesktopBackend {
     fn pointer_readback(&self) -> bool {
         true
     }
-    async fn request(&self, req: Request) -> Result<Value> {
-        bridge::kwin(&self.0, &self.1, &req).await
-    }
-    async fn workspaces(&self, number: Option<u32>) -> Option<Result<Value>> {
-        Some(bridge::workspaces(&self.0, &self.1, number).await)
+    async fn request(&self, req: Request) -> Result<Response> {
+        match req {
+            Request::Workspaces => bridge::workspaces(&self.0, &self.1, None).await,
+            Request::Switch(n) => bridge::workspaces(&self.0, &self.1, Some(n)).await,
+            _ => bridge::kwin(&self.0, &self.1, &req).await,
+        }
     }
 }
 
 #[async_trait]
-impl DesktopBackend for GnomeShellDesktopBackend {
+impl CompositorBackend for GnomeShellDesktopBackend {
     fn name(&self) -> &'static str {
         "gnome"
     }
@@ -57,7 +55,7 @@ impl DesktopBackend for GnomeShellDesktopBackend {
     fn pointer_readback(&self) -> bool {
         true
     }
-    async fn request(&self, req: Request) -> Result<Value> {
+    async fn request(&self, req: Request) -> Result<Response> {
         bridge::gnome(&self.0, &self.1, &req).await
     }
 }
@@ -67,7 +65,7 @@ fn socket_stamp(path: &std::path::Path) -> String {
 }
 
 #[async_trait]
-impl DesktopBackend for SwayDesktopBackend {
+impl CompositorBackend for SwayDesktopBackend {
     fn name(&self) -> &'static str {
         "sway"
     }
@@ -77,13 +75,13 @@ impl DesktopBackend for SwayDesktopBackend {
     fn paired_geometry(&self) -> bool {
         true
     }
-    async fn request(&self, req: Request) -> Result<Value> {
+    async fn request(&self, req: Request) -> Result<Response> {
         sway::call(&self.0, &req).await
     }
 }
 
 #[async_trait]
-impl DesktopBackend for WaylandDesktopBackend {
+impl CompositorBackend for WaylandDesktopBackend {
     fn name(&self) -> &'static str {
         "wayland"
     }
@@ -96,7 +94,7 @@ impl DesktopBackend for WaylandDesktopBackend {
     fn event_wait(&self) -> bool {
         true
     }
-    async fn request(&self, req: Request) -> Result<Value> {
+    async fn request(&self, req: Request) -> Result<Response> {
         tokio::task::spawn_blocking(move || protocol::call(req))
             .await
             .map_err(|_| "wayland_failed")?

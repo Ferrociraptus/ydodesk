@@ -345,8 +345,10 @@ struct Request {
     command: Command,
 }
 
+mod backend;
 use agent::VecSteps;
-struct Desktop {
+use backend::*;
+struct DesktopBackend {
     stream: input::stream::ScreenCastSession,
     paused: std::sync::atomic::AtomicBool,
     events: OnceCell<tokio::sync::watch::Receiver<()>>,
@@ -357,7 +359,7 @@ struct Desktop {
     readers: Semaphore,
 }
 
-impl Desktop {
+impl DesktopBackend {
     async fn execute(&self, cmd: Command, control: bool) -> Result<Value> {
         if let Command::Js { source, pid, write } = cmd {
             if write && !control {
@@ -525,19 +527,18 @@ impl Desktop {
                             .locate(query, writer.as_deref_mut().ok_or("read_only")?)
                             .await
                     }
-                    Toplevels { .. }
-                    | Window { .. }
-                    | WindowSearch(_)
-                    | WindowState(_)
-                    | WindowGeometry(_)
-                    | Pointer {}
-                    | Workspaces {}
-                    | Workspace { .. } => {
-                        if write {
-                            input::check_unlocked().await?;
-                        }
-                        wm::execute(cmd).await
-                    }
+                    Toplevels { titles } => Ok(json!(self.toplevels(titles).await?)),
+                    Window {
+                        id,
+                        action,
+                        workspace,
+                    } => Ok(json!(self.change_window(&id, action, workspace).await?)),
+                    WindowSearch(q) => Ok(json!(self.search_windows(q).await?)),
+                    WindowState(q) => Ok(json!(self.update_window(q).await?)),
+                    WindowGeometry(q) => Ok(json!(self.place_window(q).await?)),
+                    Pointer {} => Ok(json!(self.pointer_position().await?)),
+                    Workspaces {} => Ok(json!(self.workspaces().await?)),
+                    Workspace { number } => Ok(json!(self.switch_workspace(number).await?)),
                     Capabilities {} | Players { .. } | Media { .. } => {
                         if write {
                             input::check_unlocked().await?;
@@ -586,7 +587,7 @@ impl Desktop {
 
 #[derive(Clone)]
 struct Server {
-    desktop: Arc<Desktop>,
+    desktop: Arc<DesktopBackend>,
     control: bool,
 }
 
@@ -657,7 +658,7 @@ async fn run() -> Result<(), Value> {
         print!("{}", agent::skill(&topic)?);
         return Ok(());
     }
-    let desktop = Desktop {
+    let desktop = DesktopBackend {
         stream: Default::default(),
         paused: Default::default(),
         events: OnceCell::new(),

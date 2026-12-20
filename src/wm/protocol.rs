@@ -1,5 +1,8 @@
 //! Native wlroots window management and ext-workspace-v1.
-use super::{Request, Result, Value, fingerprint, json};
+use super::{
+    Action, Request, Response, Result, WindowInventory, WindowSnapshot, WorkspaceInventory,
+    fingerprint,
+};
 use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle, WEnum, delegate_noop, event_created_child,
     protocol::{wl_registry as registry, wl_seat::WlSeat},
@@ -214,7 +217,7 @@ impl Dispatch<Window, ()> for Session {
 }
 
 impl Session {
-    fn workspaces(&mut self, req: &Request) -> Result<Value> {
+    fn workspaces(&mut self, req: &Request) -> Result<Response> {
         let manager = self.manager.as_ref().ok_or("workspaces_unavailable")?;
         self.desks
             .sort_by(|(_, a), (_, b)| (&a.coords, &a.name).cmp(&(&b.coords, &b.name)));
@@ -223,10 +226,10 @@ impl Session {
             .iter()
             .enumerate()
             .filter(|(_, (_, d))| d.active)
-            .map(|(i, _)| i + 1)
+            .map(|(i, _)| i as u32 + 1)
             .collect();
         let current = if active.len() == 1 {
-            active.first()
+            active.first().copied()
         } else {
             None
         };
@@ -235,13 +238,10 @@ impl Session {
             .iter()
             .enumerate()
             .filter(|(_, (_, d))| d.can_activate)
-            .map(|(i, _)| i + 1)
+            .map(|(i, _)| i as u32 + 1)
             .collect();
-        if req.op == "switch" {
-            let (handle, target) = self
-                .desks
-                .get(req.number as usize - 1)
-                .ok_or("invalid_workspace")?;
+        if let Request::Switch(n) = req {
+            let (handle, target) = self.desks.get(*n as usize - 1).ok_or("invalid_workspace")?;
             if !target.can_activate {
                 return Err("unsupported_action");
             }
@@ -256,69 +256,89 @@ impl Session {
             }
             handle.activate();
             manager.commit();
+            return Ok(Response::Accepted);
         }
-        Ok(
-            json!({"count":self.desks.len(),"current":current,"active":active,"can_activate":can_activate}),
-        )
+        Ok(Response::Workspaces(WorkspaceInventory {
+            count: self.desks.len(),
+            current,
+            active: Some(active),
+            can_activate: Some(can_activate),
+            ..Default::default()
+        }))
     }
 
-    fn windows(&self, req: &Request) -> Result<Value> {
+    fn windows(&self, req: &Request) -> Result<Response> {
+        use Action::*;
+        let list = |items, protocol: &str| {
+            Ok(Response::Windows(WindowInventory {
+                items,
+                protocol: Some(protocol.into()),
+                ..Default::default()
+            }))
+        };
         if !self.available {
             if self.catalog.is_none() {
                 return Err("windows_unavailable");
             }
-            if req.op != "list" {
+            let Request::List { titles } = req else {
                 return Err("unsupported_action");
-            }
-            let rows: Vec<_> = self
+            };
+            let rows = self
                 .entries
                 .iter()
-                .map(|(_, i, id)| {
-                    let mut row = json!({"id":id,"app_id":i.app,"actions":[]});
-                    if req.titles {
-                        row["title"] = json!(i.title.chars().take(160).collect::<String>());
-                    }
-                    row
+                .map(|(_, i, id)| WindowSnapshot {
+                    id: id.clone(),
+                    app_id: Some(i.app.clone()),
+                    title: titles.then(|| i.title.chars().take(160).collect()),
+                    ..Default::default()
                 })
                 .collect();
-            return Ok(json!({"items":rows,"protocol":"ext-foreign-toplevel-list-v1"}));
+            return list(rows, "ext-foreign-toplevel-list-v1");
         }
-        if req.op == "list" {
+        if let Request::List { titles } = req {
             let mut rows = Vec::new();
             for (handle, i) in &self.items {
-                let mut actions = vec!["minimize", "restore", "maximize", "unmaximize"];
+                let mut actions = vec![Minimize, Restore, Maximize, Unmaximize];
                 if self.seats.len() == 1 {
-                    actions.push("focus");
+                    actions.push(Focus);
                 }
                 if handle.version() >= 2 {
-                    actions.extend(["fullscreen", "unfullscreen"]);
+                    actions.extend([Fullscreen, Unfullscreen]);
                 }
-                let mut item = json!({"id":i.id(),"app_id":i.app,"actions":actions,"active":i.flags.contains(&2),
-                    "minimized":i.flags.contains(&1),"maximized":i.flags.contains(&0),"fullscreen":i.flags.contains(&3)});
-                if req.titles {
-                    item["title"] = json!(i.title.chars().take(160).collect::<String>());
-                }
-                rows.push(item);
+                rows.push(WindowSnapshot {
+                    id: i.id(),
+                    app_id: Some(i.app.clone()),
+                    actions,
+                    active: Some(i.flags.contains(&2)),
+                    minimized: Some(i.flags.contains(&1)),
+                    maximized: Some(i.flags.contains(&0)),
+                    fullscreen: Some(i.flags.contains(&3)),
+                    title: titles.then(|| i.title.chars().take(160).collect()),
+                    ..Default::default()
+                });
             }
-            return Ok(json!({"items":rows,"protocol":"wlr-foreign-toplevel-management"}));
+            return list(rows, "wlr-foreign-toplevel-management");
         }
+        let Request::Change { id, action, .. } = req else {
+            return Err("unsupported_action");
+        };
         // This protocol lacks stable cross-connection IDs. Never act on duplicate fingerprints.
-        let mut targets = self.items.iter().filter(|(_, i)| i.id() == req.id);
+        let mut targets = self.items.iter().filter(|(_, i)| i.id() == *id);
         let (w, _) = targets.next().ok_or("stale_id")?;
         if targets.next().is_some() {
             return Err("ambiguous_window");
         }
-        match req.op {
-            "focus" if self.seats.len() == 1 => w.activate(&self.seats[0]),
-            "minimize" => w.set_minimized(),
-            "restore" => w.unset_minimized(),
-            "maximize" => w.set_maximized(),
-            "unmaximize" => w.unset_maximized(),
-            "fullscreen" if w.version() >= 2 => w.set_fullscreen(None),
-            "unfullscreen" if w.version() >= 2 => w.unset_fullscreen(),
+        match action {
+            Focus if self.seats.len() == 1 => w.activate(&self.seats[0]),
+            Minimize => w.set_minimized(),
+            Restore => w.unset_minimized(),
+            Maximize => w.set_maximized(),
+            Unmaximize => w.unset_maximized(),
+            Fullscreen if w.version() >= 2 => w.set_fullscreen(None),
+            Unfullscreen if w.version() >= 2 => w.unset_fullscreen(),
             _ => return Err("unsupported_action"),
         }
-        Ok(json!({}))
+        Ok(Response::Accepted)
     }
 }
 
@@ -384,15 +404,15 @@ pub(super) async fn observe(id: &str, closed: bool) -> Result<()> {
     }
 }
 
-pub(super) fn call(req: Request) -> Result<Value> {
-    let spaces = matches!(req.op, "spaces" | "switch");
+pub(super) fn call(req: Request) -> Result<Response> {
+    let spaces = matches!(req, Request::Workspaces | Request::Switch(_));
     let (_, mut queue, mut s) = connect(spaces)?;
     let result = if spaces {
         s.workspaces(&req)?
     } else {
         s.windows(&req)?
     };
-    if !matches!(req.op, "list" | "spaces") {
+    if !matches!(req, Request::List { .. } | Request::Workspaces) {
         queue.roundtrip(&mut s).map_err(|_| "outcome_unknown")?;
     }
     Ok(result)

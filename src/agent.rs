@@ -1,4 +1,4 @@
-use crate::{Command, Desktop, Result, accessibility, input, wm};
+use crate::{Command, DesktopBackend, Result, accessibility, input, wm};
 use rmcp::schemars::{self, JsonSchema};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -103,18 +103,18 @@ pub struct State {
     pub target: Mutex<Option<String>>,
 }
 tokio::task_local! {pub static TARGET:Option<String>;}
-pub async fn active() -> Result<Value> {
+pub async fn active() -> Result<wm::WindowSnapshot> {
     let windows = wm::inventory().await?;
-    let mut rows = windows.iter().filter(|w| w["active"] == true);
+    let mut rows = windows.iter().filter(|w| w.active == Some(true));
     let first = rows.next().ok_or("no_active_window")?;
-    if rows.next().is_some() || windows.iter().filter(|w| w["id"] == first["id"]).count() != 1 {
+    if rows.next().is_some() || windows.iter().filter(|w| w.id == first.id).count() != 1 {
         return Err("ambiguous_window");
     }
     Ok(first.clone())
 }
 pub async fn guard() -> Result<()> {
     if let Some(id) = TARGET.try_with(Clone::clone).ok().flatten()
-        && active().await.map_err(|_| "target_lost")?["id"] != id
+        && active().await.map_err(|_| "target_lost")?.id != id
     {
         return Err("target_lost");
     }
@@ -141,10 +141,10 @@ impl State {
         }
         input::check_unlocked().await?;
         let row = active().await?;
-        if window.is_some_and(|id| row["id"] != id) || pid.is_some_and(|p| row["pid"] != p) {
+        if window.is_some_and(|id| row.id != id) || pid.is_some_and(|p| row.pid != Some(p)) {
             return Err("target_lost");
         }
-        *target = Some(row["id"].as_str().ok_or("invalid_reply")?.to_owned());
+        *target = Some(row.id);
         Ok(json!({"bound":true,"id":*target}))
     }
     pub async fn expand(&self, cmd: &mut Command) -> Result<()> {
@@ -180,7 +180,7 @@ impl State {
     }
 }
 
-impl Desktop {
+impl DesktopBackend {
     pub async fn access(&self) -> Result<&atspi_connection::AccessibilityConnection> {
         self.access
             .get_or_try_init(|| async {
@@ -202,14 +202,10 @@ impl Desktop {
         };
         let pid = q
             .pid
-            .or_else(|| window.as_ref()?["pid"].as_u64()?.try_into().ok())
+            .or_else(|| window.as_ref()?.pid)
             .ok_or("pid_unavailable")?;
         let mut cache = self.agent.cache.lock().await;
-        let wid = window
-            .as_ref()
-            .and_then(|w| w["id"].as_str())
-            .map(|id| cache.alias(id))
-            .transpose()?;
+        let wid = window.as_ref().map(|w| cache.alias(&w.id)).transpose()?;
         let key = format!(
             "{pid}:{wid:?}:{:?}:{}:{}:{:?}:{}:{:?}",
             q.within, q.bounds, q.all, q.limit, q.brief, q.role
@@ -307,7 +303,7 @@ pub fn parse_steps(raw: &str) -> Result<VecSteps> {
     serde_json::from_str(raw).map_err(|_| "invalid_script")
 }
 
-impl Desktop {
+impl DesktopBackend {
     pub async fn script(&self, steps: VecSteps, control: bool) -> Result<Value> {
         if !control {
             return Err("read_only");

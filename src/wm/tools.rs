@@ -1,5 +1,6 @@
-use super::{DesktopBackendDispatcher, Request, Result, Value, json, lookup};
+use super::*;
 use regex::RegexBuilder;
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 #[derive(Debug, clap::Args, serde::Deserialize, rmcp::schemars::JsonSchema)]
@@ -82,7 +83,7 @@ fn coordinate(raw: &str, origin: i64, length: i64) -> Result<i64> {
 }
 
 impl DesktopBackendDispatcher {
-    pub(super) async fn search(&self, query: Search) -> Result<Value> {
+    pub(crate) async fn search(&self, query: Search) -> Result<WindowInventory> {
         let fields = ["title", "class", "class_name", "app_id", "role"];
         if query.field.iter().any(|f| !fields.contains(&f.as_str())) {
             return Err("invalid_field");
@@ -103,22 +104,29 @@ impl DesktopBackendDispatcher {
             .transpose()
             .map_err(|_| "invalid_pattern")?;
         let mut list = self.inventory(query.titles || re.is_some()).await?;
-        let rows = list["items"].as_array_mut().ok_or("invalid_reply")?;
+        let rows = &mut list.items;
         rows.retain(|row| {
-            let matches = |field: &&str| {
-                row[*field]
-                    .as_str()
+            let matches = |(_, s): (&str, &Option<String>)| {
+                s.as_ref()
                     .is_some_and(|s| re.as_ref().is_some_and(|r| r.is_match(s)))
             };
             let mut selected = fields
-                .iter()
-                .filter(|f| query.field.is_empty() || query.field.iter().any(|i| i == **f));
-            query.id.as_ref().is_none_or(|id| row["id"] == *id)
-                && query.pid.is_none_or(|n| row["pid"] == n)
+                .into_iter()
+                .zip([
+                    &row.title,
+                    &row.class,
+                    &row.class_name,
+                    &row.app_id,
+                    &row.role,
+                ])
+                .filter(|(f, _)| query.field.is_empty() || query.field.iter().any(|i| i == f));
+            query.id.as_ref().is_none_or(|id| row.id == *id)
+                && query.pid.is_none_or(|n| row.pid == Some(n))
                 && query.workspace.is_none_or(|n| {
-                    row["workspace"] == n || row["properties"]["all_workspaces"] == true
+                    row.workspace == Some(n.into())
+                        || row.properties.get(&WindowProperty::AllWorkspaces) == Some(&true)
                 })
-                && (!query.active || row["active"] == true)
+                && (!query.active || row.active == Some(true))
                 && (re.is_none()
                     || if query.all {
                         selected.all(matches)
@@ -130,52 +138,47 @@ impl DesktopBackendDispatcher {
         rows.truncate(limit);
         if !query.titles {
             for row in rows {
-                if let Some(obj) = row.as_object_mut() {
-                    obj.remove("title");
-                }
+                row.title = None;
             }
         }
-        if more {
-            list["truncated"] = json!(true);
-        }
+        list.truncated |= more;
         Ok(list)
     }
 
-    pub(super) async fn pointer(&self) -> Result<Value> {
+    pub(crate) async fn pointer(&self) -> Result<PointerPosition> {
         if !self.0.pointer_readback() {
             return Err("pointer_unavailable");
         }
-        let mut data = self
-            .call(Request {
-                op: "pointer",
-                ..Default::default()
-            })
-            .await?;
-        if let Some(id) = data["id"].as_str() {
-            data["id"] = json!(format!("{}{id}", self.prefix()));
+        let Response::Pointer(mut data) = self.0.request(Request::Pointer).await? else {
+            return Err("invalid_reply");
+        };
+        data.backend = self.name();
+        if let Some(id) = &mut data.id {
+            id.insert_str(0, &self.prefix());
         }
         Ok(data)
     }
 
-    pub(super) async fn place(&self, geometry: Geometry) -> Result<Value> {
+    pub(crate) async fn place(&self, geometry: Geometry) -> Result<VerifiedWindowChange> {
         let before = self.inventory(false).await?;
         let row = lookup(&before, &geometry.id)?.ok_or("stale_id")?;
-        let mut patch = json!({});
+        let mut patch = BTreeMap::new();
         for (i, (key, spec)) in [
-            ("x", geometry.x),
-            ("y", geometry.y),
-            ("width", geometry.width),
-            ("height", geometry.height),
+            (Axis::X, geometry.x),
+            (Axis::Y, geometry.y),
+            (Axis::Width, geometry.width),
+            (Axis::Height, geometry.height),
         ]
         .into_iter()
         .enumerate()
         {
             let Some(raw) = spec else { continue };
-            let old = row["geometry"][key].as_i64().ok_or("unsupported_action")?;
-            let dim = if i % 2 == 0 { "width" } else { "height" };
-            let length = row["screen"][dim].as_i64().unwrap_or(0);
+            let old = row.geometry.ok_or("unsupported_action")?.coordinate(key);
+            let length = row
+                .screen
+                .map_or(0, |s| if i % 2 == 0 { s.width } else { s.height });
             let origin = if i < 2 && !geometry.relative {
-                row["screen"][key].as_i64().unwrap_or(0)
+                row.screen.map_or(0, |s| s.coordinate(key))
             } else {
                 0
             };
@@ -186,71 +189,82 @@ impl DesktopBackendDispatcher {
             if !(-100000..=100000).contains(&n) || (i >= 2 && n <= 0) {
                 return Err("invalid_geometry");
             }
-            patch[key] = json!(n);
+            patch.insert(key, n);
         }
         if self.0.paired_geometry() {
-            for (a, b) in [("x", "y"), ("width", "height")] {
-                if !patch[a].is_null() || !patch[b].is_null() {
+            for (a, b) in [(Axis::X, Axis::Y), (Axis::Width, Axis::Height)] {
+                if patch.contains_key(&a) || patch.contains_key(&b) {
                     for k in [a, b] {
-                        if patch[k].is_null() {
-                            patch[k] = row["geometry"][k].clone();
-                        }
+                        patch
+                            .entry(k)
+                            .or_insert(row.geometry.ok_or("unsupported_action")?.coordinate(k));
                     }
                 }
             }
         }
-        self.patch(&geometry.id, "geometry", patch).await
+        self.patch(&geometry.id, WindowPatch::Geometry(patch)).await
     }
 
-    pub(super) async fn properties(&self, change: Properties) -> Result<Value> {
+    pub(crate) async fn properties(&self, change: Properties) -> Result<VerifiedWindowChange> {
         let before = self.inventory(false).await?;
         let row = lookup(&before, &change.id)?.ok_or("stale_id")?;
-        let mut patch = json!({});
+        let mut patch = BTreeMap::new();
         for (names, desired) in [
             (change.add, Some(true)),
             (change.remove, Some(false)),
             (change.toggle, None),
         ] {
             for key in names {
-                let key = key.to_ascii_lowercase().replace('-', "_");
-                let old = row["properties"][&key]
-                    .as_bool()
-                    .ok_or("unsupported_action")?;
-                if !patch[&key].is_null() {
+                use clap::ValueEnum;
+                let key = WindowProperty::from_str(&key.replace('-', "_"), true)
+                    .map_err(|_| "unsupported_action")?;
+                let old = row.properties.get(&key).ok_or("unsupported_action")?;
+                if patch.insert(key, desired.unwrap_or(!old)).is_some() {
                     return Err("conflicting_state");
                 }
-                patch[key] = json!(desired.unwrap_or(!old));
             }
         }
-        if (patch["above"] == true && patch["below"] == true)
-            || (!patch["maximized"].is_null()
-                && (!patch["maximized_vert"].is_null() || !patch["maximized_horz"].is_null()))
+        use WindowProperty::*;
+        if (patch.get(&Above) == Some(&true) && patch.get(&Below) == Some(&true))
+            || (patch.contains_key(&Maximized)
+                && (patch.contains_key(&MaximizedVert) || patch.contains_key(&MaximizedHorz)))
         {
             return Err("conflicting_state");
         }
-        self.patch(&change.id, "properties", patch).await
+        self.patch(&change.id, WindowPatch::Properties(patch)).await
     }
 
-    async fn patch(&self, id: &str, op: &'static str, patch: Value) -> Result<Value> {
-        let fields = patch
-            .as_object()
-            .filter(|p| !p.is_empty())
-            .ok_or("empty_change")?;
+    async fn patch(&self, id: &str, patch: WindowPatch) -> Result<VerifiedWindowChange> {
+        if match &patch {
+            WindowPatch::Geometry(p) => p.is_empty(),
+            WindowPatch::Properties(p) => p.is_empty(),
+        } {
+            return Err("empty_change");
+        }
         let raw = id.strip_prefix(&self.prefix()).ok_or("stale_id")?;
-        crate::input::check_unlocked().await?;
-        self.call(Request {
-            op,
+        self.apply(Request::Patch {
             id: raw.into(),
             patch: patch.clone(),
-            ..Default::default()
         })
         .await?;
         for ms in [0, 60, 150, 300] {
             tokio::time::sleep(Duration::from_millis(ms)).await;
             let list = self.inventory(false).await.map_err(|_| "outcome_unknown")?;
             let row = lookup(&list, id).ok().flatten().ok_or("outcome_unknown")?;
-            if fields.iter().all(|(k, v)| row[op][k] == *v) {
-                return Ok(json!({"backend":self.name(),"verified":true,"applied":patch}));
+            let verified = match &patch {
+                WindowPatch::Geometry(p) => row
+                    .geometry
+                    .is_some_and(|r| p.iter().all(|(k, v)| r.coordinate(*k) == *v)),
+                WindowPatch::Properties(p) => {
+                    p.iter().all(|(k, v)| row.properties.get(k) == Some(v))
+                }
+            };
+            if verified {
+                return Ok(VerifiedWindowChange {
+                    backend: self.name(),
+                    verified,
+                    applied: Some(patch),
+                });
             }
         }
         Err("outcome_unknown")

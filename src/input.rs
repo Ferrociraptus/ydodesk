@@ -582,15 +582,11 @@ enum Event {
 }
 
 pub(crate) async fn cursor() -> Result<(i32, i32)> {
-    let v = crate::wm::execute(Command::Pointer {}).await?;
-    let pos = |key: &str| {
-        v[key]
-            .as_f64()
-            .filter(|n| n.is_finite())
-            .map(|n| n.round() as i32)
-            .ok_or("pointer_unavailable")
-    };
-    Ok((pos("x")?, pos("y")?))
+    let v = crate::wm::DesktopBackendDispatcher::detect()
+        .await?
+        .pointer()
+        .await?;
+    Ok((v.x.round() as i32, v.y.round() as i32))
 }
 
 fn keysym(name: &str) -> Result<i32> {
