@@ -447,7 +447,7 @@ impl DesktopBackend {
         .await
         .unwrap_or(Err(if write { "outcome_unknown" } else { "timeout" }));
         if let Some(slot) = writer.as_deref_mut()
-            && matches!(result, Err("outcome_unknown"))
+            && matches!(result, Err("outcome_unknown" | "fill_unverified"))
         {
             self.uncertain.store(true, Ordering::Release);
             slot.take();

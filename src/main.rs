@@ -452,7 +452,9 @@ impl DesktopBackend {
                 .script(steps, control, strict, &mut progress)
                 .await
                 .map_err(|error| {
-                    if (strict || compact || error == "outcome_unknown") && progress.step > 0 {
+                    if (strict || compact || matches!(error, "outcome_unknown" | "fill_unverified"))
+                        && progress.step > 0
+                    {
                         json!({"error":error,"step":progress.step,"executed":progress.executed})
                     } else {
                         Value::from(error)
@@ -749,6 +751,7 @@ fn recoverable(e: &Value, read: bool) -> bool {
         code,
         "invalid_command"
             | "outcome_unknown"
+            | "fill_unverified"
             | "recovery_required"
             | "recovery_mismatch"
             | "invalid_condition"

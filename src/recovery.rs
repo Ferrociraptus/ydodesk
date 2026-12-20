@@ -25,9 +25,14 @@ pub async fn track(work: impl Future<Output = Result<Value, Value>>) -> Result<V
     PATHS
         .scope(Cell::new(None), async {
             work.await.map_err(|mut err| {
-                if err == "outcome_unknown" || err["error"] == "outcome_unknown" {
+                let fill = err == "fill_unverified" || err["error"] == "fill_unverified";
+                if fill || err == "outcome_unknown" || err["error"] == "outcome_unknown" {
                     if !err.is_object() {
-                        err = json!({"error":"outcome_unknown"});
+                        err = json!({"error":err});
+                    }
+                    if fill {
+                        err["accepted"] = json!(true);
+                        err["effect_verified"] = json!(false);
                     }
                     err["retry_safe"] = json!(false);
                     err["recovery_required"] = json!(true);

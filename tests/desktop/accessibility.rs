@@ -996,6 +996,18 @@ async fn targeted_text_and_numeric_controls() {
         true
     );
     // This fixture acknowledges edits without applying them.
+    let attempt = serde_json::json!({"cmd":"fill","id":entry,"value":"changed","timeout_ms":80});
+    let readback = serde_json::json!({"cmd":"read","id":entry});
+    let review = bus.pipe(
+        &["batch", "--control", "--interactive"],
+        &format!("{attempt}\n{readback}\n{attempt}\n{readback}"),
+    );
+    assert_eq!(review[0]["accepted"], true);
+    assert_eq!(review[0]["effect_verified"], false);
+    assert_eq!(review[0]["retry_safe"], false);
+    assert_eq!(review[1]["text"], "こんにちは");
+    assert_eq!(review[2]["error"], "recovery_required");
+    assert_eq!(review[3], review[1]);
     assert_eq!(
         bus.run(&["fill", entry, "edited", "--timeout-ms", "80"])["error"],
         "fill_unverified"
