@@ -10,12 +10,14 @@ Plain batch exits on error. With --interactive continue only on continuing=true.
 | invalid_command | Batch line and script validation step count from 1. Check missing_field or reason. Use `ydodesk COMMAND --help` for arguments and MCP schema for JSON keys. |
 | invalid_target / invalid_timeout | For app wait use one PID or one identifier. Timeout is 1–60000 ms. |
 | invalid_coordinate | JSON pixel values are integers without quotes. Percentages are strings like "50%". |
+| kwin_eis_unavailable | Check the selected session and KWin EIS support. Stop on denial. |
+| focus_timeout | Verify the original window and document before continuing. |
 | rebind_required | After focus loss, confirm the destination, issue target with the observed window ID, then check for partial effects. |
 | stream_required | After explicit authorization open a stream in this controlled batch or MCP session. |
 | invalid_limit | ui and find take 1–512. Narrow by subtree if truncated. |
 | snapshot_required | Take a fresh ui snapshot with the intended scope before diff. |
 | stale_id / ambiguous_window | Refresh inventory, confirm identity and narrow. Never choose the first match by default. |
-| target_lost | Stop input. Check window-search --active and the document. Rebind only after confirming the intended target. |
+| target_lost | Stop input. Use wait-target for the bound window. Check window-search --active and the document. Rebind only after confirming the intended target. |
 | layout_unavailable / outside_target | Check client-map, client size, active PID and local bounds. Prefer semantic actions if geometry is missing. |
 | ambiguous_output | Select an exact name from outputs. |
 | partial / truncated / skipped | Narrow the search. Absence is inconclusive. |

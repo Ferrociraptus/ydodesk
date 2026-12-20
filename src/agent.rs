@@ -7,6 +7,7 @@ use tokio::sync::{Mutex, RwLock};
 
 pub fn skill(topic: &str) -> Result<&'static str> {
     Ok(match topic {
+        "no-screen" => include_str!("../skills/no-screen.md"),
         "core" => include_str!("../SKILL.md"),
         "accessibility" => include_str!("../skills/accessibility.md"),
         "windows" => include_str!("../skills/windows.md"),

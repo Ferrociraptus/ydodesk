@@ -16,4 +16,10 @@ Choose path for a polyline, bezier for four control points, arc for clockwise an
 {"cmd":"mouse","kind":"arc","space":"client","center":"400,300","radius":"100,80","from":20,"to":160,"segments":30,"duration_ms":650,"button":"left"}
 ```
 
-Group strokes with script only while the layout stays fixed. If client-map fails, inspect the active window and use independently verified geometry only. Never infer decoration height from a previous session. Verify actual content with an authorized preview when available. Describe any verification limits. Never overwrite an existing document without authorization. Release input.
+Group 1–12 strokes while layout stays fixed. Paths inherit button (default left), space, segments and duration_ms. Change color between groups with verified numeric controls.
+
+```jsonl
+{"cmd":"strokes","space":"client","duration_ms":350,"paths":[{"kind":"ellipse","center":"350,275","radius":"12"},{"kind":"ellipse","center":"450,275","radius":"12"}]}
+```
+
+Use `click left --space client --x 100 --y 90` for an observed point. On a no-screen task follow --skill=no-screen. If client-map fails, inspect the active window and use independently verified geometry only. Never infer decoration height from a previous session. Verify actual content with an authorized preview when available. Describe any verification limits. Never overwrite an existing document without authorization. Release input.

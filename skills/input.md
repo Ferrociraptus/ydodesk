@@ -1,6 +1,8 @@
 # Authorized input
 
-Use `ydodesk batch --interactive --control` for one request at a time. Wait for each reply. A validation error with continuing=true keeps the process alive. Correct the request and verify prior effects. Plain batch stops on error. In interactive mode target_lost pauses changes. Inspect the active window and document. Bind the verified window again in a separate target request. Never replay a partial gesture. Keep a single input-session with both devices when authorized.
+Use `ydodesk batch --interactive --control` for one request at a time. Wait for each reply. A validation error with continuing=true keeps the process alive. Correct the request and verify prior effects. Plain batch stops on error. In interactive mode target_lost pauses changes. Inspect the active window and document. Use wait-target --timeout-ms 3000 for the same binding. Use target only to explicitly bind a confirmed destination. Never replay a partial gesture. Keep a single input-session with both devices when authorized.
+
+Check status.input_backend. With the owner's explicit KWin preference, input-session uses private KWin EIS directly. Skip portal grants for this mode. Keys follow US physical positions on the active layout. Prefer AT-SPI text for Unicode. On wlroots with advertised virtual_keyboard use type --delay-ms 5 for paced Unicode. Never change a saved preference on behalf of an agent without owner authorization.
 
 RemoteDesktop v2 may restore a previous grant for the exact device set. Only the owner should opt in with `ydodesk permissions grant --devices both`. Use `permissions status` for the same set. `permissions revoke` forgets its local token. Close active sessions separately. Never read or print secrets. A portal may still prompt.
 
@@ -20,7 +22,7 @@ Replace @w1 and confirm the document before moving. Check `pointer` where availa
 
 - move and drag default to relative offsets. For absolute logical positions use `--space client`, `--space output:NAME` or `--space desktop`. Read signed logical_position and logical_size from `outputs`. Portal absolute motion needs cursor readback.
 - For explicitly configured YDODESK_INPUT=wayland check wayland_input in outputs. Native input has no consent prompt or global cursor query. Use zero duration for native absolute moves. Never change backend or start a lock supervisor to overcome denial.
-- `click left --count 2` uses the current pointer. Positive scroll goes down or right. Use `key ctrl+s` only for an authorized save. Pair presses and releases in one gesture.
+- `click left --space client --x 100 --y 90` moves then clicks. `click left --count 2` uses the current pointer. Positive scroll goes down or right. Use `key ctrl+s` only for an authorized save. Pair presses and releases in one gesture.
 
 For keyboard shortcuts use the chord field, e.g. `{"cmd":"key","chord":"ctrl+f"}` with a keyboard grant.
 

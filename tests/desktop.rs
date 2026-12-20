@@ -25,6 +25,7 @@ use std::process::Stdio;
 fn session_commands() {
     let bus = Bus::new();
     for topic in [
+        "no-screen",
         "js",
         "input",
         "windows",
