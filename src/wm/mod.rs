@@ -318,6 +318,7 @@ pub async fn execute(cmd: Command) -> Result<Value> {
                         "properties",
                         "screen",
                         "geometry",
+                        "client_geometry",
                         "role",
                         "class",
                         "class_name",

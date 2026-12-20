@@ -340,7 +340,7 @@ async fn sway_tree_and_numbered_workspaces() {
             let reply=match u32::from_ne_bytes(header[10..].try_into().unwrap()){
                 1=>json!([{"num":current,"focused":true},{"num":-1,"focused":false}]),
                 4=>{
-                    let nodes=if closed{vec![]}else{vec![json!({"pid":7,"id":5,"name":"Fixture","focused":true,"fullscreen_mode":fullscreen,"deco_rect":{"height":25},"rect":{"width":500,"height":75,"x":1,"y":30}})]};
+                    let nodes=if closed{vec![]}else{vec![json!({"pid":7,"id":5,"name":"Fixture","focused":true,"fullscreen_mode":fullscreen,"window_rect":{"x":2,"y":2,"width":496,"height":71},"deco_rect":{"height":25},"rect":{"width":500,"height":75,"x":1,"y":30}})]};
                     json!({"type":"root","nodes":[{"type":"output","rect":{"width":1000,"height":800,"x":0,"y":0},"nodes":[{"type":"workspace","num":ws,"floating_nodes":nodes}]}]})
                 }
                 0=>{
@@ -375,6 +375,8 @@ async fn sway_tree_and_numbered_workspaces() {
     let list = run(&["toplevels", "--titles"]);
     let id = list["items"][0]["id"].as_str().unwrap();
     assert_eq!(list["items"][0]["title"], "Fixture");
+    let rows = run(&["window-search", "--active"]);
+    assert_eq!(rows["items"][0]["client_geometry"]["y"], 32);
     assert_eq!(
         run(&["window-geometry", id, "--width", "50%", "--x", "1"])["verified"],
         true

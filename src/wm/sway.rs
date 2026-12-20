@@ -68,6 +68,17 @@ fn collect<'a>(
             "app_id":node["app_id"].as_str().or(node["window_properties"]["class"].as_str()),
             "active":node["focused"], "fullscreen":node["fullscreen_mode"].as_u64().unwrap_or(0)>0,
             "actions":["focus","fullscreen","unfullscreen","move","close"]});
+        let client = &node["window_rect"];
+        let origin = |axis: &str| {
+            node["rect"][axis]
+                .as_i64()?
+                .checked_add(client[axis].as_i64()?)
+        };
+        if let (Some(x), Some(y)) = (origin("x"), origin("y")) {
+            item["client_geometry"] = json!({
+                "x":x,"y":y,"width":client["width"],"height":client["height"]
+            });
+        }
         if titles {
             item["title"] = json!(
                 node["name"]

@@ -48,9 +48,11 @@ function perform(req) {
             if (w.can_maximize()) actions.push('maximize', 'unmaximize');
             if (w.can_close()) actions.push('close');
             if (!w.is_on_all_workspaces()) actions.push('move');
+            const client = w.frame_rect_to_client_rect?.(w.get_frame_rect());
             return {id: key(w), pid: w.get_pid(), app_id: w.get_gtk_application_id() ?? w.get_wm_class(),
                 class: w.get_wm_class(), class_name: w.get_wm_class_instance(), role: w.get_role?.(),
                 geometry: rect(w.get_frame_rect()), screen: rect(global.display.get_monitor_geometry(w.get_monitor())),
+                client_geometry: client ? rect(client) : undefined,
                 topmost: top === w, properties: {above: w.is_above(), minimized: w.minimized,
                     fullscreen: w.is_fullscreen(), all_workspaces: w.is_on_all_workspaces(),
                     maximized: w.is_maximized ? w.is_maximized() : w.get_maximized() === Meta.MaximizeFlags.BOTH},

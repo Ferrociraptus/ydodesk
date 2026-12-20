@@ -30,6 +30,7 @@ function perform(req) {
                 class: String(w.resourceClass), class_name: String(w.resourceName),
                 role: w.windowRole, topmost: top === w, properties,
                 geometry: rect(w.frameGeometry), screen: rect(w.output.geometry),
+                client_geometry: w.clientGeometry ? rect(w.clientGeometry) : undefined,
                 active: w.active, minimized: w.minimized, fullscreen: w.fullScreen,
                 maximized: w.maximizeMode === 3,
                 workspace: w.desktops.length === 1 ? workspace.desktops.indexOf(w.desktops[0]) + 1 : null,
