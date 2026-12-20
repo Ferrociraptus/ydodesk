@@ -4,6 +4,10 @@
 
 ## Small replies and independent checks
 
+Run `ydodesk schema app` for a launch example. The optional `bind` field takes an exact compositor app ID string. An existing window uses action `focus` (alias `activate`). Request `title` only with `titles:true`. JSON `fill` accepts either `value` or `text`. Supplying both fails validation.
+
+Interactive batch returns a recovery hint on `wrong_app`, `target_lost` and `rebind_required`. Inspect the active window and binding before continuing. A script may already have changed the document. Never replay a failed edit automatically. For KWin, `unsupported_keymap` means the key plan failed validation before dispatch. Use AT-SPI fill for editable Unicode fields. Verify pasted values before sending more keys.
+
 Use a persistent batch or MCP session. Replace example IDs, PID and player with observed values. Each line is a separate example.
 
 ```jsonl

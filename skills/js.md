@@ -9,6 +9,8 @@ Use `ydodesk js --pid PID 'source'` or stdin with `-`. In batch or MCP send one 
 
 For conditional edits check the current field before replacing it.
 
+Use `getByRole(role,{name})` for the accessible label, `read().text` for content and `waitFor({text})` for a postcondition. Keep discovery narrow with `brief:true`, `fields`, `within` and `token_budget`. After a UI rebuild resolve stale elements again.
+
 ```js
 const field = desktop.getByRole("entry", {name:"Message"});
 if (field.read().text !== "ok") field.fill("ok");

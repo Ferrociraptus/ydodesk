@@ -4,6 +4,10 @@ Plain batch exits on error. With --interactive continue only on continuing=true.
 
 | Signal | Next check |
 |---|---|
+| wrong_app | Check the active window and PID against the intended document. Re-query elements in the right scope. A script may have already applied earlier changes. |
+| unsupported_keymap | KWin rejected the physical key plan. Prefer fill on a confirmed editable field for Unicode. Never assume a US layout. |
+| title_requires_titles | Omit title unless needed. To request it explicitly set titles=true. |
+| rebind_required | Stop sending input. Inspect binding and window-search. Refocus only the original window or bind a verified new target. |
 | wayland_display=false | Start from the intended desktop. Discovery needs one owned wayland-N socket and a local bus in a private runtime directory. Never guess a display. |
 | invalid_segments / invalid_duration | For mouse use 2–60 segments and 0–4800 ms. |
 | permission_busy / secret_service_unavailable | Check for another grant operation or a missing secret-tool and unlocked Secret Service. |
