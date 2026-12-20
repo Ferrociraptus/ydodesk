@@ -291,6 +291,23 @@ fn session_metrics_and_recoverable_steps() {
     assert_eq!(stats[3]["calls"], 4);
     assert_eq!(stats[3]["errors"], 3);
     assert_eq!(stats[3]["operations"], 3);
+    assert_eq!(stats[0]["delta"]["cmd"], "script");
+    assert_eq!(stats[0]["delta"]["operations"], 1);
+    assert_eq!(stats[1]["delta"]["operations"], 0);
+    assert_eq!(stats[2]["delta"]["cmd"], "status");
+    for field in [
+        "operations",
+        "errors",
+        "estimated_tokens",
+        "estimated_input_tokens",
+        "estimated_output_tokens",
+    ] {
+        let sum: u64 = stats
+            .iter()
+            .map(|r| r["delta"][field].as_u64().unwrap())
+            .sum();
+        assert_eq!(stats[3][field], sum);
+    }
     assert_eq!(stats[0]["input_bytes"], data.lines().next().unwrap().len());
     assert!(stats[3]["estimated_tokens"].as_u64().unwrap() > 0);
     assert_eq!(stats[3]["ui_queries"], 0);
@@ -308,6 +325,37 @@ fn session_metrics_and_recoverable_steps() {
             .status
             .success()
     );
+}
+
+#[test]
+fn stats_report_groups_without_logging_untrusted_command_names() {
+    let mut child = binary()
+        .args(["batch", "--interactive", "--control", "--stats"])
+        .stdin(Stdio::piped())
+        .stderr(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let requests = r#"{"cmd":"secret"}
+{"cmd":"transaction","steps":[{"cmd":"status"},{"cmd":"status"}]}
+{"cmd":"js","source":"secret"}"#;
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(requests.as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    let text = String::from_utf8(out.stderr).unwrap();
+    assert!(!text.contains("secret"));
+    let rows: Vec<Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(rows[0]["delta"]["cmd"], "invalid");
+    assert_eq!(rows[1]["delta"]["cmd"], "transaction");
+    assert_eq!(rows[1]["delta"]["operations"], 2);
+    assert_eq!(rows[2]["delta"]["cmd"], "js");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

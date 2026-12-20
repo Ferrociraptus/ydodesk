@@ -2540,6 +2540,7 @@ dependencies = [
  "serde",
  "serde_json",
  "strsim",
+ "strum_macros",
  "tempfile",
  "tokio",
  "wayland-backend",

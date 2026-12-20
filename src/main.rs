@@ -47,7 +47,7 @@ struct Cli {
     /// Pack repeated object keys into columns and array rows when smaller.
     #[arg(long, global = true)]
     compact: bool,
-    /// Emit call counts, timings and estimated token totals on stderr.
+    /// Emit per-request costs (including nested operations) and totals on stderr.
     #[arg(long, global = true)]
     stats: bool,
     /// Lower per-operation deadlines (gestures stop at safe input checks).
@@ -63,7 +63,8 @@ struct Cli {
     command: Option<Command>,
 }
 
-#[derive(Debug, Subcommand, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Subcommand, Deserialize, schemars::JsonSchema, strum_macros::IntoStaticStr)]
+#[strum(serialize_all = "kebab-case")]
 #[serde(tag = "cmd", rename_all = "kebab-case", deny_unknown_fields)]
 enum Command {
     /// Print compact JSON fields for a desktop operation without contacting a desktop.
@@ -512,16 +513,19 @@ impl Server {
         &self,
         Parameters(request): Parameters<Request>,
     ) -> std::result::Result<CallToolResult, ErrorData> {
-        let start = std::time::Instant::now();
+        let mut cost = meter::Cost::new((&request.command.0).into());
         let compact = self.compact || request.compact;
-        let reply = self
-            .desktop
-            .execute_json(request.command.0, self.control, compact)
+        let reply = cost
+            .measure(Box::pin(self.desktop.execute_json(
+                request.command.0,
+                self.control,
+                compact,
+            )))
             .await;
         Ok(match reply {
             Ok(data) => {
                 let data = pack(data, compact);
-                meter::record(start, request.command.1, &data, false);
+                cost.record(request.command.1, &data, false);
                 CallToolResult::structured(data)
             }
             Err(error) => {
@@ -530,7 +534,7 @@ impl Server {
                 } else {
                     json!({"error":error})
                 };
-                meter::record(start, request.command.1, &data, true);
+                cost.record(request.command.1, &data, true);
                 CallToolResult::structured_error(data)
             }
         })
@@ -622,12 +626,13 @@ async fn run() -> Result<(), Value> {
                 .take(32769)
                 .read_to_string(&mut source)
                 .map_err(|_| "invalid_input")?;
-            println!(
-                "{}",
-                desktop
-                    .execute_json(Command::Js { source, pid, write }, true, false)
-                    .await?
-            );
+            let mut cost = meter::Cost::new("js");
+            let bytes = source.len();
+            let reply = cost
+                .measure(desktop.execute_json(Command::Js { source, pid, write }, true, false))
+                .await;
+            cost.record_result(bytes, &reply);
+            println!("{}", reply?);
         }
         Command::Permissions { operation, devices } => {
             let reply = timeout(
@@ -669,8 +674,11 @@ async fn run() -> Result<(), Value> {
         } => {
             for (i, line) in io::stdin().lock().lines().enumerate() {
                 let line = line.map_err(|_| "invalid_input")?;
-                let start = std::time::Instant::now();
+                let mut cost = meter::Cost::new("invalid");
                 let parsed = serde_json::from_str::<Command>(&line);
+                if let Ok(cmd) = &parsed {
+                    cost.cmd = cmd.into();
+                }
                 let read = parsed.as_ref().is_ok_and(Command::is_read);
                 let result = match parsed {
                     Err(e) => Err(diagnostic(
@@ -678,8 +686,8 @@ async fn run() -> Result<(), Value> {
                         i + 1,
                         &serde_json::from_str(&line).unwrap_or_default(),
                     )),
-                    Ok(cmd) => desktop
-                        .execute_json(cmd, control, args.compact)
+                    Ok(cmd) => cost
+                        .measure(desktop.execute_json(cmd, control, args.compact))
                         .await
                         .map_err(|mut e| {
                             if e.is_object() {
@@ -693,16 +701,16 @@ async fn run() -> Result<(), Value> {
                 match result {
                     Ok(data) => {
                         let data = pack(data, args.compact);
-                        meter::record(start, Some(line.len()), &data, false);
+                        cost.record(Some(line.len()), &data, false);
                         println!("{data}");
                     }
                     Err(mut e) if interactive && recoverable(&e, read) => {
                         e["continuing"] = json!(true);
-                        meter::record(start, Some(line.len()), &e, true);
+                        cost.record(Some(line.len()), &e, true);
                         println!("{e}");
                     }
                     Err(e) => {
-                        meter::record(start, Some(line.len()), &e, true);
+                        cost.record(Some(line.len()), &e, true);
                         return Err(e);
                     }
                 }
@@ -710,21 +718,14 @@ async fn run() -> Result<(), Value> {
         }
         cmd => {
             let compact = args.compact && !matches!(cmd, Command::Find(_));
-            let start = std::time::Instant::now();
-            let reply = desktop
-                .execute_json(cmd, true, compact)
+            let mut cost = meter::Cost::new((&cmd).into());
+            let reply = cost
+                .measure(desktop.execute_json(cmd, true, compact))
                 .await
                 .map(|v| pack(v, compact));
             if args.stats {
                 let bytes = std::env::args_os().skip(1).map(|s| s.len()).sum();
-                meter::record(
-                    start,
-                    Some(bytes),
-                    match &reply {
-                        Ok(v) | Err(v) => v,
-                    },
-                    reply.is_err(),
-                );
+                cost.record_result(bytes, &reply);
             }
             println!("{}", reply?);
         }

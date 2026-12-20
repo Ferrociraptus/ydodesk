@@ -1,5 +1,7 @@
 # Reduce calls and tokens
 
+Read stats.delta for each command or group. It includes cmd, operations, elapsed_us, errors, UI counters and estimated tokens. Top-level totals are cumulative. Keep only the final totals and expensive deltas in context. Project ui with names and fields before returning data. Prefer one js call returning the checked result over many batch lines.
+
 Keep one batch or MCP connection. Reuse @ references and input-session. A PTY can echo your request before its reply. Do not send it again.
 
 - Filter window-search by active, pid or id. Select fields ["ref","pid","active"] in a session. Use binding to check the target. On partial UI inspect partial_reasons and narrow the scope before increasing the budget.

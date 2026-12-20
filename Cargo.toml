@@ -24,6 +24,7 @@ rmcp = { version = "3.16", default-features = false, features = ["server", "macr
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 strsim = "0.11"
+strum_macros = "0.28"
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time", "net", "io-util", "process"] }
 wayland-client = "0.31"
