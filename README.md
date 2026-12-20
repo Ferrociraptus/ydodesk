@@ -50,7 +50,11 @@ If the launcher cleans up child processes when a command exits, keep `ydodesk ba
 {"cmd":"window-search","active":true}
 ```
 
-**Reduce permission prompts.** Device groups and setuid cannot suppress portal consent. Prefer AT-SPI actions where supported. For global input keep one trusted `ydodesk serve --control` connection or `ydodesk batch --control` process. Send `{"cmd":"input-session","devices":"both"}` once if both devices are needed. Approve the request, recheck focus and reuse that session. Send `{"cmd":"input-session","devices":"close"}` when done. By default a batch error ends the process. Use `batch --interactive --control` to continue after selected validation errors only when the reply includes `continuing:true`. A new session may prompt again.
+**KDE Plasma input without repeated portal dialogs.** On a trusted local KWin Wayland session, run `ydodesk --set-input-backend kwin` once. New CLI, batch and MCP processes use the KWin EIS service for keyboard and mouse. Check `ydodesk status` for `input_backend`. Use `ydodesk --set-input-backend portal` to restore the default. Screen access remains separate. See [backend limits](docs/en/BACKENDS.md).
+
+Use `ydodesk --skill=no-screen` for metadata-only tasks. Try `ydodesk ui --active --editable --fields role,name,readable --limit 8`. Use [grouped values, clicks and strokes](docs/en/GUIDE.md#compact-control) for repeated actions.
+
+**Reduce permission prompts.** Device groups and setuid cannot suppress portal consent. Prefer AT-SPI actions where supported. For global input keep one trusted `ydodesk serve --control` connection or `ydodesk batch --control` process. Send `{"cmd":"input-session","devices":"both"}` once if both devices are needed. Approve the request, recheck focus and reuse that session. Send `{"cmd":"input-session","devices":"close"}` when done. By default a batch error ends the process. Use `batch --interactive --control` to continue after selected validation and read errors only when the reply includes `continuing:true`. A new session may prompt again.
 
 [RemoteDesktop v2](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.RemoteDesktop.html) defines optional permission restoration through `persist_mode` and `restore_token`. To opt in, run `ydodesk permissions grant --devices both` locally and approve the portal request. Check `ydodesk permissions status --devices both` for a stored token. A compatible portal can issue a replacement on reuse. This requires Secret Service and `secret-tool`. Match the exact device set (`pointer`, `keyboard` or `both`). `ydodesk permissions revoke --devices both` forgets the local token. Close active sessions separately. The portal may still prompt. [Screenshot](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Screenshot.html) is a separate permission.
 
@@ -82,10 +86,10 @@ To invoke an action, run `ydodesk act ID ACTION` with its exact advertised name.
 |---|---|---|
 | Check services, permissions and active processes | `capabilities`, `status`, `snapshot` | Session D-Bus and AT-SPI |
 | Find applications and controls | `apps`, `windows`, `find`, `inspect`, `cell` | AT-SPI |
-| Read content or verify an outcome | `read`, `wait` | AT-SPI Text, Value and states |
+| Read content or verify an outcome | `read`, `values`, `wait` | AT-SPI Text, Value and states |
 | Interact with a control | `act`, `focus`, `text`, `caret`, `select-text`, `set-value` | Supported widget interfaces |
 | List connected displays | `outputs` | Wayland `wl_output` or X11 root |
-| Send global input with permission | `input-session`, `key`, `type`, `gesture`, `move`, `drag`, `click`, `scroll` | XDG RemoteDesktop by default or explicitly selected Wayland virtual devices or X11 XTEST |
+| Send global input with permission | `input-session`, `key`, `type`, `gesture`, `move`, `drag`, `click`, `scroll`, `strokes`, `wait-target` | XDG RemoteDesktop by default or explicitly selected KWin EIS, Wayland virtual devices or X11 XTEST |
 | Find and position a window | `window-search`, `window-geometry`, `window-state`, `pointer` | Available fields depend on the compositor |
 | Compare a color or square without returning the frame | `pixel`, `stream` | File, shared PipeWire monitor, native Wayland or X11 |
 | Match an image on explicit request | `template`, `locate`, `screenshot` | Local PNG/JPEG, Screenshot portal or native wlroots capture |

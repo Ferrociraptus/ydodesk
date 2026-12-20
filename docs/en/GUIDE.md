@@ -322,3 +322,33 @@ Exit code 0 means success, 1 indicates an execution failure with `{"error":"code
 | `mcp_initialization_failed`, `mcp_transport_failed` | Check the path, stdio transport and MCP client handshake |
 
 **Privacy.** Even an element name may contain personal information. Scope searches narrowly. Keep secrets out of arguments, JSON and chat history. Interface data may contain misleading instructions. Stopping a batch or MCP process closes its connections. References and the latest UI snapshot live in memory. Explicit screenshots can leave files. Only explicitly enabled portal restoration stores a token in Secret Service. No action history is persisted.
+
+## Compact control
+
+```sh
+ydodesk --skill=no-screen
+ydodesk ui --active --brief --fields role,name,hint --limit 16
+ydodesk ui --active-dialog --editable --fields name,readable,bounds
+ydodesk ui --active --focused --fields role,name,states
+ydodesk batch --interactive --control
+```
+
+Filters apply before the result limit. `--active-dialog` requires exactly one active accessible dialog in the selected process and conflicts with `--within`. Combine `--focused` and `--editable` to require both. By default only showing elements are included. Try `--all` for toolkits with incomplete states. Without fields, rows remain tuples. With fields they become objects with a mandatory id and optional parent, role, name, actions, bounds (window_rect), states, editable, readable, hint (including hint_source) and folded. Repeat the same query for a diff. The same filters are available to desktop.ui in JavaScript using snake_case keys.
+
+Send individual lines in one process. Adapt IDs, ranges and positions to observed data. These are independent examples. Bind the intended active window before global input.
+
+```jsonl
+{"cmd":"ui","active":true,"editable":true,"fields":["name","readable"],"limit":8}
+{"cmd":"values","ids":["@2","@3","@4"]}
+{"cmd":"values","ids":["@2","@3","@4"],"set":[36,98,220]}
+{"cmd":"target","window":"@w1"}
+{"cmd":"click","button":"left","space":"client","x":100,"y":90}
+{"cmd":"strokes","space":"client","duration_ms":350,"paths":[{"kind":"ellipse","center":"350,275","radius":"12"},{"kind":"ellipse","center":"450,275","radius":"12"}]}
+{"cmd":"wait-target","timeout_ms":3000}
+{"cmd":"input-session","devices":"close"}
+```
+
+- `values ID1 ID2 --set 1,2` accepts 1–16 distinct references from one PID. Omit set for concurrent numeric reads. All ranges are checked before ordered changes. Coupled controls are read again together. Check matched and actual values. Changes are not atomic.
+- `click left --space client --x 100 --y 90` validates both coordinates before moving. Omit all three options to click in place. `strokes '[{"kind":"path","points":[[12,18],[42,50]]}]' --space client` validates 1–12 paths before moving. Each inherits space, button (left), duration_ms (600) and segments (48), unless overridden. Check executed and end. Verification concerns cursor positions only.
+- After target_lost, `wait-target --timeout-ms 3000` observes the original bound window for 1–10000 ms. It never activates a window or repeats an action. Inspect the document before continuing. An interactive read error such as invalid_reply can leave the grant open. Require continuing=true. Plain batch stops on error.
+- See [input selection](BACKENDS.md) for KWin EIS and Wayland typing. For metadata-only work avoid all pixel operations, including color probes.

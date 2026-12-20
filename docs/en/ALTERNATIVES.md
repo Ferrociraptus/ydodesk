@@ -36,3 +36,15 @@ This comparison is based on upstream code and documentation. It compares techniq
 ## Remaining trade-offs
 
 Short aliases require a bounded cache and revalidation across requests. Full IDs preserve independent CLI use. A screenshot reference cannot guarantee that the widget at a point has stayed the same. We keep image matching opt-in. The [RemoteDesktop protocol](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.RemoteDesktop.html) distinguishes advertised devices from grants. Version 2 offers EIS. A client that connects to EIS must use it for all subsequent input in that session. ydodesk uses the [Notify methods](RESEARCH.md) and never mixes these paths.
+
+## Native input and prepared templates
+
+[rdotool](https://codeberg.org/413x1nkp/rdotool/src/branch/main/src/main.rs) delegates to [Enigo with Wayland enabled](https://codeberg.org/413x1nkp/rdotool/src/branch/main/Cargo.toml). Its source flags absolute motion issues on Hyprland. ydodesk accepts modifier aliases including lctrl, rctrl, meta and command. Keep one session for streamed commands and pair all press/release events in a gesture. [wtype](https://github.com/atx/wtype/blob/master/main.c) inspired the bounded printable XKB maps and optional delay. The compositor must advertise the protocol. Our virtual devices stay scoped to the authorized desktop. [Linux uinput](https://docs.kernel.org/input/uinput.html) creates system input devices and needs device access. ydodesk does not open it.
+
+[RustAutoGUI's segmented matcher](https://github.com/DavorMar/rustautogui/blob/main/src/core/template_match/segmented_ncc.rs) prepares a template and filters candidates before detailed comparison. Its [Linux implementation](https://github.com/DavorMar/rustautogui/tree/main/src/core/screen/linux) uses X11. ydodesk keeps its native adapters and RGB score. Cached templates include the location of a high-contrast pixel relative to the first pixel. Exact search checks that pixel first. Approximate search tightens the error bound to the worst retained candidate in each row. Ties and the extra hit used for ambiguity detection remain intact. No additional capture is performed.
+
+```sh
+RAYON_NUM_THREADS=4 cargo test --release --locked --bin ydodesk scan_cost -- --ignored --nocapture
+```
+
+On a Fedora 44 x86_64 workstation, the [synthetic benchmark](../../src/vision/matching_tests.rs) took 26,656 µs before and 518 µs after (median of 11 scans with four Rayon workers). The 1280×720 black frame and 40×40 template each have one colored pixel near the bottom of the match. This favors early rejection. Results exclude capture, decoding and template preparation. Other images and thresholds can behave differently.
