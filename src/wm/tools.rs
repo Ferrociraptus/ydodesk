@@ -7,6 +7,10 @@ use std::time::Duration;
 #[schemars(crate = "rmcp::schemars")]
 #[serde(deny_unknown_fields)]
 pub struct Search {
+    /// Project output columns. Use ref for short session IDs and --titles for title.
+    #[arg(long, value_delimiter = ',')]
+    #[serde(default)]
+    pub(crate) fields: Vec<crate::probes::Column>,
     pub pattern: Option<String>,
     #[arg(long)]
     pub(crate) id: Option<String>,
@@ -23,7 +27,7 @@ pub struct Search {
     active: bool,
     #[arg(long)]
     #[serde(default)]
-    titles: bool,
+    pub(crate) titles: bool,
     #[arg(long)]
     #[serde(default)]
     case_sensitive: bool,
@@ -35,19 +39,34 @@ pub struct Search {
     limit: Option<usize>,
 }
 
+#[derive(Clone, Debug, serde::Deserialize, rmcp::schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+#[serde(untagged)]
+enum Coordinate {
+    Pixels(i64),
+    Specification(String),
+}
+
+impl std::str::FromStr for Coordinate {
+    type Err = std::convert::Infallible;
+    fn from_str(raw: &str) -> Result<Self, Self::Err> {
+        Ok(Self::Specification(raw.into()))
+    }
+}
+
 #[derive(Debug, clap::Args, serde::Deserialize, rmcp::schemars::JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
 #[serde(deny_unknown_fields)]
 pub struct Geometry {
     pub(crate) id: String,
     #[arg(long, allow_hyphen_values = true)]
-    x: Option<String>,
+    x: Option<Coordinate>,
     #[arg(long, allow_hyphen_values = true)]
-    y: Option<String>,
+    y: Option<Coordinate>,
     #[arg(long)]
-    width: Option<String>,
+    width: Option<Coordinate>,
     #[arg(long)]
-    height: Option<String>,
+    height: Option<Coordinate>,
     #[arg(long)]
     #[serde(default)]
     relative: bool,
@@ -182,7 +201,10 @@ impl DesktopBackendDispatcher {
             } else {
                 0
             };
-            let mut n = coordinate(&raw, origin, length)?;
+            let mut n = match raw {
+                Coordinate::Pixels(n) => n,
+                Coordinate::Specification(raw) => coordinate(&raw, origin, length)?,
+            };
             if i < 2 && geometry.relative {
                 n = n.saturating_add(old);
             }
@@ -247,7 +269,8 @@ impl DesktopBackendDispatcher {
             patch: patch.clone(),
         })
         .await?;
-        for ms in [0, 60, 150, 300] {
+        let mut delays = [0, 60, 150, 300].into_iter();
+        while let Some(ms) = delays.next() {
             tokio::time::sleep(Duration::from_millis(ms)).await;
             let list = self.inventory(false).await.map_err(|_| "outcome_unknown")?;
             let row = lookup(&list, id).ok().flatten().ok_or("outcome_unknown")?;
@@ -259,6 +282,13 @@ impl DesktopBackendDispatcher {
                     p.iter().all(|(k, v)| row.properties.get(k) == Some(v))
                 }
             };
+            if !verified
+                && delays.len() == 0
+                && let (WindowPatch::Geometry(requested), Some(actual)) = (&patch, row.geometry)
+            {
+                crate::recovery::geometry_mismatch(requested.clone(), actual);
+                return Err("geometry_mismatch");
+            }
             if verified {
                 return Ok(VerifiedWindowChange {
                     backend: self.name(),

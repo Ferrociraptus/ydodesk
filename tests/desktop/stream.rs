@@ -50,6 +50,7 @@ impl Stream {
         #[zbus(header)] header: Header<'_>,
     ) -> OwnedObjectPath {
         let streams = vec![(123u32, HashMap::<String, Value>::new())];
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
         Portal::default()
             .respond(
                 bus,
@@ -129,6 +130,19 @@ async fn stream_and_pixels() {
         .await
         .unwrap();
     let tool = dir.path().join("gst-launch-1.0");
+    let timed = bus.pipe(
+        &[
+            "batch",
+            "--interactive",
+            "--control",
+            "--operation-ms",
+            "100",
+        ],
+        r#"{"cmd":"stream","operation":"open"}
+{"cmd":"stream","operation":"close"}"#,
+    );
+    assert_eq!(timed[0]["error"], "portal_timeout");
+    assert_eq!(timed[1]["open"], false);
     assert!(
         std::process::Command::new("rustc")
             .args(["--edition=2024", "tests/fixtures/frame.rs", "-o"])

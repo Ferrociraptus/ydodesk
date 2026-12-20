@@ -11,6 +11,7 @@ mod meter;
 mod observe;
 mod paths;
 mod pixel;
+mod probes;
 mod recovery;
 mod schema;
 mod services;
@@ -172,6 +173,17 @@ enum Command {
     Capabilities {},
     /// Count accessible applications and windows and identify active PIDs without titles.
     Snapshot {},
+    /// Check the current target against the active window without rebinding.
+    Binding {},
+    /// Probe process visibility, compositor, accessibility and input independently.
+    Diagnose { pid: u32 },
+    /// Wait for a running MPRIS player's exact playback state.
+    WaitPlayer {
+        player: String,
+        status: services::Playback,
+        #[arg(long)]
+        timeout_ms: Option<u64>,
+    },
     /// List media player IDs and playback states without track metadata.
     Players {
         /// Query each player's current action capabilities.
@@ -398,13 +410,11 @@ struct MeasuredCommand(Command, Option<usize>);
 
 impl<'de> Deserialize<'de> for MeasuredCommand {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        if !meter::enabled() {
-            return Command::deserialize(d).map(|cmd| Self(cmd, None));
-        }
         let value = Value::deserialize(d)?;
-        let size = value.to_string().len();
-        let cmd = serde_json::from_value(value).map_err(serde::de::Error::custom)?;
-        Ok(Self(cmd, Some(size)))
+        let size = meter::enabled().then(|| value.to_string().len());
+        let cmd = Command::deserialize(&value)
+            .map_err(|e| serde::de::Error::custom(diagnostic(e, 1, &value)))?;
+        Ok(Self(cmd, size))
     }
 }
 
@@ -552,8 +562,8 @@ fn pack(mut data: Value, enabled: bool) -> Value {
     data
 }
 
-// Serde messages can include user data. Only expose schema-defined missing keys.
-fn diagnostic(error: serde_json::Error, line: usize) -> Value {
+// Serde messages can include user data. Only expose schema-defined keys and types.
+fn diagnostic(error: serde_json::Error, line: usize, data: &Value) -> Value {
     let message = error.to_string();
     let mut out = json!({"error":"invalid_command","line":line});
     if let Some(key) = message.strip_prefix("missing field `")
@@ -561,6 +571,7 @@ fn diagnostic(error: serde_json::Error, line: usize) -> Value {
     {
         out["missing_field"] = json!(key);
     } else {
+        schema::explain(data, &mut out);
         out["reason"] = json!(if error.is_syntax() || error.is_eof() {
             "invalid_json"
         } else if message.starts_with("unknown field") {
@@ -583,8 +594,8 @@ fn script_diagnostic(raw: &str, line: usize) -> Value {
                 map.remove("if");
                 map.remove("if_not");
             }
-            if let Err(e) = serde_json::from_value::<Command>(step.take()) {
-                let mut out = diagnostic(e, line);
+            if let Err(e) = Command::deserialize(&*step) {
+                let mut out = diagnostic(e, line, step);
                 out["step"] = json!(i + 1);
                 return out;
             }
@@ -665,7 +676,11 @@ async fn run() -> Result<(), Value> {
                 let parsed = serde_json::from_str::<Command>(&line);
                 let read = parsed.as_ref().is_ok_and(Command::is_read);
                 let result = match parsed {
-                    Err(e) => Err(diagnostic(e, i + 1)),
+                    Err(e) => Err(diagnostic(
+                        e,
+                        i + 1,
+                        &serde_json::from_str(&line).unwrap_or_default(),
+                    )),
                     Ok(cmd) => desktop
                         .execute_json(cmd, control, args.compact)
                         .await
@@ -750,6 +765,13 @@ fn recoverable(e: &Value, read: bool) -> bool {
     matches!(
         code,
         "invalid_command"
+            | "geometry_mismatch"
+            | "portal_timeout"
+            | "launch_ambiguous"
+            | "launch_unverified"
+            | "player_not_found"
+            | "player_unavailable"
+            | "invalid_geometry"
             | "outcome_unknown"
             | "fill_unverified"
             | "recovery_required"

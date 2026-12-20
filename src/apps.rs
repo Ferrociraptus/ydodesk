@@ -9,6 +9,12 @@ pub struct Application {
 #[derive(serde::Serialize)]
 #[serde(untagged)]
 pub enum ApplicationReply {
+    Bound {
+        requested: bool,
+        bound: bool,
+        id: String,
+        pid: u32,
+    },
     Focus(wm::VerifiedWindowChange),
     Window {
         id: String,
@@ -35,6 +41,9 @@ pub enum Op {
 #[derive(Debug, clap::Args, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct App {
+    /// With launch, wait for a new unique active window of this exact compositor app_id and bind it.
+    #[arg(long)]
+    bind: Option<String>,
     pub operation: Op,
     /// Search term, exact desktop ID or compositor window ID.
     pub query: Option<String>,
@@ -101,8 +110,23 @@ fn entries() -> BTreeMap<String, (String, PathBuf)> {
     }
     apps
 }
-pub async fn execute(q: App) -> Result<ApplicationReply> {
+pub async fn execute(q: App, agent: &crate::agent::State) -> Result<ApplicationReply> {
     use Op::*;
+    if let Some(app) = &q.bind {
+        if !matches!(q.operation, Launch) || app.trim().is_empty() || q.pid.is_some() {
+            return Err("invalid_target");
+        }
+        if !(1..=60000).contains(&q.timeout_ms.unwrap_or(3000)) {
+            return Err("invalid_timeout");
+        }
+        if wm::inventory()
+            .await?
+            .iter()
+            .any(|w| w.app_id.as_ref() == Some(app))
+        {
+            return Err("ambiguous_window");
+        }
+    }
     if matches!(q.operation, Launch | Focus) {
         input::check_unlocked().await?;
     }
@@ -175,6 +199,41 @@ pub async fn execute(q: App) -> Result<ApplicationReply> {
         .map_err(|_| "launcher_unavailable")?;
         if !result.success() {
             return Err("launch_failed");
+        }
+        if let Some(app) = q.bind {
+            return tokio::time::timeout(
+                Duration::from_millis(q.timeout_ms.unwrap_or(3000)),
+                async {
+                    loop {
+                        let windows = wm::inventory().await.map_err(|_| "launch_unverified")?;
+                        let mut matches = windows
+                            .into_iter()
+                            .filter(|w| w.app_id.as_ref() == Some(&app));
+                        if let Some(w) = matches.next() {
+                            if matches.next().is_some() {
+                                return Err("launch_ambiguous");
+                            }
+                            if let Some(pid) =
+                                w.pid.filter(|&pid| pid != 0 && w.active == Some(true))
+                            {
+                                agent
+                                    .reviewed(w.id.clone(), pid)
+                                    .await
+                                    .map_err(|_| "launch_unverified")?;
+                                return Ok(ApplicationReply::Bound {
+                                    requested: true,
+                                    bound: true,
+                                    id: w.id,
+                                    pid,
+                                });
+                            }
+                        }
+                        tokio::time::sleep(Duration::from_millis(80)).await;
+                    }
+                },
+            )
+            .await
+            .map_err(|_| "launch_unverified")?;
         }
         return Ok(ApplicationReply::Launch { requested: true });
     }

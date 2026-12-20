@@ -21,6 +21,10 @@ impl Shell {
         match r["op"].as_str().unwrap() {
             "lock" => return self.row.to_string(),
             "list" => {
+                if self.current == 99 {
+                    self.current = 1;
+                    return json!({"items":[]}).to_string();
+                }
                 return json!({"items":if self.row.is_null(){vec![]} else {vec![self.row.clone()]}})
                     .to_string();
             }
@@ -35,6 +39,9 @@ impl Shell {
                 let key = r["op"].as_str().unwrap();
                 for (field, val) in r["patch"].as_object().unwrap() {
                     self.row[key][field] = val.clone();
+                    if field == "height" && val == 1120 {
+                        self.row[key][field] = json!(1121);
+                    }
                 }
             }
             "minimize" => self.row["minimized"] = json!(true),
@@ -82,6 +89,43 @@ async fn shell_mode_is_used_only_without_an_active_saver() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn launch_then_bind_only_a_unique_new_active_window() {
+    let bus = Bus::new();
+    let conn = bus.connect().await;
+    screen(&conn, false).await;
+    conn.request_name("org.gnome.Shell").await.unwrap();
+    let row = json!({"id":"42","pid":77,"app_id":"sample","active":true});
+    conn.object_server()
+        .at("/org/ydodesk/Windows", Shell { current: 99, row })
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("applications");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(
+        root.join("sample.desktop"),
+        "[Desktop Entry]\nType=Application\nName=Sample\nExec=/bin/true\n",
+    )
+    .unwrap();
+    let run = |app: &str, ms: &str| {
+        let out = binary()
+            .env("DBUS_SESSION_BUS_ADDRESS", &bus.address)
+            .env("XDG_DATA_HOME", dir.path())
+            .env("XDG_DATA_DIRS", dir.path())
+            .args(["app", "launch", "sample", "--bind", app, "--timeout-ms", ms])
+            .output()
+            .unwrap();
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    assert_eq!(run("", "500")["error"], "invalid_target");
+    assert_eq!(run("sample", "0")["error"], "invalid_timeout");
+    let reply = run("sample", "1000");
+    assert_eq!(reply["bound"], true, "{reply}");
+    assert_eq!(run("sample", "1000")["error"], "ambiguous_window");
+    assert_eq!(run("other", "150")["error"], "launch_unverified");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn shell_extension_is_optional_and_validates_replies() {
     let bus = Bus::new();
     let conn = bus.connect().await;
@@ -99,6 +143,39 @@ async fn shell_extension_is_optional_and_validates_replies() {
     let list = bus.run(&["toplevels"]);
     let id = list["items"][0]["id"].as_str().unwrap();
     assert!(id.starts_with("gnome:"));
+    let rows = bus.pipe(
+        &["batch", "--control"],
+        r#"{"cmd":"binding"}
+{"cmd":"window-search","fields":["ref","pid","active"]}
+{"cmd":"target","window":"@w1"}
+{"cmd":"binding"}
+{"cmd":"diagnose","pid":77}"#,
+    );
+    assert_eq!(rows[0]["bound"], false);
+    assert_eq!(
+        rows[1]["items"],
+        json!([{"ref":"@w1","pid":77,"active":true}])
+    );
+    assert_eq!(rows[3]["active"], true);
+    assert_eq!(rows[4]["windows"], 1);
+    assert!(rows[4]["atspi"].is_string());
+    assert_eq!(bus.run(&["diagnose", "0"])["error"], "invalid_target");
+    assert_eq!(
+        bus.run(&["window-search", "--fields", "title"])["error"],
+        "invalid_field"
+    );
+    assert_eq!(
+        bus.run(&["window-search", "--fields", "id,id"])["error"],
+        "invalid_field"
+    );
+    let projection = bus.run(&[
+        "window-search",
+        "--fields",
+        "id,geometry,client_geometry,app_id,title,class,workspace,actions",
+        "--titles",
+    ]);
+    assert_eq!(projection["items"][0]["title"], "private");
+    assert_eq!(projection["items"][0]["id"], id);
     let actions = bus.pipe(
         &["batch", "--control"],
         &format!(
@@ -184,6 +261,17 @@ async fn shell_extension_is_optional_and_validates_replies() {
         );
     }
     assert_eq!(bus.run(&["window-geometry", id])["error"], "empty_change");
+    let adjust = json!({"cmd":"window-geometry","id":id,"x":-4,"y":"25%","height":1120});
+    let result = bus.pipe(
+        &["batch", "--interactive", "--control"],
+        &format!("{adjust}\n{{\"cmd\":\"window-search\"}}"),
+    );
+    assert_eq!(result[0]["error"], "geometry_mismatch");
+    assert_eq!(result[0]["verified"], false);
+    assert_eq!(result[0]["requested"]["x"], -4);
+    assert_eq!(result[0]["requested"]["height"], 1120);
+    assert_eq!(result[0]["actual"]["height"], 1121);
+    assert_eq!(result[1]["items"][0]["geometry"]["height"], 1121);
     assert_eq!(
         bus.run(&["window-state", id, "--add", "above,below"])["error"],
         "conflicting_state"

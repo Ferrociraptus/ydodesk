@@ -139,6 +139,25 @@ async fn control_only_a_named_player_on_a_non_kde_bus() {
         .unwrap();
     assert_eq!(bus.run(&["capabilities"])["players"], 1);
     assert_eq!(
+        bus.run(&["wait-player", "fixture", "paused"])["status"],
+        "Paused"
+    );
+    assert_eq!(
+        bus.run(&["wait-player", "missing", "playing"])["error"],
+        "player_not_found"
+    );
+    assert_eq!(
+        bus.run(&["wait-player", "fixture", "stopped", "--timeout-ms", "0"])["error"],
+        "invalid_timeout"
+    );
+    assert_eq!(
+        bus.pipe(
+            &["batch"],
+            r#"{"cmd":"wait-player","player":"fixture","status":"playing","timeout_ms":100}"#
+        )[0]["error"],
+        "condition_timeout"
+    );
+    assert_eq!(
         bus.run(&["players"])["items"][0],
         json!({"player":"fixture","status":"Paused"})
     );

@@ -3,17 +3,21 @@ use crate::{Command, Result};
 use serde_json::{Value, json};
 use std::sync::OnceLock;
 
-pub fn describe(name: &str) -> Result<Value> {
+fn operation(name: &str) -> Result<&'static Value> {
     static ALL: OnceLock<Value> = OnceLock::new();
     let schema = ALL.get_or_init(|| {
         let settings = rmcp::schemars::generate::SchemaSettings::default()
             .with(|s| s.inline_subschemas = true);
         json!(settings.into_generator().into_root_schema_for::<Command>())
     });
-    let op = schema["oneOf"]
+    schema["oneOf"]
         .as_array()
         .and_then(|ops| ops.iter().find(|o| o["properties"]["cmd"]["const"] == name))
-        .ok_or("unknown_operation")?;
+        .ok_or("unknown_operation")
+}
+
+pub fn describe(name: &str) -> Result<Value> {
+    let op = operation(name)?;
     let fields = op["properties"].as_object().ok_or("unknown_operation")?;
     let (required, optional): (Vec<_>, Vec<_>) = fields
         .keys()
@@ -25,6 +29,10 @@ pub fn describe(name: &str) -> Result<Value> {
         });
     let mut out = json!({"cmd":name,"required":required,"optional":optional});
     let example = match name {
+        "window-search" => json!({"active":true,"fields":["ref","pid","app_id"]}),
+        "wait-player" => json!({"player":"PLAYER","status":"paused"}),
+        "diagnose" => json!({"pid":123}),
+        "window-geometry" => json!({"id":"@w1","x":0,"width":"50%"}),
         "values" => json!({"ids":["@1","@2"],"set":[10,20]}),
         "strokes" => json!({"paths":[{"kind":"path","points":[[12,40],[40,40]]}],"space":"client"}),
         "gesture" => json!({"sequence":[{"key":"ctrl+f"},{"wait":100}]}),
@@ -49,9 +57,113 @@ pub fn describe(name: &str) -> Result<Value> {
     Ok(out)
 }
 
+// Inspect only schema-defined keys. Neither the untrusted field nor its value
+// may be copied into an error. Serde remains the validator.
+pub fn explain(data: &Value, out: &mut Value) {
+    let Some(op) = data["cmd"].as_str().and_then(|s| operation(s).ok()) else {
+        return;
+    };
+    if let Some((field, expected)) = mismatch(op, data, String::new()) {
+        out["field"] = json!(field);
+        out["expected"] = expected;
+    }
+}
+
+fn mismatch(spec: &Value, data: &Value, path: String) -> Option<(String, Value)> {
+    if let Some(options) = spec["anyOf"].as_array() {
+        let mut types = Vec::new();
+        for option in options {
+            let (field, expected) = mismatch(option, data, path.clone())?;
+            if field != path {
+                return Some((field, expected));
+            }
+            match expected {
+                Value::Array(nested) => types.extend(nested),
+                ty => types.push(ty),
+            }
+        }
+        return Some((path, json!(types)));
+    }
+    let kind = if data.is_null() {
+        "null"
+    } else if data.is_boolean() {
+        "boolean"
+    } else if data.is_string() {
+        "string"
+    } else if data.is_array() {
+        "array"
+    } else if data.is_object() {
+        "object"
+    } else if data.is_i64() || data.is_u64() {
+        "integer"
+    } else {
+        "number"
+    };
+    let accepts = |t: &Value| t == kind || (kind == "integer" && t == "number");
+    let ty = &spec["type"];
+    if !ty.is_null() && !accepts(ty) && !ty.as_array().is_some_and(|a| a.iter().any(accepts)) {
+        return Some((path, ty.clone()));
+    }
+    if let Some(fields) = spec["properties"].as_object() {
+        for (key, field) in fields {
+            if let Some(value) = data.get(key) {
+                let name = if path.is_empty() {
+                    key.clone()
+                } else {
+                    format!("{path}.{key}")
+                };
+                if let Some(problem) = mismatch(field, value, name) {
+                    return Some(problem);
+                }
+            }
+        }
+    }
+    if let Some(items) = data.as_array() {
+        return items
+            .iter()
+            .take(256)
+            .enumerate()
+            .find_map(|(i, v)| mismatch(&spec["items"], v, format!("{path}[{i}]")));
+    }
+    None
+}
+
+#[test]
+fn field_diagnostics_are_schema_scoped() {
+    for (data, field) in [
+        (
+            json!({"cmd":"window-geometry","id":"w","height":false}),
+            "height",
+        ),
+        (json!({"cmd":"ui","pid":"secret"}), "pid"),
+        (json!({"cmd":"values","ids":["x",7],"set":[0.5]}), "ids[1]"),
+        (
+            json!({"cmd":"expect","checks":[{"id":true}]}),
+            "checks[0].id",
+        ),
+    ] {
+        let mut out = json!({});
+        explain(&data, &mut out);
+        assert_eq!(out["field"], field, "{out}");
+        if field == "height" {
+            assert_eq!(out["expected"], json!(["integer", "string", "null"]));
+        }
+        assert!(!out["expected"].is_null());
+        assert!(!out.to_string().contains("secret"));
+    }
+    let mut out = json!({});
+    explain(&json!({"cmd":"ui","pid":null,"limit":5}), &mut out);
+    explain(&json!({"cmd":"values","ids":["x"],"set":[0.5]}), &mut out);
+    assert_eq!(out, json!({}));
+}
+
 #[test]
 fn examples_decode() {
     for name in [
+        "window-search",
+        "window-geometry",
+        "diagnose",
+        "wait-player",
         "status",
         "ui",
         "gesture",

@@ -12,6 +12,10 @@ pub struct PlayerInfo {
 #[derive(serde::Serialize)]
 #[serde(untagged)]
 pub enum ServiceReply {
+    Playback {
+        player: String,
+        status: String,
+    },
     Unavailable {
         session_bus: bool,
     },
@@ -43,6 +47,15 @@ use zbus::{Connection, Proxy, fdo::DBusProxy};
 const MPRIS: &str = "org.mpris.MediaPlayer2.";
 // MPRIS 2.2 fixes the object path. Each player instance has a different bus name.
 const PLAYER_PATH: &str = "/org/mpris/MediaPlayer2";
+
+#[derive(Debug, Clone, clap::ValueEnum, serde::Deserialize, rmcp::schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+#[serde(rename_all = "lowercase")]
+pub enum Playback {
+    Playing,
+    Paused,
+    Stopped,
+}
 
 #[derive(Debug, Clone, clap::ValueEnum, serde::Deserialize, rmcp::schemars::JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
@@ -192,6 +205,53 @@ pub async fn execute(cmd: Command) -> Result<ServiceReply> {
                 items,
                 truncated: total > 32,
             })
+        }
+        Command::WaitPlayer {
+            player: id,
+            status,
+            timeout_ms,
+        } => {
+            let ms = timeout_ms.unwrap_or(1500);
+            if !(1..=10000).contains(&ms) {
+                return Err("invalid_timeout");
+            }
+            if !players.contains(&id) {
+                return Err("player_not_found");
+            }
+            let name = format!("{MPRIS}{id}");
+            let expected = match status {
+                Playback::Playing => "Playing",
+                Playback::Paused => "Paused",
+                Playback::Stopped => "Stopped",
+            };
+            timeout(Duration::from_millis(ms), async {
+                let proxy = player(&bus, &dbus, &name)
+                    .await
+                    .map_err(|_| "player_unavailable")?;
+                loop {
+                    let status = proxy
+                        .get_property::<String>("PlaybackStatus")
+                        .await
+                        .map_err(|_| "player_unavailable")?;
+                    if status == expected {
+                        if dbus
+                            .get_name_owner(
+                                name.as_str().try_into().map_err(|_| "player_unavailable")?,
+                            )
+                            .await
+                            .map_err(|_| "player_unavailable")?
+                            .as_str()
+                            != proxy.destination().as_str()
+                        {
+                            return Err("player_unavailable");
+                        }
+                        return Ok(ServiceReply::Playback { player: id, status });
+                    }
+                    tokio::time::sleep(Duration::from_millis(80)).await;
+                }
+            })
+            .await
+            .map_err(|_| "condition_timeout")?
         }
         Command::Media { player: id, action } => {
             if !players.contains(&id) {

@@ -281,6 +281,23 @@ pub async fn guard() -> Result<()> {
 }
 
 impl State {
+    pub(crate) async fn window_ref(&self, id: &str) -> Result<String> {
+        self.cache.lock().await.alias(id)
+    }
+
+    pub(crate) async fn binding(&self) -> Result<crate::probes::Binding> {
+        let target = self.target.lock().await.clone();
+        let Some(target) = target else {
+            return Ok(Default::default());
+        };
+        Ok(crate::probes::Binding {
+            bound: true,
+            active: Some(target.matches(&active().await?)),
+            pid: target.pid,
+            window: Some(self.window_ref(&target.id).await?),
+        })
+    }
+
     pub async fn resolve(&self, id: &str) -> Result<String> {
         self.cache.lock().await.resolve(id)
     }

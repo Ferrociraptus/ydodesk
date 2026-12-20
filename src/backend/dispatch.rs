@@ -9,6 +9,9 @@ impl Command {
         matches!(
             self,
             Status {}
+                | Binding {}
+                | Diagnose { .. }
+                | WaitPlayer { .. }
                 | Observe(crate::observe::Observe { screen: false, .. })
                 | Pixel(pixel::PixelSampleRequest {
                     source: Some(_),
@@ -123,11 +126,19 @@ impl DesktopBackend {
             self.agent.recover().await?;
             self.paused.store(false, Ordering::Release);
         }
+        // Opening holds a private connection only until the grant is committed.
+        // Cancellation drops it and cannot have emitted desktop input.
+        let opening = matches!(
+            cmd,
+            Stream {
+                operation: input::stream::ScreenCastOperation::Open
+            }
+        );
         let budget = if physical {
             90
         } else if matches!(cmd, App(_)) {
             62
-        } else if matches!(cmd, Wait { .. } | WaitTarget { .. }) {
+        } else if matches!(cmd, Wait { .. } | WaitTarget { .. } | WaitPlayer { .. }) {
             12
         } else {
             6
@@ -197,7 +208,9 @@ impl DesktopBackend {
                         self.paused.store(false, Ordering::Release);
                         Ok(Reply::Target(reply))
                     }
-                    App(q) => apps::execute(q).await.map(Reply::App),
+                    App(q) => Box::pin(apps::execute(q, &self.agent))
+                        .await
+                        .map(Reply::App),
                     Analyze {
                         source,
                         compare,
@@ -224,6 +237,8 @@ impl DesktopBackend {
                         ))
                     }
                     Status {} => Ok(Reply::Status(self.status().await)),
+                    Binding {} => self.agent.binding().await.map(Reply::Binding),
+                    Diagnose { pid } => Box::pin(self.diagnose(pid)).await.map(Reply::Diagnosis),
                     InputSession { devices } => {
                         Ok(Reply::Session(self.configure(slot?, devices).await?))
                     }
@@ -257,7 +272,7 @@ impl DesktopBackend {
                     } => Ok(Reply::WindowChange(
                         self.change_window(&id, action, workspace).await?,
                     )),
-                    WindowSearch(q) => Ok(Reply::Windows(self.search_windows(q).await?)),
+                    WindowSearch(q) => Box::pin(self.project_windows(q)).await,
                     WindowState(q) => Ok(Reply::WindowChange(self.update_window(q).await?)),
                     WindowGeometry(q) => Ok(Reply::WindowChange(self.place_window(q).await?)),
                     Pointer {} => Ok(Reply::Pointer(self.pointer_position().await?)),
@@ -265,7 +280,7 @@ impl DesktopBackend {
                     Workspace { number } => {
                         Ok(Reply::Workspaces(self.switch_workspace(number).await?))
                     }
-                    Capabilities {} | Players { .. } | Media { .. } => {
+                    Capabilities {} | Players { .. } | WaitPlayer { .. } | Media { .. } => {
                         if write {
                             input::check_unlocked().await?;
                         }
@@ -445,9 +460,21 @@ impl DesktopBackend {
             }),
         )
         .await
-        .unwrap_or(Err(if write { "outcome_unknown" } else { "timeout" }));
+        .unwrap_or(Err(if opening {
+            "portal_timeout"
+        } else if write {
+            "outcome_unknown"
+        } else {
+            "timeout"
+        }));
         if let Some(slot) = writer.as_deref_mut()
-            && matches!(result, Err("outcome_unknown" | "fill_unverified"))
+            && matches!(
+                result,
+                Err("outcome_unknown"
+                    | "fill_unverified"
+                    | "launch_ambiguous"
+                    | "launch_unverified")
+            )
         {
             self.uncertain.store(true, Ordering::Release);
             slot.take();
