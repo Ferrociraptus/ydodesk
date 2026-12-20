@@ -70,6 +70,8 @@ enum Command {
     },
     /// Compact UI tree with session references. Use --diff after a snapshot.
     Ui(agent::Ui),
+    /// Repeat the last UI query in this session and return changes only.
+    SnapshotDiff {},
     /// Sample a pixel or fingerprint an area without returning an image.
     Pixel(pixel::PixelSampleRequest),
     /// Share one monitor through ScreenCast for on-demand frames in batch or MCP.
@@ -356,6 +358,10 @@ impl DesktopBackend {
         if let Command::Script { steps } = cmd {
             let _guard = self.agent.serial.write().await;
             return self.script(steps, control).await;
+        }
+        if matches!(cmd, Command::SnapshotDiff {}) {
+            let _guard = self.agent.serial.write().await;
+            return Ok(json!(self.dispatch(cmd, control).await?));
         }
         let _guard = self.agent.serial.read().await;
         Ok(json!(self.dispatch(cmd, control).await?))

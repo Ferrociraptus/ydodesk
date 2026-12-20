@@ -15,6 +15,7 @@ impl Command {
                     ..
                 })
                 | Ui(_)
+                | SnapshotDiff {}
                 | ClientMap {}
                 | App(apps::App {
                     operation: apps::Op::List | apps::Op::Search | apps::Op::Wait,
@@ -120,6 +121,7 @@ impl DesktopBackend {
                 }
                 let slot = writer.as_deref_mut().ok_or("read_only");
                 match cmd {
+                    SnapshotDiff {} => self.ui(self.repeat_ui().await?).await.map(Reply::Ui),
                     Ui(q) => self.ui(q).await.map(Reply::Ui),
                     Pixel(q) => Ok(Reply::Pixel(self.sample(q).await?)),
                     Stream { operation } => Ok(Reply::Stream(self.screen_cast(operation).await?)),

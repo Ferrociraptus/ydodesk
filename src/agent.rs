@@ -20,9 +20,13 @@ pub fn skill(topic: &str) -> Result<&'static str> {
     })
 }
 
-#[derive(Debug, clap::Args, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, clap::Args, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Ui {
+    /// Keep actionable roles and focusable or editable elements, before the row limit.
+    #[arg(long)]
+    #[serde(default)]
+    pub interactive_only: bool,
     /// Require keyboard focus before counting a match.
     #[arg(long)]
     #[serde(default)]
@@ -155,6 +159,7 @@ pub struct UiSnapshot {
 struct Cache {
     ids: Vec<String>,
     last: Option<(String, BTreeMap<String, CompactRow>)>,
+    query: Option<Ui>,
 }
 impl Cache {
     fn alias(&mut self, id: &str) -> Result<String> {
@@ -332,6 +337,18 @@ impl DesktopBackend {
             })
             .await
     }
+    pub async fn repeat_ui(&self) -> Result<Ui> {
+        let mut query = self
+            .agent
+            .cache
+            .lock()
+            .await
+            .query
+            .clone()
+            .ok_or("snapshot_required")?;
+        query.diff = true;
+        Ok(query)
+    }
     pub async fn ui(&self, mut q: Ui) -> Result<UiSnapshot> {
         input::check_unlocked().await?;
         if q.pid.is_some() && q.active {
@@ -347,6 +364,7 @@ impl DesktopBackend {
             .or_else(|| window.as_ref()?.pid)
             .ok_or("pid_unavailable")?;
         let mut cache = self.agent.cache.lock().await;
+        let original = q.clone();
         if q.active_dialog {
             if q.within.is_some() {
                 return Err("invalid_target");
@@ -360,7 +378,7 @@ impl DesktopBackend {
         }
         let wid = window.as_ref().map(|w| cache.alias(&w.id)).transpose()?;
         let key = format!(
-            "{pid}:{wid:?}:{:?}:{}:{}:{:?}:{}:{:?}:{}:{}:{}:{:?}",
+            "{pid}:{wid:?}:{:?}:{}:{}:{:?}:{}:{:?}:{}:{}:{}:{}:{:?}",
             q.within,
             q.bounds,
             q.all,
@@ -370,6 +388,7 @@ impl DesktopBackend {
             q.focused,
             q.editable,
             q.active_dialog,
+            q.interactive_only,
             q.fields
         );
         let full = q.fields.is_empty();
@@ -481,6 +500,7 @@ impl DesktopBackend {
         } else {
             result.items = Some(items);
         }
+        cache.query = Some(original);
         cache.last = Some((key, rows));
         Ok(result)
     }

@@ -468,6 +468,29 @@ pub(crate) async fn walk(
                 && ui.is_none_or(|q| {
                     (!q.focused || node.states.contains(State::Focused))
                         && (!q.editable || node.states.contains(State::Editable))
+                        && (!q.interactive_only
+                            || node
+                                .states
+                                .intersects(State::Editable | State::Focusable | State::Selectable)
+                            || matches!(
+                                node.role,
+                                Role::Button
+                                    | Role::PushButtonMenu
+                                    | Role::CheckBox
+                                    | Role::CheckMenuItem
+                                    | Role::ComboBox
+                                    | Role::Entry
+                                    | Role::Link
+                                    | Role::ListItem
+                                    | Role::MenuItem
+                                    | Role::PageTab
+                                    | Role::RadioButton
+                                    | Role::RadioMenuItem
+                                    | Role::Slider
+                                    | Role::SpinButton
+                                    | Role::ToggleButton
+                                    | Role::ScrollBar
+                            ))
                 })
                 && (!tree
                     || !node.name.is_empty()

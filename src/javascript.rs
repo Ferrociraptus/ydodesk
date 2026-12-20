@@ -230,6 +230,7 @@ impl DesktopBackend {
                     "focused",
                     "editable",
                     "active_dialog",
+                    "interactive_only",
                     "fields",
                 ],
             )?,
