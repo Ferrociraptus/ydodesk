@@ -7,16 +7,17 @@ For an authorized visible crop, use `screenshot --element ID` with a full ID or 
 In one batch or MCP session, start with the first line. Substitute observed references in later requests.
 
 ```jsonl
-{"cmd":"ui","active":true,"bounds":true,"limit":200}
+{"cmd":"ui","active":true,"interactive_only":true,"brief":true,"fields":["name","role","hint"],"limit":12}
 {"cmd":"inspect","id":"@3"}
 {"cmd":"read","id":"@3","limit":80}
-{"cmd":"ui","active":true,"bounds":true,"limit":200,"diff":true}
+{"cmd":"snapshot-diff"}
 ```
 
-Rows are [ref,parent,role,name,details?]. Read only a relevant readable field. Narrow with within or pid. Only active scope supplies a window reference. Use snapshot-diff to repeat the last ui query. interactive_only keeps control roles and focusable, editable or selectable states. Use expect to check up to 16 conditions in one pass. Refresh after structural changes. Check partial, skipped and truncated.
+Without fields, rows are [ref,parent,role,name,details?]. Read only a relevant readable field. Narrow with within or pid. Only active scope supplies a window reference. Use snapshot-diff to repeat the last ui query. interactive_only keeps control roles and focusable, editable or selectable states. Use expect to check up to 16 conditions in one pass. Refresh after structural changes. Check partial, skipped and truncated.
 
 For separate commands, get the PID from `apps` and a full ID from `find PID --role button --name Save --exact`. Use `--within ID` to narrow. Both ui and find accept limits up to 512. `ui --all` includes hidden nodes. `find PID --all` raises the result limit to the traversal budget. Neither guarantees completeness.
 
 - Invoke one uniquely identified control with `act ID ACTION`. Omit ACTION only for a single advertised action. For modal actions add `--expect-dialog`. Confirm focus returns with `wait --window-active WINDOW_ID` after dismissal.
 - `focus ID` requests keyboard focus. `text ID VALUE` replaces the entire field. `caret ID OFFSET` and `select-text ID START END` use character offsets with an exclusive end. `set-value ID NUMBER` uses the advertised range. `cell ID ROW COLUMN` is zero-based.
+- A field can echo an edit before the application applies it. Check a dependent value or reopen the dialog and read the setting. Only after confirming the old state, try keyboard input with verified focus if authorized.
 - Verify with `wait ID --text TEXT`, `--value NUMBER` or `--state focused`. For unknown results use `read ID --offset 0 --limit 80`. For new controls use `wait --pid PID --appeared --role button --name Create`. A quiet tree alone does not confirm success.
