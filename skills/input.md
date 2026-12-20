@@ -10,7 +10,7 @@ Check `status` and `capabilities`. In one controlled process request keyboard, p
 
 ```jsonl
 {"cmd":"input-session","devices":"pointer"}
-{"cmd":"ui","active":true}
+{"cmd":"ui","active":true,"brief":true,"fields":["name","role"],"limit":8}
 {"cmd":"target","window":"@w1"}
 {"cmd":"client-map"}
 {"cmd":"move","dx":"50%","dy":"50%","space":"client"}
@@ -25,6 +25,15 @@ Replace @w1 and confirm the document before moving. Check `pointer` where availa
 - `click left --space client --x 100 --y 90` moves then clicks. `click left --count 2` uses the current pointer. Positive scroll goes down or right. Use `key ctrl+s` only for an authorized save. Pair presses and releases in one gesture.
 
 For keyboard shortcuts use the chord field, e.g. `{"cmd":"key","chord":"ctrl+f"}` with a keyboard grant.
+
+A modal window can have its own ID. Recheck the active window and bind the confirmed dialog before typing. After dismissal verify the original window and restore its binding.
+
+For a focused, non-sensitive field choose **one** alternative. Use type on supported virtual keyboards (up to 256 characters). For physical key events on a known layout group short runs in one gesture. Stop at any focus change. Verify the applied value independently.
+
+```jsonl
+{"cmd":"type","value":"abc","delay_ms":5}
+{"cmd":"gesture","sequence":[{"key":"a"},{"key":"b"},{"key":"c"}]}
+```
 
 ## Ordered operations
 
