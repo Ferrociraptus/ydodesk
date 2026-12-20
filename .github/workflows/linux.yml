@@ -95,3 +95,43 @@ jobs:
             target/packages/*.deb
             target/packages/*.rpm
             target/packages/SHA256SUMS
+
+  release:
+    name: Publish verified packages for 0.1.0
+    if: github.event_name == 'push' && github.ref == 'refs/tags/0.1.0'
+    needs: packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Download this run's packages and publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh run download "$GITHUB_RUN_ID" --name "ydodesk-linux-x86_64-$GITHUB_SHA"
+          sha256sum --check SHA256SUMS
+          deb="ydodesk_${GITHUB_REF_NAME}-1_amd64.deb"
+          rpm="ydodesk-${GITHUB_REF_NAME}-1.x86_64.rpm"
+          test "$(dpkg-deb -f "$deb" Version)" = "$GITHUB_REF_NAME-1"
+          test -s "$rpm"
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "ydodesk $GITHUB_REF_NAME" \
+            --notes-file - "$deb" "$rpm" SHA256SUMS <<'NOTES'
+          **Give your agent a way to read and operate Linux desktop apps without a screenshot for every step.**
+
+          - Inspect accessible controls, edit text and verify values through AT-SPI.
+          - Use the Rust CLI, ordered JSON Lines or the local MCP tool `desktop`.
+          - Reuse bounded JavaScript workflows with fresh arguments in one session.
+          - Check window identity before sending input and read back the result.
+
+          ### Install on x86-64 Linux
+
+          Download the unsigned DEB or RPM and compare its SHA-256 digest with `SHA256SUMS`. Run `sudo apt install ./ydodesk_0.1.0-1_amd64.deb` or `sudo dnf install ./ydodesk-0.1.0-1.x86_64.rpm`.
+
+          In your graphical session, run `ydodesk status`. Add the optional agent skill with `npx skills add Ferrociraptus/ydodesk --skill ydodesk`.
+
+          [Getting started](https://github.com/Ferrociraptus/ydodesk/tree/0.1.0#getting-started) · [English](https://github.com/Ferrociraptus/ydodesk/blob/0.1.0/docs/en/README.md) · [Русский](https://github.com/Ferrociraptus/ydodesk/blob/0.1.0/docs/ru/README.md)
+          NOTES

@@ -4,7 +4,7 @@
 
 | Task | Entry point | Invariant |
 |---|---|---|
-| Linux CI and packages | [GitHub Actions](.github/workflows/linux.yml), [Makefile](packaging/Makefile), [DEB](packaging/debian.control), [RPM](packaging/ydodesk.spec) | Both packages contain the same tested static executable. No capture registration, install hooks or automatic publication. |
+| Linux CI and packages | [GitHub Actions](.github/workflows/linux.yml), [Makefile](packaging/Makefile), [DEB](packaging/debian.control), [RPM](packaging/ydodesk.spec) | Both packages contain the same tested static executable. No capture registration or install hooks. Only the 0.1.0 tag can publish the verified packages. |
 | Window projections and diagnosis | [probes](src/probes.rs), [apps](src/apps.rs), [agent](src/agent.rs) | Session refs share the UI cache. Binding is a read. Launch with bind requires a new unique active app ID. Probe process, windows, AT-SPI and input independently. |
 | Direct KWin images | [capture](src/capture/kwin.rs), [optional desktop entry](bridges/kwin/ydodesk.desktop.in), [virtual test](tests/kcalc.rs) | Explicit provider only. CaptureArea uses signed logical output offsets and bounded raw frames. Never fall back after denial. |
 | CLI, JSON Lines, MCP schema | [src/main.rs](src/main.rs) — `Cli`, `Command`, `Request`, `run`, `Server::desktop` | One typed command vocabulary. Only CLI starts a transport |
@@ -43,7 +43,7 @@
 | Keyboard and pointer gestures | [src/input/plan.rs](src/input/plan.rs) — `Plan::build`, `validate` | Compute required device bits and check balanced input before acquiring devices |
 | Native screen capture | [src/capture.rs](src/capture.rs), [tests](tests/desktop/capture.rs) | `save`, `image`, `grab` select a single output and copy a frame or logical region via wlr-screencopy and wl_shm |
 | Optional visual search | [src/vision.rs](src/vision.rs) — `Templates`, `PreparedTemplate`, `scan`, [exhaustive comparison](src/vision/matching_tests.rs), [tests](tests/desktop/vision.rs) | Read a specified image or explicitly request `input::screenshot`. Bound decoding and matching, verify mapping and uniqueness before input. See [automation](docs/en/AUTOMATION.md) |
-| Help and agent prompt | [SKILL.md](SKILL.md), `Cli` | Embedded at build time. Keep CLI flags and MCP JSON aligned |
+| Help and agent prompt | [embedded prompt](prompts/SKILL.md), [installable skill](skills/ydodesk/SKILL.md), `Cli` | Embedded at build time. Keep CLI flags and MCP JSON aligned |
 | Real input and capture | [tests/sessions/portals.py](tests/sessions/portals.py), [lab instructions](docs/en/PORTAL_TESTS.md) | Private bus, standalone headless Sway with swaylock, mixed fractional scales and native capture, KDE and GNOME portal backends and KCalc, independent AT-SPI checks for mouse and keyboard. Only use test configurations in a disposable container |
 | Integration fixtures | [tests/desktop.rs](tests/desktop.rs), [tests/common](tests/common), [tests/desktop](tests/desktop) | A private D-Bus daemon without service activation, fake AT-SPI and portal objects, temporary Wayland socket |
 | Real Qt verification | [tests/kcalc.rs](tests/kcalc.rs) | Opt-in private KWin and KCalc. Drop inherited session variables. Assert each intermediate display value via ydodesk |
