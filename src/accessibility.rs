@@ -332,6 +332,7 @@ pub(crate) async fn find_once(
         exact,
         bounds,
         compact,
+        all,
         ..
     } = cmd
     else {
@@ -344,8 +345,8 @@ pub(crate) async fn find_once(
     if *bounds && pinned.is_some() {
         crate::input::check_unlocked().await?;
     }
-    let limit = limit.unwrap_or(12);
-    if limit == 0 || limit > if tree { 128 } else { 50 } {
+    let limit = limit.unwrap_or(if *all { BUDGET } else { 12 });
+    if !(1..=BUDGET).contains(&limit) {
         return Err("invalid_limit");
     }
     let bus = access.connection();

@@ -307,7 +307,8 @@ async fn compact_session_and_script() {
     let (conn, log) = fixture(&bus).await;
     let pid = std::process::id();
     let p = pid.to_string();
-    let ui = serde_json::json!({"cmd":"ui","pid":pid,"all":true,"bounds":true});
+    let ui = serde_json::json!({"cmd":"ui","pid":pid,"all":true,"bounds":true,"limit":200});
+    assert!(bus.run(&["ui", "--pid", &p, "--limit", "200"])["items"].is_array());
     let mut diff = ui.clone();
     diff["diff"] = serde_json::json!(true);
     let rows = bus.pipe(
@@ -616,6 +617,11 @@ async fn search_and_act_across_processes() {
     );
     let all = bus.run(&["find", &pid]);
     assert_eq!(all["items"].as_array().unwrap().len(), 6, "{all}");
+    assert_eq!(bus.run(&["find", &pid, "--all"]), all);
+    assert_eq!(
+        bus.run(&["find", &pid, "--all", "--limit", "1"])["truncated"],
+        true
+    );
     assert_eq!(all["skipped"], 1);
     assert_eq!(bus.run(&["find", &pid, "--limit", "1"])["truncated"], true);
     assert_eq!(

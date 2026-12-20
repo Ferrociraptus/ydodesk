@@ -28,6 +28,7 @@ pub struct Ui {
     active: bool,
     #[arg(long)]
     within: Option<String>,
+    /// Maximum rows (default 64, maximum 512).
     #[arg(long)]
     limit: Option<usize>,
     #[arg(long)]
@@ -209,6 +210,7 @@ impl Desktop {
             name: None,
             role: None,
             state: (!q.all).then(|| "showing".into()),
+            all: false,
             within: q.within,
             exact: false,
             compact: false,

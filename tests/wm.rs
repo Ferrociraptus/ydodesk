@@ -117,6 +117,14 @@ async fn shell_extension_is_optional_and_validates_replies() {
     );
     assert_eq!(actions.last().unwrap()["bound"], false, "{actions:?}");
     assert_eq!(bus.run(&["target", "--pid", "88"])["error"], "target_lost");
+    assert_eq!(bus.run(&["app", "wait", "--pid", "77"])["id"], id);
+    for (ms, expected) in [("30000", "id"), ("60001", "error")] {
+        let r = bus.run(&["app", "wait", "--pid", "77", "--timeout-ms", ms]);
+        assert_eq!(
+            r[expected],
+            if ms == "30000" { id } else { "invalid_timeout" }
+        );
+    }
     assert_eq!(
         bus.run(&["move", "101", "0", "--space", &format!("window:{id}")])["error"],
         "outside_target"

@@ -169,7 +169,11 @@ enum Command {
         /// Wait for a match to appear, from 1 to 4000 ms.
         #[arg(long)]
         timeout_ms: Option<u64>,
-        /// Maximum results (default 12, maximum 50).
+        /// Return up to 512 matches unless --limit is given.
+        #[arg(long)]
+        #[serde(default)]
+        all: bool,
+        /// Maximum results (default 12, maximum 512).
         #[arg(long)]
         limit: Option<usize>,
     },
@@ -376,7 +380,9 @@ impl Desktop {
         );
         let budget = if physical {
             90
-        } else if matches!(cmd, Wait { .. } | App(_)) {
+        } else if matches!(cmd, App(_)) {
+            62
+        } else if matches!(cmd, Wait { .. }) {
             12
         } else {
             6

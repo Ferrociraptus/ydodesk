@@ -141,6 +141,7 @@ impl Desktop {
                             q.role.clone()
                         },
                         state: q.dialog.then(|| "showing".into()),
+                        all: false,
                         within: None,
                         exact: q.name.is_some(),
                         compact: q.idle.is_none(),

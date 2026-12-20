@@ -21,6 +21,7 @@ pub struct App {
     pub query: Option<String>,
     #[arg(long)]
     pid: Option<u32>,
+    /// Window wait in milliseconds (1–60000, default 3000).
     #[arg(long)]
     timeout_ms: Option<u64>,
 }
@@ -88,16 +89,18 @@ pub async fn execute(q: App) -> Result<Value> {
     }
     if matches!(q.operation, Wait | Focus) {
         let ms = q.timeout_ms.unwrap_or(3000);
-        if !(1..=10000).contains(&ms) || q.pid.is_some() == q.query.is_some() {
+        if !(1..=60000).contains(&ms) {
+            return Err("invalid_timeout");
+        }
+        let query = q.query.as_ref().filter(|s| !s.trim().is_empty());
+        if q.pid == Some(0) || q.pid.is_some() == query.is_some() {
             return Err("invalid_target");
         }
         let id = tokio::time::timeout(Duration::from_millis(ms), async {
             loop {
                 let mut matches = wm::inventory().await?.into_iter().filter(|w| {
                     q.pid.is_some_and(|p| w["pid"] == p)
-                        || q.query
-                            .as_ref()
-                            .is_some_and(|s| w["id"] == *s || w["app_id"] == *s)
+                        || query.is_some_and(|s| w["id"] == *s || w["app_id"] == *s)
                 });
                 if let Some(row) = matches.next() {
                     if matches.next().is_some() {
