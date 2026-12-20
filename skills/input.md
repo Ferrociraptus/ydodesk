@@ -28,6 +28,8 @@ For keyboard shortcuts use the chord field, e.g. `{"cmd":"key","chord":"ctrl+f"}
 
 ## Ordered operations
 
+Use transaction with the same steps plus explicit expect checks for postconditions. A mismatch stops the sequence. step is one-based. executed counts returned actions including a rounded write. No rollback. Bindings work in ids and checks[].id. See --skill=recipes.
+
 Use script for 1–32 non-nested commands under --control. Bind a complete unique find result with as. Substitute $name only in id, within, window, changed, closed or window_active. An if guard skips empty items or matched=false. It does not establish uniqueness. Only executed and the last result are returned. No rollback.
 
 ```jsonl

@@ -25,6 +25,10 @@ use std::process::Stdio;
 fn session_commands() {
     let bus = Bus::new();
     for topic in [
+        "quick",
+        "planning",
+        "performance",
+        "recipes",
         "no-screen",
         "js",
         "input",
@@ -56,7 +60,7 @@ fn session_commands() {
                     }
                     continue;
                 }
-                if cmd["cmd"] == "script" {
+                if cmd["cmd"] == "script" || cmd["cmd"] == "transaction" {
                     steps.append(cmd["steps"].as_array_mut().unwrap());
                 } else {
                     steps.push(cmd);

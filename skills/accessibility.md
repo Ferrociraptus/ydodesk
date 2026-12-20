@@ -13,7 +13,7 @@ In one batch or MCP session, start with the first line. Substitute observed refe
 {"cmd":"ui","active":true,"bounds":true,"limit":200,"diff":true}
 ```
 
-Rows are [ref,parent,role,name,details?]. Read only a relevant readable field. Narrow with within or pid. Only active scope supplies a window reference. Repeat the last snapshot's options exactly for diff. Refresh after structural changes. Check partial, skipped and truncated.
+Rows are [ref,parent,role,name,details?]. Read only a relevant readable field. Narrow with within or pid. Only active scope supplies a window reference. Use snapshot-diff to repeat the last ui query. interactive_only keeps control roles and focusable, editable or selectable states. Use expect to check up to 16 conditions in one pass. Refresh after structural changes. Check partial, skipped and truncated.
 
 For separate commands, get the PID from `apps` and a full ID from `find PID --role button --name Save --exact`. Use `--within ID` to narrow. Both ui and find accept limits up to 512. `ui --all` includes hidden nodes. `find PID --all` raises the result limit to the traversal budget. Neither guarantees completeness.
 

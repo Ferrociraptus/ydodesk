@@ -1,0 +1,9 @@
+# Reduce calls and tokens
+
+Keep one batch or MCP connection. Reuse @ references and input-session. A PTY can echo your request before its reply. Do not send it again.
+
+- Keep UI results to 8–16 rows. Select fields. Use brief near palettes. Ask for bounds only when locating a control. Use --compact on batch to pack homogeneous items into columns and array rows when smaller.
+- Follow the same UI scope with snapshot-diff. On an empty diff check whether the requested fields include the state of interest. For text and numbers read the actual element.
+- Use one values call per channel group. Use expect with multiple checks instead of separate polls. Group same-color paths with strokes.
+- In transaction use as and $names to avoid copying IDs. Only the final result comes back. Failures report step and executed. Earlier effects remain. JS can branch on metadata and return scalars.
+- Measure help requests, CLI starts, batch lines and expanded steps separately. Count model-visible text separately from raw terminal bytes. Avoid tracing private data.

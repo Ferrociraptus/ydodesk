@@ -6,6 +6,8 @@ Honor the requested method. Never substitute an imported image or generated docu
 
 After input consent pin the active window. Run `client-map` after layout changes. Check window and size. Pass local AT-SPI window_rect points directly with `--space client`. Each command refreshes scale and offset. Applying either again moves the stroke. The client includes toolbars. A zero canvas origin alone gives no reliable canvas bounds.
 
+For a Qt painting app try the Specific Color Selector if present. Select its page tab, then scope ui to the panel. Match channels by labels and ranges. Read RGB and size first and restore them after drawing. Use values with three IDs and numeric set, confirm matched and HEX. Group paths by color. For a new document use the dialog's explicit advertised action (e.g. Press) if ambiguous. To save, use a unique new path in a verified file-name field. Verify the document title and modified state. Never overwrite another document.
+
 Use ui --brief near palettes and read one cell instead of listing hundreds. After changing a color confirm the selected swatch or reopen and read the value. Setting an editable HEX field can leave the brush unchanged. Bind each modal window separately and rebind the document after dismissal. In JSON use dx:248 for pixels or dx:"50%" for percentages. A quoted "248" is invalid.
 
 Start with 12–20 segments for short arcs and 24–32 for circles. Each motion checks focus. duration_ms excludes these checks. Keep target protection enabled.
