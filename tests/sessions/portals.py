@@ -245,6 +245,19 @@ def calculate(mode):
     return app
 
 
+def element_capture(pid):
+    tree = request("ui", pid=pid, limit=512, bounds=True)
+    (button,) = [row for row in tree["items"] if row[2:4] == ["button", "Two"]]
+    rect = button[4]["window_rect"]
+    shot = request("screenshot", element=button[0], allow_full_screen=wm == "kde")
+    assert shot["region"] == rect, (rect, shot)
+    assert Path(shot["path"]).stat().st_mode & 0o777 == 0o600
+    with Image.open(shot["path"]) as tile:
+        assert tile.size == tuple(rect[2:])
+        assert any(lo != hi for lo, hi in tile.convert("RGB").getextrema())
+        print("ELEMENT", wm, tile.size, flush=True)
+
+
 def capture():
     before = time.time()
     if wm == "sway":
@@ -438,6 +451,8 @@ def test():
     first.wait(3)
     second = calculate("keyboard")
     capture()
+    if wm in ("kde", "sway"):
+        element_capture(second.pid)
     if wm == "sway":
         second.terminate()
         second.wait(3)

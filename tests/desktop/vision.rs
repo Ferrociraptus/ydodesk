@@ -12,7 +12,7 @@ use zbus::{
     zvariant::{OwnedObjectPath, OwnedValue, Value},
 };
 
-struct Capture(String);
+pub(super) struct Capture(pub(super) String);
 
 #[zbus::interface(name = "org.freedesktop.portal.Screenshot")]
 impl Capture {

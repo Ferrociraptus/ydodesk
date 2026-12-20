@@ -40,12 +40,20 @@ impl Widget {
     }
     fn get_state(&self) -> StateSet {
         match self.0 {
+            Role::Panel => StateSet::new(State::Enabled | State::Showing | State::Visible),
             Role::Entry => StateSet::new(State::Enabled | State::Focused | State::Editable),
             Role::Window | Role::Dialog => StateSet::new(State::Enabled | State::Active),
             Role::Label => StateSet::empty(),
             Role::Button => StateSet::new(State::Sensitive),
             _ => StateSet::new(State::Enabled),
         }
+    }
+    #[zbus(property)]
+    fn parent(&self, #[zbus(connection)] conn: &Connection) -> ObjectRefOwned {
+        ObjectRef::new_owned(
+            conn.unique_name().unwrap().to_owned().into_inner(),
+            ObjectPath::try_from("/window").unwrap(),
+        )
     }
     fn get_children(&self, #[zbus(connection)] conn: &Connection) -> Vec<ObjectRefOwned> {
         self.2
@@ -61,7 +69,7 @@ impl Widget {
     fn get_interfaces(&self) -> Vec<&str> {
         match self.0 {
             Role::Button => vec!["org.a11y.atspi.Action"],
-            Role::Window => vec!["org.a11y.atspi.Component"],
+            Role::Window | Role::Panel => vec!["org.a11y.atspi.Component"],
             Role::Table => vec!["org.a11y.atspi.Table"],
             Role::Entry => vec![
                 "org.a11y.atspi.Component",
@@ -214,6 +222,40 @@ async fn client_coordinates() {
 }
 
 struct Focus(Recorder);
+
+struct Tile;
+#[zbus::interface(name = "org.a11y.atspi.Component")]
+impl Tile {
+    fn get_extents(&self, _coordinates: u32) -> (i32, i32, i32, i32) {
+        (1, 5, 1, 2)
+    }
+}
+
+struct ActiveFrame;
+#[zbus::interface(name = "org.ydodesk.Windows")]
+impl ActiveFrame {
+    fn request(&self, _data: &str) -> String {
+        serde_json::json!({"items":[{"id":"7","pid":std::process::id(),"active":true,"actions":[],"client_geometry":{"x":-100,"y":20,"width":100,"height":30}}]}).to_string()
+    }
+}
+
+pub(super) async fn capture_fixture(bus: &Bus) -> Connection {
+    let (conn, log) = fixture(bus).await;
+    conn.request_name("org.gnome.Shell").await.unwrap();
+    let server = conn.object_server();
+    server
+        .at("/org/ydodesk/Windows", ActiveFrame)
+        .await
+        .unwrap();
+    server.at("/window", Focus(log)).await.unwrap();
+    server.remove::<Widget, _>("/button").await.unwrap();
+    server
+        .at("/button", Widget(Role::Panel, "Tile", vec![]))
+        .await
+        .unwrap();
+    server.at("/button", Tile).await.unwrap();
+    conn
+}
 
 #[zbus::interface(name = "org.a11y.atspi.Component")]
 impl Focus {

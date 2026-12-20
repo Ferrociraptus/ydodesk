@@ -78,10 +78,23 @@ impl Dispatch<Frame, ()> for Fixture {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn native_screenshots() {
     let bus = Bus::new();
-    let conn = bus.connect().await;
-    crate::screen(&conn, false).await;
+    let conn = crate::accessibility::capture_fixture(&bus).await;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("socket");
+    let source = dir.path().join("full.png");
+    let mut image = image::RgbImage::new(1920, 1080);
+    image.put_pixel(1, 5, image::Rgb([7, 9, 11]));
+    image.save(&source).unwrap();
+    conn.request_name("org.freedesktop.portal.Desktop")
+        .await
+        .unwrap();
+    conn.object_server()
+        .at(
+            "/org/freedesktop/portal/desktop",
+            crate::vision::Capture(format!("file://{}", source.display())),
+        )
+        .await
+        .unwrap();
     let listener = UnixListener::bind(&path).unwrap();
     listener.set_nonblocking(true).unwrap();
     let mut display = Display::<Fixture>::new().unwrap();
@@ -93,9 +106,25 @@ async fn native_screenshots() {
             .env("WAYLAND_DISPLAY", &path)
             .env("YDODESK_CAPTURE", backend)
             .args(args)
+            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
+        if args.first() == Some(&"batch") {
+            let mut input = child.stdin.take().unwrap();
+            writeln!(
+                input,
+                "{{\"cmd\":\"ui\",\"pid\":{},\"all\":true}}",
+                std::process::id()
+            )
+            .unwrap();
+            writeln!(
+                input,
+                "{{\"cmd\":\"screenshot\",\"element\":\"@3\",\"allow_full_screen\":{}}}",
+                backend == "portal"
+            )
+            .unwrap();
+        }
         let mut fixture = Fixture::default();
         let start = Instant::now();
         while child.try_wait().unwrap().is_none() {
@@ -111,7 +140,14 @@ async fn native_screenshots() {
             std::thread::sleep(Duration::from_millis(1));
         }
         let out = child.wait_with_output().unwrap();
-        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()
+        serde_json::from_str::<serde_json::Value>(
+            std::str::from_utf8(&out.stdout)
+                .unwrap()
+                .lines()
+                .last()
+                .unwrap(),
+        )
+        .unwrap()
     };
     let full = &["screenshot"];
     assert_eq!(run("bad", full)["error"], "invalid_capture_backend");
@@ -136,6 +172,22 @@ async fn native_screenshots() {
     assert_eq!(monitor["logical_position"], serde_json::json!([-100, 20]));
     assert_eq!(monitor["logical_size"], serde_json::json!([1920, 1080]));
     assert_eq!(inventory["wayland_capture"]["screencopy"], 3);
+    assert_eq!(
+        run("portal", &["screenshot", "--element", "ID"])["error"],
+        "full_screen_consent_required"
+    );
+    for backend in ["wayland", "portal"] {
+        let tile = run(backend, &["batch", "--control"]);
+        assert_eq!(tile["region"], serde_json::json!([1, 5, 1, 2]), "{tile}");
+        let img = image::open(tile["path"].as_str().unwrap())
+            .unwrap()
+            .to_rgb8();
+        assert_eq!(img.dimensions(), (1, 2));
+        if backend == "portal" {
+            assert_eq!(tile["source_path"], source.to_str().unwrap());
+            assert_eq!(img.get_pixel(0, 0).0, [7, 9, 11]);
+        }
+    }
     let shot = run("wayland", full);
     let file = shot["path"].as_str().unwrap();
     let img = image::open(file).unwrap().to_rgb8();
