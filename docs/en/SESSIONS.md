@@ -35,6 +35,23 @@ Start `ydodesk batch --interactive --compact`. Add `--control` for authorized wr
 - `expect` checks 1–16 conditions concurrently. Each specifies one ID and one text, numeric value or state. All must match in one polling round within 1–4000 ms.
 - `transaction` validates 1–32 ordered steps. Use `"as":"q"` and reference `"$q"` in later IDs, including checks. Nested transactions, scripts and JS are unsupported. Success returns the last result and `executed`. Errors or negative `matched` or `accepted` stop execution. The failing step starts at 1. Completed calls include returned mismatches. There is no rollback. Check the effect in the application before retrying, especially after unverified input.
 
+## Checked edits, focus and timing
+
+Start `ydodesk batch --interactive --control --compact --stats` for authorized changes. These are independent examples. Replace references after observing the actual controls and active windows.
+
+```jsonl
+{"cmd":"fill","id":"@3","value":"example","checks":[{"id":"@4","state":"enabled"}]}
+{"cmd":"target","window":"@w1","recover":true}
+{"cmd":"target","transition":"dialog","window":"@w2"}
+{"cmd":"target","transition":"parent"}
+```
+
+- `fill ID VALUE` replaces up to 4096 characters and verifies exact readback. Add `--checks` with 1–15 independent AT-SPI checks and `--timeout-ms` in 1–4000 (default 1500). Inspect applied state after `fill_unverified`. An echo does not prove a setting was committed.
+- `target --window ID --recover` allows the next write after focus loss only when the same active ID and PID return within a 350 ms check. No operation is replayed. Confirm earlier effects. For a known same-process dialog with its own ID, push it with `target --transition dialog --window ID` after opening. Return with `target --transition parent` once the original window is active. Up to eight levels. Confirm the relationship yourself. Embedded dialogs keep the current binding.
+- With `--compact`, a script error identifies the failing step and completed count where available. Interactive batch can continue after selector, validation and condition errors. Check `continuing` on every error. Unknown write outcomes stop the batch. Never resend a whole sequence after partial progress.
+- `--operation-ms 3000` lowers each dispatch deadline (1–90000 ms), including individual script steps. Existing shorter limits still apply. Physical gestures check the deadline at input guards to allow release. A blocked provider or a single long wait may run longer. Lock acquisition, transport queues and script setup are outside this budget.
+- `--stats` emits JSON to stderr for each batch line, regular direct command or MCP desktop request. It reports cumulative calls, budgeted operations, errors and estimated tokens (total bytes divided by three, rounded up), plus this request's elapsed milliseconds and byte counts. CLI input counts argument bytes, batch counts lines without terminators. MCP counts only structured output and reports null input size. Help, skill output and special startup modes are excluded. Use a tokenizer for exact comparisons.
+
 ## Keep one session
 
 In batch send each JSON object on a separate line. MCP uses the same objects as the `command` argument of `desktop`. Use `serve --control` only for authorized changes. Plain batch exits on error. Keep one process for device grants, references, targets and snapshots. Independent CLI invocations need full IDs.
@@ -124,7 +141,7 @@ Run `python3 tests/sessions/portals.py kde target/release/ydodesk --approve-test
 {"cmd":"input-session","devices":"close"}
 ```
 
-Obtain consent before binding the active window. Substitute the current window reference from `ui --active`. `target --pid` also pins the current window ID. Input checks focus before sending and during gestures. `target_lost` stops dispatch and attempts to release held inputs. A focus check cannot prevent every race or ensure a hit inside a document. Confirm the pointer location independently. End a binding before intentionally switching to another window. Always release the device grant.
+Obtain consent before binding the active window. Substitute the current window reference from `ui --active`. `target --pid` also pins the current window ID. Input checks focus before sending and during gestures. `target_lost` stops dispatch and attempts to release held inputs. A focus check cannot prevent every race or ensure a hit inside a document. Confirm the pointer location independently. End a binding before switching to an unrelated window. Always release the device grant.
 
 ```sh
 ydodesk move 100 200 --space desktop

@@ -19,5 +19,6 @@ For separate commands, get the PID from `apps` and a full ID from `find PID --ro
 
 - Invoke one uniquely identified control with `act ID ACTION`. Omit ACTION only for a single advertised action. For modal actions add `--expect-dialog`. Confirm focus returns with `wait --window-active WINDOW_ID` after dismissal.
 - `focus ID` requests keyboard focus. `text ID VALUE` replaces the entire field. `caret ID OFFSET` and `select-text ID START END` use character offsets with an exclusive end. `set-value ID NUMBER` uses the advertised range. `cell ID ROW COLUMN` is zero-based.
+- Use {"cmd":"fill","id":"@3","value":"example","checks":[{"id":"@4","state":"enabled"}]} to replace text and check readback plus an independent effect. Substitute real IDs and choose a meaningful condition. On fill_unverified inspect before further changes. Never replay automatically.
 - A field can echo an edit before the application applies it. Check a dependent value or reopen the dialog and read the setting. Only after confirming the old state, try keyboard input with verified focus if authorized.
 - Verify with `wait ID --text TEXT`, `--value NUMBER` or `--state focused`. For unknown results use `read ID --offset 0 --limit 80`. For new controls use `wait --pid PID --appeared --role button --name Create`. A quiet tree alone does not confirm success.

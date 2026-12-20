@@ -12,7 +12,7 @@ Find the current input and verify its text and state in one round.
 Fill a verified field. Require a complete unique match. No rollback.
 
 ```jsonl
-{"cmd":"transaction","steps":[{"cmd":"find","pid":123,"name":"Search","exact":true,"role":"entry","as":"q"},{"cmd":"text","id":"$q","value":"example"},{"cmd":"expect","checks":[{"id":"$q","text":"example"}]}]}
+{"cmd":"transaction","steps":[{"cmd":"find","pid":123,"name":"Search","exact":true,"role":"entry","as":"q"},{"cmd":"fill","id":"$q","value":"example"}]}
 ```
 
 Inspect dialog switches, then check projected states after an action.

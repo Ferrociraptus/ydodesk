@@ -12,6 +12,8 @@ Plain batch exits on error. With --interactive continue only on continuing=true.
 | invalid_coordinate | JSON pixel values are integers without quotes. Percentages are strings like "50%". |
 | kwin_eis_unavailable | Check the selected session and KWin EIS support. Stop on denial. |
 | focus_timeout | Verify the original window and document before continuing. |
+| fill_unverified | Check applied state independently. Never automatically repeat this edit. |
+| condition_timeout | Inspect prior steps and confirm the target. An expired check can follow successful writes. |
 | rebind_required | After focus loss, confirm the destination, issue target with the observed window ID, then check for partial effects. |
 | stream_required | After explicit authorization open a stream in this controlled batch or MCP session. |
 | invalid_limit | ui and find take 1–512. Narrow by subtree if truncated. |

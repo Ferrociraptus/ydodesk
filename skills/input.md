@@ -26,7 +26,9 @@ Replace @w1 and confirm the document before moving. Check `pointer` where availa
 
 For keyboard shortcuts use the chord field, e.g. `{"cmd":"key","chord":"ctrl+f"}` with a keyboard grant.
 
-A modal window can have its own ID. Recheck the active window and bind the confirmed dialog before typing. After dismissal verify the original window and restore its binding.
+For automatic recovery bind with {"cmd":"target","window":"@w1","recover":true}. A lost gesture is never replayed. Check earlier effects first. On the next write the exact window ID and PID must be active again within 350 ms.
+
+For a confirmed active same-process dialog with a separate ID use {"cmd":"target","transition":"dialog","window":"@w2"}. After dismissal check the original document and use {"cmd":"target","transition":"parent"}. Replace both references with observed IDs. Shared PID alone does not establish a relationship. For an embedded dialog keep the existing binding.
 
 For a focused, non-sensitive field choose **one** alternative. Use type on supported virtual keyboards (up to 256 characters). For physical key events on a known layout group short runs in one gesture. Stop at any focus change. Verify the applied value independently.
 

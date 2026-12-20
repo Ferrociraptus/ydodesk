@@ -17,6 +17,8 @@ ydodesk batch --interactive --control --compact
 
 Use `snapshot-diff` after a UI query, `expect` for several observations and `transaction` for a checked sequence. A failed step stops execution. Earlier effects remain. See [session commands](docs/en/SESSIONS.md) and [the Russian edition](docs/ru/SESSIONS.md).
 
+Use `fill` to replace text and check related state. Bind a confirmed window with `target --window ID --recover` to resume only when its ID and PID match. Explicit `target --transition dialog` and `parent` support nested same-process dialogs. Use `--operation-ms` to lower dispatch deadlines and `--stats` to measure timings, calls and approximate token totals on stderr. See [limits and examples](docs/en/SESSIONS.md#checked-edits-focus-and-timing).
+
 ### Query the interface from JavaScript
 
 Run `ydodesk --skill=js` for the synchronous API. For example, `ydodesk js --pid 1234 'desktop.getByRole("entry",{name:"Search"}).read().text'` reads a unique field through AT-SPI. Substitute the actual PID and accessible name. The isolated Rust/Boa worker returns the last expression and a call count. Review scripts before granting `--write`. In batch and MCP, changes require both `--control` and `"write":true`. See [limits and element screenshots](docs/en/SESSIONS.md).
