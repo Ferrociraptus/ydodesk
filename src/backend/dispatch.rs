@@ -212,8 +212,9 @@ impl DesktopBackend {
                     Key { chord } => Ok(Reply::Input(
                         self.keyboard(slot?, Keyboard::Key { chord }).await?,
                     )),
-                    Type { value } => Ok(Reply::Input(
-                        self.keyboard(slot?, Keyboard::Type { value }).await?,
+                    Type { value, delay_ms } => Ok(Reply::Input(
+                        self.keyboard(slot?, Keyboard::Type { value, delay_ms })
+                            .await?,
                     )),
                     Move(m) => Ok(Reply::Input(
                         self.pointer(slot?, PointerAction::Move(m)).await?,

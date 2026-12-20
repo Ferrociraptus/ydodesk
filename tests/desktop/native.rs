@@ -208,7 +208,7 @@ async fn direct_input_is_opt_in_and_uses_logical_coordinates() {
 {"cmd":"key","chord":"alt+super+q"}
 {"cmd":"scroll","steps":-2,"horizontal":true}
 {"cmd":"gesture","sequence":[{"wait":1},{"key":"shift+b"}]}
-{"cmd":"type","value":"Ж!"}
+{"cmd":"type","value":"Ж!","delay_ms":2}
 {"cmd":"input-session","devices":"close"}"#,
     ));
     assert!(
@@ -232,6 +232,14 @@ async fn direct_input_is_opt_in_and_uses_logical_coordinates() {
     );
     assert_eq!(events.iter().filter(|s| *s == "button272").count(), 2);
     assert!(events.contains(&"wheel-2".into()));
+    let text = "abcdefghijklmnopqrstuvwxyz0123456789Ж!a";
+    let (result, events) = pump(run("wayland", &["type", text, "--delay-ms", "1"], ""));
+    assert!(result.contains("\"sent\":true"), "{result}");
+    assert_eq!(events.iter().filter(|s| *s == "map").count(), 3);
+    assert_eq!(
+        events.iter().filter(|s| *s == "key0").count(),
+        text.chars().count()
+    );
     let (reply, events) = pump(run(
         "wayland",
         batch,

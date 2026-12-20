@@ -730,6 +730,7 @@ mod x11;
 pub(crate) use plan::{InputRequest, KeyboardCommand, PointerCommand, Step};
 pub use plan::{Motion, Sequence, parse_sequence};
 
+#[derive(Clone, Copy)]
 enum Event {
     Move(i32, i32, u64),
     Scroll(u32, i32),
@@ -747,14 +748,15 @@ pub(crate) async fn cursor() -> Result<(i32, i32)> {
 
 fn keysym(name: &str) -> Result<i32> {
     Ok(match name {
-        "ctrl" | "control" | "ctrl_l" | "control_l" => 0xffe3,
-        "ctrl_r" | "control_r" => 0xffe4,
+        "ctrl" | "lctrl" | "l_ctrl" | "control" | "ctrl_l" | "control_l" => 0xffe3,
+        "rctrl" | "r_ctrl" | "ctrl_r" | "control_r" => 0xffe4,
         "shift" | "shift_l" => 0xffe1,
         "shift_r" => 0xffe2,
         "caps_lock" | "capslock" => 0xffe5,
         "alt" | "alt_l" => 0xffe9,
         "alt_r" => 0xffea,
-        "super" | "super_l" | "win" | "win_l" | "winleft" => 0xffeb,
+        "meta" | "command" | "windows" | "logo" | "super" | "super_l" | "win" | "win_l"
+        | "winleft" => 0xffeb,
         "super_r" | "win_r" | "winright" => 0xffec,
         "enter" | "return" => 0xff0d,
         "tab" => 0xff09,

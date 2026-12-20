@@ -347,7 +347,7 @@ def native_probe():
         time.sleep(0.1)
         request("scroll", steps=2)
         request("key", chord="ctrl+a")
-        request("type", value="Ж!")
+        request("type", value="abcdefghijklmnopqrstuvwxyz0123456789Ж!", delay_ms=2)
         time.sleep(0.3)
         client.terminate()
         client.wait(3)

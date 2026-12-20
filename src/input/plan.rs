@@ -2,8 +2,13 @@ use super::{Event, keysym};
 use crate::Result;
 
 pub enum KeyboardCommand {
-    Key { chord: String },
-    Type { value: String },
+    Key {
+        chord: String,
+    },
+    Type {
+        value: String,
+        delay_ms: Option<u64>,
+    },
 }
 pub enum PointerCommand {
     Click {
@@ -83,6 +88,7 @@ fn button(name: &str) -> Result<i32> {
 pub(super) struct Plan {
     pub device: u32,
     pub events: Vec<Event>,
+    pub literal: bool,
     pub target: Option<(i32, i32)>,
 }
 
@@ -152,11 +158,19 @@ impl Plan {
     pub fn build(cmd: InputRequest) -> Result<Self> {
         let mut p = Self::default();
         match cmd {
-            InputRequest::Keyboard(KeyboardCommand::Type { value }) => {
+            InputRequest::Keyboard(KeyboardCommand::Type { value, delay_ms }) => {
                 if value.is_empty() || value.chars().count() > 256 {
                     return Err("invalid_text");
                 }
-                for c in value.chars() {
+                let delay = delay_ms.unwrap_or_default();
+                if delay > 5000 {
+                    return Err("invalid_duration");
+                }
+                p.literal = true;
+                for (i, c) in value.chars().enumerate() {
+                    if i > 0 && delay > 0 {
+                        p.events.push(Event::Pause(delay));
+                    }
                     let code = match c {
                         '\n' | '\r' => 0xff0d,
                         '\t' => 0xff09,

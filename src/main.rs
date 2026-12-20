@@ -252,7 +252,13 @@ enum Command {
     /// Send a shortcut via the selected input backend (portal, kwin, wayland, x11), e.g. ctrl+shift+s.
     Key { chord: String },
     /// Send up to 256 Unicode characters as keysyms to the focused surface.
-    Type { value: String },
+    Type {
+        value: String,
+        /// Delay between characters, at most 5000 ms in total.
+        #[arg(long)]
+        #[serde(default)]
+        delay_ms: Option<u64>,
+    },
     /// Run one balanced JSON array of key, button, motion and wait steps.
     Gesture {
         #[arg(value_parser = input::parse_sequence)]

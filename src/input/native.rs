@@ -213,7 +213,7 @@ impl Devices {
             };
             if devices.keyboard.is_some() {
                 // Connect new clients to a valid map even before the first key.
-                devices.keymap(&[Event::Edge(KEY, 0xff1b, true)])?;
+                devices.keymap(&[Event::Edge(KEY, 0xff1b, true)], false)?;
             }
             devices.conn.roundtrip().map_err(|_| "wayland_failed")?;
             Ok(devices)
@@ -224,7 +224,7 @@ impl Devices {
 
     // Only numeric keysyms enter the map. The virtual keyboard owns its XKB
     // state, so send explicit modifier masks as well as key transitions.
-    fn keymap(&self, events: &[Event]) -> Result<BTreeMap<i32, u32>> {
+    fn keymap(&self, events: &[Event], literal: bool) -> Result<BTreeMap<i32, u32>> {
         let mut codes = BTreeMap::new();
         let mut names = String::new();
         let mut symbols = String::new();
@@ -232,7 +232,21 @@ impl Devices {
             if let Event::Edge(KEY, sym, true) = *event
                 && !codes.contains_key(&sym)
             {
-                let code = codes.len() as u32 + 1;
+                // Like wtype, reuse printable physical positions for literal text.
+                // Some clients handle Escape and function key positions specially.
+                let code = if literal {
+                    let Some(key) = (2..=11)
+                        .chain(16..=25)
+                        .chain(30..=38)
+                        .chain(44..=50)
+                        .nth(codes.len())
+                    else {
+                        break;
+                    };
+                    key
+                } else {
+                    codes.len() as u32 + 1
+                };
                 codes.insert(sym, code);
                 names.push_str(&format!("<K{code}> = {}; ", code + 8));
                 let shift = if (97..=122).contains(&sym) {
@@ -290,14 +304,24 @@ impl Devices {
         } else {
             None
         };
-        let codes = self.keymap(&plan.events)?;
+        let mut codes = self.keymap(&plan.events, plan.literal)?;
         let mut mods = BTreeMap::new();
         let mut held = Held(self, Vec::new());
         let time = || self.start.elapsed().as_millis() as u32;
         let flush = || self.conn.flush().map_err(|_| "outcome_unknown");
         let pointer = || self.pointer.as_ref().unwrap();
         let mut recheck = false;
-        for (i, event) in plan.events.into_iter().enumerate() {
+        for (i, event) in plan.events.iter().copied().enumerate() {
+            if plan.literal
+                && let Event::Edge(KEY, sym, true) = event
+                && !codes.contains_key(&sym)
+            {
+                // Only Type plans contain independent pairs. Never remap a held chord.
+                if !held.1.is_empty() {
+                    return Err("unbalanced_input");
+                }
+                codes = self.keymap(&plan.events[i..], true)?;
+            }
             crate::agent::guard().await?;
             if recheck || i % 32 == 0 {
                 check_unlocked().await.map_err(|_| "outcome_unknown")?;
@@ -382,6 +406,9 @@ impl Devices {
                 }
             }
             flush()?;
+            if plan.literal && matches!(event, Event::Edge(..)) {
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
         }
         let c = self.conn.clone();
         tokio::task::spawn_blocking(move || c.roundtrip())
