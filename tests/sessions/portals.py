@@ -14,7 +14,7 @@ import time
 from PIL import Image
 
 desktops = {"kde": "KDE", "gnome": "GNOME", "sway": "sway"}
-benchmark = sys.argv.pop() if sys.argv[-1] in ("--before", "--after") else None
+benchmark = sys.argv.pop() if sys.argv[-1] in ("--before", "--after", "--client") else None
 if benchmark:
     from drawing import draw
 if (

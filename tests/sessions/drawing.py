@@ -4,6 +4,7 @@ import base64
 import io
 import json
 import math
+import os
 import time
 import zipfile
 from PIL import Image
@@ -11,6 +12,7 @@ from PIL import Image
 
 def draw(version, request, start, wait, yd, home, wm):
     old = version == "--before"
+    auto = version == "--client"
     transcript = []
 
     def call(cmd, **kwargs):
@@ -30,7 +32,8 @@ def draw(version, request, start, wait, yd, home, wm):
             assert call("script", steps=steps)["executed"] == len(steps)
 
     # Startup, readiness checks and independent verification belong to the harness.
-    app = start("krita", "--nosplash")
+    env = dict(os.environ, QT_SCALE_FACTOR="1.25") if auto else None
+    app = start("krita", "--nosplash", env=env)
     pid = app.pid
 
     def main():
@@ -41,7 +44,8 @@ def draw(version, request, start, wait, yd, home, wm):
     time.sleep(2)
     assert call("input-session", devices="both")["granted"] == 3
     wid = window["id"]
-    group([{"cmd": "window", "id": wid, "action": action} for action in ("focus", "fullscreen")])
+    actions = ("focus", "maximize") if auto else ("focus", "fullscreen")
+    group([{"cmd": "window", "id": wid, "action": action} for action in actions])
     time.sleep(0.6)
     call("key", chord="ctrl+n")
     time.sleep(0.9)
@@ -56,8 +60,22 @@ def draw(version, request, start, wait, yd, home, wm):
         key("tab"),
         {"cmd": "gesture", "sequence": [{"wait": 400}, {"key": "2"}]},
     ]
+    if auto:
+        wait(lambda: yd("window-search", "--active", "--id", wid)["items"], 15)
     group(setup if old else [{"cmd": "target", "window": wid}, *setup])
     time.sleep(0.6)
+    if auto:
+        call("window", id=wid, action="unfullscreen")
+        time.sleep(0.6)
+        call("key", chord="2")
+        time.sleep(0.4)
+        mapping = call("client-map")
+        print("CLIENT", mapping, flush=True)
+        assert mapping["window"] == wid and mapping["offset"] != [0, 0]
+        assert all(abs(s - 1.25) < 0.01 for s in mapping["scale"]), mapping
+        client = yd("window-search", "--id", wid)["items"][0]["client_geometry"]
+        assert mapping["offset"] == [client["x"], client["y"]]
+        geom = dict(x=0, y=0, width=mapping["size"][0], height=mapping["size"][1])
     cx, cy = [round(geom[a] + geom[b] / 2) for a, b in [("x", "width"), ("y", "height")]]
     scale = min(geom["width"], geom["height"]) / 1200
     strokes = []
@@ -86,6 +104,7 @@ def draw(version, request, start, wait, yd, home, wm):
                 dict(
                     cmd="mouse",
                     kind="arc",
+                    **({"space": "client"} if auto else {}),
                     center=f"{x},{y}",
                     radius=f"{rx},{ry}",
                     button="left",
