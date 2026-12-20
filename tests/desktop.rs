@@ -206,6 +206,42 @@ fn cli_offline_and_skill() {
 }
 
 #[test]
+fn field_suggestions() {
+    let rows = Bus::new().pipe(
+        &["batch", "--interactive", "--control"],
+        r#"{"cmd":"key","key":"private"}
+{"cmd":"type","text":"private"}
+{"cmd":"schema","command":"private"}
+{"cmd":"ui","limti":10}
+{"cmd":"script","steps":[{"cmd":"key","key":"private"}]}
+{"cmd":"ui","private":"private"}
+{"cmd":"key","private":1,"other":2}
+{"cmd":"key","chord":"a","key":"private"}
+{"cmd":"window-geometry","id":"@w1","z":3}
+{"cmd":"key","abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnop":"private"}
+{"cmd":"schema","operation":"key"}"#,
+    );
+    let (last, errors) = rows.split_last().unwrap();
+    assert_eq!(last["cmd"], "key");
+    assert_eq!(errors.len(), 10);
+    for (i, row) in errors.iter().enumerate() {
+        assert_eq!(row["reason"], "unknown_field", "{row}");
+        assert!(!row.to_string().contains("private"));
+        let expected = ["chord", "value", "operation", "limit", "chord"];
+        assert_eq!(row["suggestion"], json!(expected.get(i)), "{row}");
+    }
+    assert_eq!(rows[4]["step"], 1);
+    assert_eq!(rows[4]["line"], 5);
+    let direct = Bus::new().run(&[
+        "transaction",
+        r#"[{"cmd":"status"},{"cmd":"key","key":"private"}]"#,
+    ]);
+    assert_eq!(direct["suggestion"], "chord", "{direct}");
+    assert_eq!(direct["step"], 2);
+    assert_eq!(direct["executed"], 0);
+}
+
+#[test]
 fn session_metrics_and_recoverable_steps() {
     let mut child = binary()
         .args([
@@ -359,6 +395,15 @@ fn check_mcp(target: Option<(&Bus, &str)>) {
     assert_eq!(list["result"]["tools"][0]["name"], "desktop");
     assert!(list["result"]["tools"][0]["inputSchema"]["properties"]["command"].is_object());
     assert!(list["result"]["tools"][0]["inputSchema"]["properties"]["compact"].is_object());
+    writeln!(
+        stdin,
+        "{}",
+        json!({"jsonrpc":"2.0","id":91,"method":"tools/call","params":{
+            "name":"desktop","arguments":{"command":{"cmd":"key","key":"private"}}}})
+    )
+    .unwrap();
+    let reply = next().to_string();
+    assert!(reply.contains("suggestion") && reply.contains("chord") && !reply.contains("private"));
     writeln!(stdin,"{}",json!({"jsonrpc":"2.0","id":90,"method":"tools/call","params":{"name":"desktop","arguments":{"command":{"cmd":"schema","operation":"values"}}}})).unwrap();
     assert_eq!(
         next()["result"]["structuredContent"]["required"],

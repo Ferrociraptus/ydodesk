@@ -733,6 +733,7 @@ pub fn parse_steps(raw: &str) -> Result<VecSteps> {
 pub struct Progress {
     pub step: usize,
     pub executed: usize,
+    pub diagnostic: Option<Value>,
 }
 
 fn substitute(value: &mut Value, vars: &HashMap<String, Value>) -> Result<()> {
@@ -798,7 +799,10 @@ impl DesktopBackend {
             {
                 return Err("invalid_script");
             }
-            match serde_json::from_value::<Command>(step.clone()).map_err(|_| "invalid_command")? {
+            match Command::deserialize(&step).map_err(|error| {
+                progress.diagnostic = Some(crate::diagnostic(error, 1, &step));
+                "invalid_command"
+            })? {
                 Command::Expect { checks, timeout_ms } => {
                     checks.validate(timeout_ms.unwrap_or(1500))?
                 }

@@ -464,6 +464,11 @@ impl DesktopBackend {
                 .script(steps, control, strict, &mut progress)
                 .await
                 .map_err(|error| {
+                    if let Some(mut diagnostic) = progress.diagnostic {
+                        diagnostic["step"] = json!(progress.step);
+                        diagnostic["executed"] = json!(progress.executed);
+                        return diagnostic;
+                    }
                     if (strict || compact || matches!(error, "outcome_unknown" | "fill_unverified"))
                         && progress.step > 0
                     {
@@ -577,6 +582,9 @@ fn diagnostic(error: serde_json::Error, line: usize, data: &Value) -> Value {
         out["reason"] = json!(if error.is_syntax() || error.is_eof() {
             "invalid_json"
         } else if message.starts_with("unknown field") {
+            if let Some(field) = schema::suggestion(data) {
+                out["suggestion"] = json!(field);
+            }
             "unknown_field"
         } else if message.starts_with("unknown variant") {
             "unknown_variant"
@@ -585,25 +593,6 @@ fn diagnostic(error: serde_json::Error, line: usize, data: &Value) -> Value {
         });
     }
     out
-}
-
-fn script_diagnostic(raw: &str, line: usize) -> Value {
-    let mut data = serde_json::from_str::<Value>(raw).unwrap_or_default();
-    if let Some(steps) = data["steps"].as_array_mut() {
-        for (i, step) in steps.iter_mut().take(32).enumerate() {
-            if let Some(map) = step.as_object_mut() {
-                map.remove("as");
-                map.remove("if");
-                map.remove("if_not");
-            }
-            if let Err(e) = Command::deserialize(&*step) {
-                let mut out = diagnostic(e, line, step);
-                out["step"] = json!(i + 1);
-                return out;
-            }
-        }
-    }
-    json!({"error":"invalid_command","line":line})
 }
 
 async fn run() -> Result<(), Value> {
@@ -687,9 +676,7 @@ async fn run() -> Result<(), Value> {
                         .execute_json(cmd, control, args.compact)
                         .await
                         .map_err(|mut e| {
-                            if e == "invalid_command" || e["error"] == "invalid_command" {
-                                script_diagnostic(&line, i + 1)
-                            } else if e.is_object() {
+                            if e.is_object() {
                                 e["line"] = json!(i + 1);
                                 e
                             } else {

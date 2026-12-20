@@ -57,6 +57,32 @@ pub fn describe(name: &str) -> Result<Value> {
     Ok(out)
 }
 
+// Suggest only schema names. Avoid choosing between multiple unrecognized
+// fields or equally plausible typos. Bound the cost of edit distance.
+pub fn suggestion(data: &Value) -> Option<&'static str> {
+    let op = operation(data["cmd"].as_str()?).ok()?;
+    let fields = op["properties"].as_object()?;
+    let input = data.as_object()?;
+    let mut unknown = input.keys().filter(|key| !fields.contains_key(*key));
+    let key = unknown.next()?;
+    if key.len() > 64 || key.is_empty() || unknown.next().is_some() {
+        return None;
+    }
+    let mut nearby = fields
+        .keys()
+        .filter(|field| !input.contains_key(*field) && strsim::osa_distance(field, key) == 1);
+    if let Some(field) = nearby.next() {
+        return nearby.next().is_none().then_some(field);
+    }
+    let mut missing = op["required"]
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_str)
+        .filter(|field| !input.contains_key(*field));
+    let field = missing.next()?;
+    missing.next().is_none().then_some(field)
+}
+
 // Inspect only schema-defined keys. Neither the untrusted field nor its value
 // may be copied into an error. Serde remains the validator.
 pub fn explain(data: &Value, out: &mut Value) {
