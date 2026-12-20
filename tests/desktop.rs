@@ -19,6 +19,7 @@ use std::process::Stdio;
 
 #[test]
 fn session_commands() {
+    let bus = Bus::new();
     for topic in [
         "input",
         "windows",
@@ -28,9 +29,29 @@ fn session_commands() {
         "graphics",
     ] {
         let out = binary().arg(format!("--skill={topic}")).output().unwrap();
-        assert!(out.status.success() && out.stdout.len() > 120);
+        assert!(out.status.success());
+        let guide = String::from_utf8(out.stdout).unwrap();
+        let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("skills")
+            .join(format!("{topic}.md"));
+        assert_eq!(guide, std::fs::read_to_string(source).unwrap());
+        for block in guide.split("```jsonl\n").skip(1) {
+            let (examples, _) = block.split_once("```").unwrap();
+            // The planner validates every step before resolving the first variable.
+            // Stop there so even valid input examples never reach a device.
+            let mut steps = vec![json!({"cmd":"read","id":"$missing"})];
+            for line in examples.lines() {
+                let mut cmd: Value = serde_json::from_str(line).unwrap();
+                if cmd["cmd"] == "script" {
+                    steps.append(cmd["steps"].as_array_mut().unwrap());
+                } else {
+                    steps.push(cmd);
+                }
+            }
+            let result = bus.run(&["script", &json!(steps).to_string()]);
+            assert_eq!(result["error"], "unknown_variable", "{topic}: {result}");
+        }
     }
-    let bus = Bus::new();
     for (steps, error) in [
         ("[]", "invalid_script"),
         (r#"[{"cmd":"script","steps":[]}]"#, "invalid_script"),
