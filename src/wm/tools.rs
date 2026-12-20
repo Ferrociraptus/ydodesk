@@ -1,4 +1,4 @@
-use super::{Provider, Request, Result, Value, json, lookup};
+use super::{DesktopBackendDispatcher, Request, Result, Value, json, lookup};
 use regex::RegexBuilder;
 use std::time::Duration;
 
@@ -81,7 +81,7 @@ fn coordinate(raw: &str, origin: i64, length: i64) -> Result<i64> {
     Ok(value)
 }
 
-impl Provider {
+impl DesktopBackendDispatcher {
     pub(super) async fn search(&self, query: Search) -> Result<Value> {
         let fields = ["title", "class", "class_name", "app_id", "role"];
         if query.field.iter().any(|f| !fields.contains(&f.as_str())) {

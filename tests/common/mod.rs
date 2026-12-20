@@ -10,6 +10,9 @@ pub fn binary() -> Command {
         "unix:path=/nonexistent/ydodesk-test",
     )
     .env_remove("WAYLAND_SOCKET")
+    .env_remove("DISPLAY")
+    .env_remove("XAUTHORITY")
+    .env_remove("XDG_SESSION_TYPE")
     .env_remove("SWAYSOCK")
     .env_remove("YDODESK_WM")
     .env_remove("YDODESK_LOCKER")

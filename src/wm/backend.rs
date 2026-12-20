@@ -22,13 +22,13 @@ pub(super) trait DesktopBackend: Send + Sync {
     }
 }
 
-pub(super) struct Kwin(pub Connection, pub String);
-pub(super) struct Gnome(pub Connection, pub String);
-pub(super) struct Sway(pub PathBuf);
-pub(super) struct Wayland;
+pub(super) struct KWinDesktopBackend(pub Connection, pub String);
+pub(super) struct GnomeShellDesktopBackend(pub Connection, pub String);
+pub(super) struct SwayDesktopBackend(pub PathBuf);
+pub(super) struct WaylandDesktopBackend;
 
 #[async_trait]
-impl DesktopBackend for Kwin {
+impl DesktopBackend for KWinDesktopBackend {
     fn name(&self) -> &'static str {
         "kwin"
     }
@@ -47,7 +47,7 @@ impl DesktopBackend for Kwin {
 }
 
 #[async_trait]
-impl DesktopBackend for Gnome {
+impl DesktopBackend for GnomeShellDesktopBackend {
     fn name(&self) -> &'static str {
         "gnome"
     }
@@ -67,7 +67,7 @@ fn socket_stamp(path: &std::path::Path) -> String {
 }
 
 #[async_trait]
-impl DesktopBackend for Sway {
+impl DesktopBackend for SwayDesktopBackend {
     fn name(&self) -> &'static str {
         "sway"
     }
@@ -83,7 +83,7 @@ impl DesktopBackend for Sway {
 }
 
 #[async_trait]
-impl DesktopBackend for Wayland {
+impl DesktopBackend for WaylandDesktopBackend {
     fn name(&self) -> &'static str {
         "wayland"
     }

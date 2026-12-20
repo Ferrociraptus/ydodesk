@@ -13,6 +13,7 @@ mod services;
 mod vision;
 mod watch;
 mod wm;
+mod x11;
 
 use std::io::{self, BufRead};
 use std::sync::Arc;

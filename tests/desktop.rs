@@ -13,6 +13,8 @@ mod services;
 mod stream;
 #[path = "desktop/vision.rs"]
 mod vision;
+#[path = "desktop/x11.rs"]
+mod x11;
 
 use common::{Bus, binary, screen};
 use serde_json::{Value, json};

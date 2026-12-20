@@ -3,6 +3,7 @@ mod bridge;
 mod protocol;
 mod sway;
 mod tools;
+mod x11;
 pub use tools::{Geometry, Properties, Search};
 
 use crate::{Command, Result};
@@ -66,9 +67,12 @@ impl Request {
 }
 
 mod backend;
-use backend::{DesktopBackend, Gnome, Kwin, Sway, Wayland};
+use backend::{
+    DesktopBackend, GnomeShellDesktopBackend, KWinDesktopBackend, SwayDesktopBackend,
+    WaylandDesktopBackend,
+};
 
-struct Provider(Box<dyn DesktopBackend>);
+struct DesktopBackendDispatcher(Box<dyn DesktopBackend>);
 
 pub(crate) async fn shell_lock(bus: &Connection, owner: &str) -> Option<bool> {
     let reply = bridge::gnome(
@@ -96,20 +100,23 @@ fn fingerprint(value: impl Hash) -> String {
     format!("{:016x}", hash.finish())
 }
 
-impl Provider {
+impl DesktopBackendDispatcher {
     async fn detect() -> Result<Self> {
         let choice = std::env::var("YDODESK_WM").unwrap_or_else(|_| "auto".into());
         if !matches!(
             choice.as_str(),
-            "auto" | "kwin" | "gnome" | "sway" | "wayland"
+            "auto" | "kwin" | "gnome" | "sway" | "wayland" | "x11"
         ) {
             return Err("invalid_backend");
         }
         let enabled = |backend: &str| choice == "auto" || choice == backend;
+        if enabled("x11") && (choice == "x11" || crate::x11::local()) {
+            return Ok(Self(Box::new(x11::X11WindowManagerBackend::open().await?)));
+        }
         if enabled("sway")
             && let Some(path) = std::env::var_os("SWAYSOCK").filter(|p| !p.is_empty())
         {
-            return Ok(Self(Box::new(Sway(path.into()))));
+            return Ok(Self(Box::new(SwayDesktopBackend(path.into()))));
         }
         if (enabled("kwin") || enabled("gnome"))
             && let Ok(bus) = Connection::session().await
@@ -120,15 +127,18 @@ impl Provider {
                     && let Ok(owner) = dbus.get_name_owner(name.try_into().unwrap()).await
                 {
                     return Ok(if kind == "kwin" {
-                        Self(Box::new(Kwin(bus.clone(), owner.to_string())))
+                        Self(Box::new(KWinDesktopBackend(bus.clone(), owner.to_string())))
                     } else {
-                        Self(Box::new(Gnome(bus.clone(), owner.to_string())))
+                        Self(Box::new(GnomeShellDesktopBackend(
+                            bus.clone(),
+                            owner.to_string(),
+                        )))
                     });
                 }
             }
         }
         if enabled("wayland") {
-            Ok(Self(Box::new(Wayland)))
+            Ok(Self(Box::new(WaylandDesktopBackend)))
         } else {
             Err("backend_unavailable")
         }
@@ -252,7 +262,7 @@ fn lookup<'a>(list: &'a Value, id: &str) -> Result<Option<&'a Value>> {
 }
 
 pub(crate) async fn wait_window(id: &str, closed: bool) -> Result<()> {
-    let provider = Provider::detect().await?;
+    let provider = DesktopBackendDispatcher::detect().await?;
     let prefix = provider.prefix();
     let raw = id.strip_prefix(&prefix).ok_or("stale_id")?;
     if provider.0.event_wait() {
@@ -272,7 +282,10 @@ pub(crate) async fn wait_window(id: &str, closed: bool) -> Result<()> {
 }
 
 pub(crate) async fn inventory() -> Result<Vec<Value>> {
-    let mut list = Provider::detect().await?.inventory(false).await?;
+    let mut list = DesktopBackendDispatcher::detect()
+        .await?
+        .inventory(false)
+        .await?;
     if list["truncated"] == true {
         return Err("incomplete_inventory");
     }
@@ -280,7 +293,7 @@ pub(crate) async fn inventory() -> Result<Vec<Value>> {
 }
 
 pub async fn execute(cmd: Command) -> Result<Value> {
-    let provider = Provider::detect().await?;
+    let provider = DesktopBackendDispatcher::detect().await?;
     let number = match cmd {
         Command::Toplevels { titles } => {
             let mut list = provider.inventory(titles).await?;

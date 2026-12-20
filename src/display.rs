@@ -139,6 +139,9 @@ impl Dispatch<logical::ZxdgOutputV1, usize> for Display {
 }
 
 pub fn outputs() -> Result<Value> {
+    if crate::x11::local() {
+        return Ok(crate::x11::X11DisplayConnection::open()?.outputs());
+    }
     let conn = Connection::connect_to_env().map_err(|_| "wayland_unavailable")?;
     let mut queue = conn.new_event_queue();
     conn.display().get_registry(&queue.handle(), ());

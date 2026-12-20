@@ -217,7 +217,7 @@ pub async fn status() -> Value {
             .await
             .ok()
     };
-    let (lock, access, devices, remote, screenshot) = tokio::join!(
+    let (lock, access, devices, remote, screenshot, screencast) = tokio::join!(
         locked(&bus),
         async {
             Proxy::new(&bus, "org.a11y.Bus", "/org/a11y/bus", "org.a11y.Status")
@@ -237,9 +237,11 @@ pub async fn status() -> Value {
         },
         version(REMOTE),
         version("org.freedesktop.portal.Screenshot"),
+        version("org.freedesktop.portal.ScreenCast"),
     );
     json!({"session_bus":true, "locked":lock, "atspi_enabled":access,
-        "portal_versions":{"remote_desktop":remote,"screenshot":screenshot},
+        "portal_versions":{"remote_desktop":remote,"screenshot":screenshot,"screencast":screencast},
+        "local_x11":crate::x11::local(),
         "portal_device_mask":devices, "wayland_display":std::env::var_os("WAYLAND_DISPLAY").is_some()})
 }
 
@@ -252,6 +254,7 @@ pub struct Session {
 }
 
 enum Transport {
+    X11(Box<x11::X11InputDevices>),
     Portal(Portal),
     Wayland(native::Devices),
 }
@@ -296,6 +299,9 @@ pub async fn configure(slot: &mut Option<Session>, devices: Devices) -> Result<V
     }
     if matches!(session.transport, Transport::Wayland(_)) {
         answer["backend"] = json!("wayland");
+    }
+    if matches!(session.transport, Transport::X11(_)) {
+        answer["backend"] = json!("x11");
     }
     *slot = Some(session);
     Ok(answer)
@@ -391,6 +397,18 @@ pub async fn screenshot() -> Result<String> {
 impl Session {
     async fn start(device: u32, remember: bool) -> Result<Self> {
         match std::env::var("YDODESK_INPUT").as_deref() {
+            Ok("x11") if !remember => {
+                let devices = tokio::task::spawn_blocking(x11::X11InputDevices::open)
+                    .await
+                    .map_err(|_| crate::x11::BAD)??;
+                return Ok(Self {
+                    saved: false,
+                    restoring: false,
+                    device,
+                    granted: device,
+                    transport: Transport::X11(Box::new(devices)),
+                });
+            }
             Ok("wayland") => {
                 if remember {
                     return Err("unsupported_portal");
@@ -553,6 +571,7 @@ impl Portal {
 
 mod native;
 mod plan;
+mod x11;
 pub use plan::{Motion, Sequence, parse_sequence};
 
 enum Event {
@@ -637,6 +656,11 @@ pub async fn send(slot: &mut Option<Session>, cmd: Command) -> Result<Value> {
     };
     check_unlocked().await?;
     let portal = match &session.transport {
+        Transport::X11(devices) => {
+            let reply = devices.send(plan).await?;
+            *slot = Some(session);
+            return Ok(reply);
+        }
         Transport::Wayland(devices) => {
             let reply = devices.send(plan).await?;
             *slot = Some(session);

@@ -27,7 +27,7 @@ use wayland_protocols_wlr::screencopy::v1::client::{
 
 pub fn native() -> Result<bool> {
     match std::env::var("YDODESK_CAPTURE").as_deref() {
-        Ok("wayland") => Ok(true),
+        Ok("wayland" | "x11") => Ok(true),
         Ok("portal") | Err(std::env::VarError::NotPresent) => Ok(false),
         _ => Err("invalid_capture_backend"),
     }
@@ -66,7 +66,12 @@ pub(crate) async fn persist(pixels: RgbImage) -> Result<Value> {
     input::check_unlocked().await?;
     let path = file.path().to_str().ok_or("save_failed")?.to_owned();
     file.keep().map_err(|_| "save_failed")?;
-    Ok(json!({"backend":"wayland","path":path,"width":width,"height":height}))
+    let backend = if std::env::var("YDODESK_CAPTURE").as_deref() == Ok("x11") {
+        "x11"
+    } else {
+        "wayland"
+    };
+    Ok(json!({"backend":backend,"path":path,"width":width,"height":height}))
 }
 
 struct Monitor {
@@ -217,6 +222,19 @@ async fn wait(
 
 pub async fn image(output: Option<&str>, region: Option<&str>) -> Result<RgbImage> {
     input::check_unlocked().await?;
+    if std::env::var("YDODESK_CAPTURE").as_deref() == Ok("x11") {
+        if output.is_some_and(|s| s != "root") {
+            return Err("unknown_output");
+        }
+        let region = region.map(str::to_owned);
+        let frame = tokio::task::spawn_blocking(move || {
+            crate::x11::X11DisplayConnection::open()?.capture(region.as_deref())
+        })
+        .await
+        .map_err(|_| crate::x11::BAD)??;
+        input::check_unlocked().await?;
+        return Ok(frame);
+    }
     let rgb = tokio::time::timeout(Duration::from_secs(8), grab(output, region))
         .await
         .map_err(|_| "capture_timeout")??;
