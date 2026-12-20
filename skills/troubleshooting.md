@@ -7,7 +7,12 @@ Plain batch exits on error. With --interactive continue only on continuing=true.
 | wayland_display=false | Start from the intended desktop. Discovery needs one owned wayland-N socket and a local bus in a private runtime directory. Never guess a display. |
 | invalid_segments / invalid_duration | For mouse use 2–60 segments and 0–4800 ms. |
 | permission_busy / secret_service_unavailable | Check for another grant operation or a missing secret-tool and unlocked Secret Service. |
-| invalid_command | Batch line and script validation step count from 1. Check missing_field or reason. Use `ydodesk COMMAND --help` for arguments and MCP schema for JSON keys. |
+| invalid_command | Check missing_field or field and expected. Batch line and script step count from 1. Inspect `ydodesk schema COMMAND` before guessing. |
+| app_not_found | Run diagnose PID once. A visible process can lack an AT-SPI root. Check binding before any further input. |
+| geometry_mismatch | Compare actual and requested. Check frame constraints and rounding. Do not retry automatically. |
+| title_requires_titles | Only when needed, explicitly add titles=true to window-search with fields ["title"]. |
+| invalid_text | Use AT-SPI fill for Unicode on an editable control. First check existing text and verify effects independently. |
+| portal_timeout | No usable stream opened. Ask whether permission is still intended before a new request. Stop on permission_denied. |
 | invalid_target / invalid_timeout | For app wait use one PID or one identifier. Timeout is 1–60000 ms. |
 | invalid_coordinate | JSON pixel values are integers without quotes. Percentages are strings like "50%". |
 | kwin_eis_unavailable | Check the selected session and KWin EIS support. Stop on denial. |

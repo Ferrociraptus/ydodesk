@@ -1,5 +1,18 @@
 # Identify the window
 
+Start with a compact list. Resolve ref once in the same process, reuse it as window or id. In a separate CLI invocation request id instead. With --compact use columns to decode rows.
+
+```jsonl
+{"cmd":"window-search","fields":["ref","pid","active","app_id"]}
+{"cmd":"window-search","id":"@w1","fields":["geometry","client_geometry"]}
+{"cmd":"window-search","id":"@w1","fields":["title"],"titles":true}
+{"cmd":"binding"}
+```
+
+For frame changes use integer x,y,width,height or percentage strings. On geometry_mismatch compare requested and actual. Never replay a resize blindly. A bound window can be inactive. After a focus change wait for the intended target before input.
+
+With known exact compositor app_id and no existing instance, use `app launch DESKTOP_ID --bind APP_ID` in a controlled session. Verify returned PID and document. A launch_unverified or launch_ambiguous result means launch was submitted. Inspect state before recovery. Use `diagnose PID` to distinguish process visibility, window count, AT-SPI registration and input status. A missing accessibility root does not imply the app exited.
+
 Prefer `window-search --active --pid PID` or `window-search --id ID` to repeated inventories. For multiple AT-SPI operations within this process switch to `ydodesk --skill=js`. For cross-window checks capture an active ui step with as and use $name.window in target or wait.window_active. Recheck the intended document before changing it. Never bind an unexpected active window just because it has focus.
 
 requested=true means launch was submitted. Wait for a window, then wait for AT-SPI registration. If app_not_found follows activation, check the PID before considering a relaunch. Avoid repeated launch requests. For launchers that terminate children on exit, keep a separate batch open for launching. Replace DESKTOP_ID with an actual search result.
@@ -22,3 +35,4 @@ For authorized changes check `workspaces` and the window's actions. Use `window 
 ```
 
 Replace @w1 with the current session's ui window reference or a full compositor ID. For media use `players --actions` then `media PLAYER ACTION` with an advertised action.
+Verify via `wait-player PLAYER playing`, paused or stopped. A missing player may have no MPRIS interface.

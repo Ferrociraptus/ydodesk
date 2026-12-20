@@ -2,7 +2,12 @@
 
 Keep one batch or MCP connection. Reuse @ references and input-session. A PTY can echo your request before its reply. Do not send it again.
 
-- Avoid repeated window inventories. Filter window-search by active, pid or id. A window manager can see a window before its accessibility tree is ready.
+- Filter window-search by active, pid or id. Select fields ["ref","pid","active"] in a session. Use binding to check the target. On partial UI inspect partial_reasons and narrow the scope before increasing the budget.
+- Read up to 32 independent cells in one observe. Use zero-based indices and the table reference. Verify recalculated values after edits.
+
+```jsonl
+{"cmd":"observe","checks":[{"cell":{"id":"@1","row":0,"column":0}},{"cell":{"id":"@1","row":0,"column":1}}]}
+```
 - Use schema OP before guessing JSON. Start with ui --regions --token-budget 240. Expand a confirmed region with --within. Token budgets estimate three bytes per token.
 - Keep UI results to 8–16 rows. Select fields. Use brief for large tables. Ask for bounds only when locating a control. Use --compact on batch to pack homogeneous items into columns and array rows when smaller.
 - Follow the same UI scope with snapshot-diff. On an empty diff check whether the requested fields include the state of interest. For text and numbers read the actual element.

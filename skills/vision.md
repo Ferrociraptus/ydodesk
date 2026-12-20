@@ -1,5 +1,7 @@
 # Inspect only authorized pixels
 
+On KWin with explicit user approval, start ydodesk with `YDODESK_CAPTURE=kwin` to use ScreenShot2 directly. Use output-local logical coordinates and --output NAME when multiple monitors are present. Skip stream open for native capture. The default portal can prompt. On denial stop, never switch providers. A portal_timeout on stream open means no usable grant was obtained.
+
 Prefer pixel X Y --source FILE for one color. With permission to share one monitor, use a single controlled batch for the following commands. Stream pixels are frame coordinates. Compare the returned fingerprint for the same square using compare. No file is written unless you request stream save.
 
 ```jsonl

@@ -18,9 +18,14 @@ Replace 123 and labels with observed values. Load `ydodesk --skill=js` before au
 
 ## Choose a workflow
 
+For windows start with `window-search --active --fields id,pid,app_id`. In batch use `{"cmd":"window-search","fields":["ref","pid","active","app_id"]}` once, then `{"cmd":"binding"}` to check the bound window. Selecting title also requires titles=true. On app_not_found use `diagnose PID` before deciding what changed.
+
+For Unicode prefer AT-SPI fill on a verified editable field. KWin physical typing uses US key positions. On fill_unverified inspect readback and independent effects. If recovery_required, review the active window and PID before `recover --window ID --pid PID --reviewed`. Never replay an uncertain write.
+
 - One known operation → direct command. Use `ydodesk schema values` for JSON syntax.
 - Unknown layout → `ui --active --regions`, then narrow by within, roles and interfaces. Partial results cannot prove absence.
 - One PID, decisions or repeated work → `js`. Reacquire locators after UI changes. Use `observe` for independent readings.
+- Tables → one `observe` with cell checks. Dialog → `ui --active-dialog --brief` with an active window or PID. Playback → `wait-player PLAYER paused`.
 - Windows, physical input or multiple apps → `transaction` with named steps and checks. Use `script` for conditional steps. Never nest JS inside either.
 
 Keep one `ydodesk batch --interactive --compact` for @ references. Send one line and check the response. MCP uses `ydodesk serve` and tool desktop with {"command":{"cmd":"ui","active":true}}. For authorized changes add --control. JS edits also need write=true.
