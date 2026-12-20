@@ -65,6 +65,7 @@ pub(crate) enum DesktopResponse {
     Content(a::Content),
     Match(a::Match),
     Fill(a::FillReceipt),
+    Dialog(a::dialog::Receipt),
     Observations(crate::observe::Report),
     FileCheck(crate::file_check::Receipt),
     Values(a::ValuesReceipt),

@@ -1,4 +1,6 @@
 use super::{Bus, screen};
+#[path = "dialog.rs"]
+mod dialog;
 use atspi::{ObjectRef, ObjectRefOwned, Role, State, StateSet};
 use std::sync::{Arc, Mutex};
 use zbus::{Connection, zvariant::ObjectPath};
@@ -52,6 +54,7 @@ impl Widget {
             Role::Alert if self.1 == "Warning" => StateSet::new(State::Active),
             Role::Alert => StateSet::new(State::Active | State::Modal),
             Role::Label => StateSet::empty(),
+            Role::Button if self.1 == "Confirm" => StateSet::new(State::Sensitive | State::Showing),
             Role::Button => StateSet::new(State::Sensitive),
             _ => StateSet::new(State::Enabled),
         }
@@ -558,6 +561,15 @@ async fn rgb_channel_preflight_and_readback() {
         serde_json::json!({"hex":"#00FD01","matched":false})
     );
     assert_eq!(read()["hex"], "#00FD01");
+    let checked = |expect: &str, set: Option<&str>| {
+        let line = serde_json::json!({"cmd":"color", "red":red, "green":green,
+            "blue":blue,"expect":expect,"set":set});
+        bus.pipe(&["batch", "--control"], &line.to_string())[0].clone()
+    };
+    assert_eq!(checked("#00fd01", None)["matched"], true);
+    assert_eq!(checked("#123456", Some("#000000"))["matched"], false);
+    assert_eq!(read()["hex"], "#00FD01");
+    assert_eq!(checked("#00fd01", Some("#00FD01"))["matched"], true);
     let script = format!("desktop.color({{red:'{red}',green:'{green}',blue:'{blue}'}}).hex");
     assert_eq!(
         bus.run(&["js", "--pid", &pid, &script])["result"],
@@ -664,6 +676,20 @@ async fn editor_search_visits_content_before_menu_fields() {
     ]);
     assert_eq!(result["items"][0]["name"], "Message", "{result}");
     assert_eq!(result["items"][1]["name"], "Filter");
+    let named = bus.run(&[
+        "ui",
+        "--pid",
+        &pid,
+        "--all",
+        "--fields",
+        "name",
+        "--names",
+        "Missing,Filter",
+        "--limit",
+        "1",
+    ]);
+    assert_eq!(named["items"][0]["name"], "Filter");
+    assert_eq!(named["partial"], false);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

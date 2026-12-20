@@ -293,6 +293,8 @@ enum Command {
     },
     /// Read RGB or set #RRGGBB and verify three distinct 0..255 AT-SPI controls.
     Color(color::Color),
+    /// Activate a confirmed accept or cancel button in the active dialog and verify closure.
+    Dialog(accessibility::dialog::Dialog),
     /// Read up to 16 numeric controls or set comma-separated values and verify the whole group.
     Values {
         #[arg(required = true)]
@@ -769,6 +771,9 @@ fn recoverable(e: &Value, read: bool) -> bool {
             | "file_too_large"
             | "same_file"
             | "invalid_color"
+            | "dialog_not_found"
+            | "ambiguous_dialog"
+            | "unsupported_action"
             | "invalid_rgb_range"
             | "invalid_rgb_value"
             | "geometry_mismatch"

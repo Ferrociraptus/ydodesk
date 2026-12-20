@@ -13,6 +13,9 @@ pub(crate) struct Color {
     /// Omit for read-only access.
     #[arg(long, value_name = "#RRGGBB")]
     pub set: Option<String>,
+    /// Compare the current value first. On mismatch skip the write and return matched=false.
+    #[arg(long, value_name = "#RRGGBB")]
+    pub expect: Option<String>,
 }
 
 #[derive(serde::Serialize)]
@@ -37,6 +40,15 @@ impl Color {
     pub async fn apply(self, backend: &DesktopBackend) -> Result<ColorReceipt> {
         let ids = [self.red, self.green, self.blue];
         let targets = self.set.as_deref().map(channels).transpose()?;
+        if let Some(expected) = self.expect.as_deref().map(channels).transpose()? {
+            let current = backend
+                .channel_values(&ids, None, NumericDomain::Rgb8)
+                .await?;
+            let matched = current.values == expected;
+            if !matched || targets.is_none() {
+                return receipt(&current.values, Some(matched));
+            }
+        }
         let result = backend
             .channel_values(
                 &ids,
@@ -44,12 +56,16 @@ impl Color {
                 NumericDomain::Rgb8,
             )
             .await?;
-        let [red, green, blue] = result.values.as_slice() else {
-            return Err("invalid_count");
-        };
-        Ok(ColorReceipt {
-            hex: format!("#{:02X}{:02X}{:02X}", *red as u8, *green as u8, *blue as u8),
-            matched: result.matched,
-        })
+        receipt(&result.values, result.matched)
     }
+}
+
+fn receipt(values: &[f64], matched: Option<bool>) -> Result<ColorReceipt> {
+    let [red, green, blue] = values else {
+        return Err("invalid_count");
+    };
+    Ok(ColorReceipt {
+        hex: format!("#{:02X}{:02X}{:02X}", *red as u8, *green as u8, *blue as u8),
+        matched,
+    })
 }

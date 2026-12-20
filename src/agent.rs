@@ -35,6 +35,10 @@ pub struct Ui {
     #[arg(long, value_delimiter = ',')]
     #[serde(default)]
     pub roles: Vec<String>,
+    /// Match any of up to 32 exact accessible names before applying the row limit.
+    #[arg(long, value_delimiter = ',')]
+    #[serde(default)]
+    pub names: Vec<String>,
     /// Require every listed AT-SPI interface, e.g. Text,EditableText.
     #[arg(long, value_delimiter = ',')]
     #[serde(default)]
@@ -437,11 +441,21 @@ impl State {
     }
     pub async fn expand(&self, cmd: &mut Command) -> Result<()> {
         use Command::*;
-        if let Fill(request) = cmd {
-            request.validate()?;
+        let checked = match cmd {
+            Fill(request) => {
+                request.validate()?;
+                Some((&mut request.id, &mut request.checks))
+            }
+            Dialog(request) => {
+                request.validate()?;
+                Some((&mut request.id, &mut request.checks))
+            }
+            _ => None,
+        };
+        if let Some((id, checks)) = checked {
             let cache = self.cache.lock().await;
-            request.id = cache.resolve(&request.id)?;
-            if let Some(checks) = &mut request.checks {
+            *id = cache.resolve(id)?;
+            if let Some(checks) = checks {
                 for check in &mut checks.0 {
                     check.id = cache.resolve(&check.id)?;
                 }
@@ -531,6 +545,8 @@ impl DesktopBackend {
         crate::meter::query(q.diff);
         if q.token_budget.is_some_and(|n| !(32..=65536).contains(&n))
             || q.roles.len() > 32
+            || q.names.len() > 32
+            || q.names.iter().any(|name| name.len() > 512)
             || q.interfaces.len() > 32
         {
             return Err("invalid_limit");
@@ -580,7 +596,7 @@ impl DesktopBackend {
             q.active_dialog,
             q.interactive_only,
             q.fields,
-            q.roles,
+            (&q.roles, &q.names),
             q.interfaces,
             q.regions,
             q.token_budget
@@ -814,6 +830,7 @@ impl DesktopBackend {
                     checks.validate(timeout_ms.unwrap_or(1500))?
                 }
                 Command::Fill(request) => request.validate()?,
+                Command::Dialog(request) => request.validate()?,
                 Command::Observe(request) => request.validate()?,
                 Command::VerifyFile(request) => request.validate()?,
                 _ => {}

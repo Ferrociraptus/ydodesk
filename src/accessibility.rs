@@ -1,3 +1,5 @@
+#[path = "dialog.rs"]
+pub(crate) mod dialog;
 mod model;
 use crate::{DesktopBackend, Result, backend::AccessibilityBackend};
 use atspi::{
@@ -542,6 +544,7 @@ pub(crate) async fn walk(
                         || q.roles
                             .iter()
                             .any(|r| node.role.name().eq_ignore_ascii_case(r)))
+                        && (q.names.is_empty() || q.names.contains(&node.name))
                         && (!q.focused || node.states.contains(State::Focused))
                         && (!q.editable || node.states.contains(State::Editable))
                         && (!q.interactive_only

@@ -389,6 +389,7 @@ impl DesktopBackend {
                                 Ok(Reply::Inventory(self.inventory(Listing::Snapshot).await?))
                             }
                             Color(request) => Ok(Reply::Color(request.apply(self).await?)),
+                            Dialog(request) => Ok(Reply::Dialog(request.apply(self).await?)),
                             Values { ids, set } => {
                                 Ok(Reply::Values(self.values(&ids, set.as_deref()).await?))
                             }
