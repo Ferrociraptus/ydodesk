@@ -456,6 +456,13 @@ impl State {
             }
             return Ok(());
         }
+        if let Color(request) = cmd {
+            let cache = self.cache.lock().await;
+            for id in [&mut request.red, &mut request.green, &mut request.blue] {
+                *id = cache.resolve(id)?;
+            }
+            return Ok(());
+        }
         if let Values { ids, .. } = cmd {
             if !(1..=16).contains(&ids.len()) {
                 return Err("invalid_count");
@@ -808,6 +815,7 @@ impl DesktopBackend {
                 }
                 Command::Fill(request) => request.validate()?,
                 Command::Observe(request) => request.validate()?,
+                Command::VerifyFile(request) => request.validate()?,
                 _ => {}
             }
             plan.push((step, bind, condition, negate));
@@ -842,6 +850,9 @@ impl DesktopBackend {
                 "changed",
                 "closed",
                 "window_active",
+                "red",
+                "green",
+                "blue",
             ] {
                 if let Some(value) = step.get_mut(field) {
                     substitute(value, &vars)?;

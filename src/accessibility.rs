@@ -1174,15 +1174,22 @@ async fn alert_parent(
 
 #[derive(serde::Serialize)]
 pub struct ValuesReceipt {
-    values: Vec<f64>,
+    pub(crate) values: Vec<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    matched: Option<bool>,
+    pub(crate) matched: Option<bool>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum NumericDomain {
+    Any,
+    Rgb8,
 }
 
 async fn numbers(
     access: &AccessibilityConnection,
     ids: &[String],
     set: Option<&[f64]>,
+    domain: NumericDomain,
 ) -> Result<Vec<f64>> {
     use futures_util::TryStreamExt;
     stream::iter(0..ids.len())
@@ -1195,43 +1202,58 @@ async fn numbers(
                 .map_err(|_| "stale_id")?;
             let interfaces = proxy.proxies().await.map_err(|_| "stale_id")?;
             let value = interfaces.value().await.map_err(|_| "value_unavailable")?;
-            if let Some(targets) = set {
-                if node.states.contains(State::ReadOnly)
-                    || !node.states.intersects(State::Enabled | State::Sensitive)
-                {
-                    return Err("not_editable");
-                }
+            if set.is_some()
+                && (node.states.contains(State::ReadOnly)
+                    || !node.states.intersects(State::Enabled | State::Sensitive))
+            {
+                return Err("not_editable");
+            }
+            if set.is_some() || domain == NumericDomain::Rgb8 {
                 let (min, max) = tokio::try_join!(value.minimum_value(), value.maximum_value())
                     .map_err(|_| "value_unavailable")?;
-                if !targets[i].is_finite() || !(min..=max).contains(&targets[i]) {
+                if domain == NumericDomain::Rgb8 && (min != 0.0 || max != 255.0) {
+                    return Err("invalid_rgb_range");
+                }
+                if set.is_some_and(|v| !v[i].is_finite() || !(min..=max).contains(&v[i])) {
                     return Err("invalid_value");
                 }
             }
-            value
+            let current = value
                 .current_value()
                 .await
                 .ok()
                 .filter(|v| v.is_finite())
-                .ok_or("value_unavailable")
+                .ok_or("value_unavailable")?;
+            if domain == NumericDomain::Rgb8 && current != f64::from(current as u8) {
+                return Err("invalid_rgb_value");
+            }
+            Ok(current)
         })
         .buffered(FANOUT)
         .try_collect()
         .await
 }
 
-impl AccessibilityBackend for DesktopBackend {
-    async fn values(&self, ids: &[String], set: Option<&[f64]>) -> Result<ValuesReceipt> {
+impl DesktopBackend {
+    pub(crate) async fn channel_values(
+        &self,
+        ids: &[String],
+        set: Option<&[f64]>,
+        domain: NumericDomain,
+    ) -> Result<ValuesReceipt> {
         if set.is_some_and(|v| v.len() != ids.len()) {
             return Err("invalid_count");
         }
         let pid = parse_id(ids.first().ok_or("invalid_count")?)?.0;
-        for (i, id) in ids.iter().enumerate() {
-            if parse_id(id)?.0 != pid || ids[..i].contains(id) {
+        let mut paths = std::collections::HashSet::new();
+        for id in ids {
+            let (owner, path) = parse_id(id)?;
+            if owner != pid || !paths.insert(path) {
                 return Err("invalid_target");
             }
         }
         let access = self.access().await?;
-        let values = numbers(access, ids, set).await?;
+        let values = numbers(access, ids, set, domain).await?;
         let Some(targets) = set else {
             return Ok(ValuesReceipt {
                 values,
@@ -1247,7 +1269,7 @@ impl AccessibilityBackend for DesktopBackend {
             .await
             .map_err(|e| if i == 0 { e } else { "outcome_unknown" })?;
         }
-        let values = numbers(access, ids, None)
+        let values = numbers(access, ids, None, domain)
             .await
             .map_err(|_| "outcome_unknown")?;
         Ok(ValuesReceipt {
@@ -1255,6 +1277,13 @@ impl AccessibilityBackend for DesktopBackend {
             values,
         })
     }
+}
+
+impl AccessibilityBackend for DesktopBackend {
+    async fn values(&self, ids: &[String], set: Option<&[f64]>) -> Result<ValuesReceipt> {
+        self.channel_values(ids, set, NumericDomain::Any).await
+    }
+
     async fn inventory(&self, request: Listing) -> Result<Inventory> {
         list(self.access().await?, &request).await
     }

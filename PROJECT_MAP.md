@@ -15,6 +15,7 @@
 | Session workflow | [src/agent.rs](src/agent.rs), [src/watch.rs](src/watch.rs), [topics](skills) | `ui`, `script`, `guard`, `watch`. Session references, snapshot-diff, exclusive scripts and transactions. `accessibility::expect` checks a group in one polling round. `main::pack` compacts homogeneous rows at the output boundary |
 | Interactive write recovery | [src/recovery.rs](src/recovery.rs), [dispatch](src/backend/dispatch.rs), [paths](src/paths.rs) | Per-request path progress. The session write gate survives ordinary target rebinding and requires independent review. |
 | Grouped observations | [src/observe.rs](src/observe.rs), [AT-SPI](src/accessibility.rs) | Bounded ordered reads with one optional frame. UI regions and projections share the tree walker. |
+| Effect checks | [src/color.rs](src/color.rs), [src/file_check.rs](src/file_check.rs) | Ordered RGB channels via AT-SPI Value and independent saved-file checks outside JavaScript. |
 | Command discovery | [src/schema.rs](src/schema.rs), [main](src/main.rs) | Offline projection of the JSON command schema with deserialization tests for examples. |
 | Private EIS peer | [tests/desktop/eis.rs](tests/desktop/eis.rs) | Simulated KWin D-Bus service and independent cursor fixture. The virtual KCalc test uses real KWin. |
 | Verified edits and focus | [src/accessibility.rs](src/accessibility.rs), [src/agent.rs](src/agent.rs) | Fill verifies readback and optional checks. BoundWindow stores same-process parent IDs and the opt-in recovery policy. |

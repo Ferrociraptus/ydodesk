@@ -5,6 +5,8 @@ mod common;
 mod display;
 #[path = "desktop/eis.rs"]
 mod eis;
+#[path = "desktop/file_check.rs"]
+mod file_check;
 #[path = "desktop/input.rs"]
 mod input;
 #[path = "desktop/native.rs"]

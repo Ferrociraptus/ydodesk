@@ -2,9 +2,11 @@ mod accessibility;
 mod agent;
 mod apps;
 mod capture;
+mod color;
 mod display;
 mod element;
 mod environment;
+mod file_check;
 mod input;
 mod javascript;
 mod meter;
@@ -90,6 +92,8 @@ enum Command {
     SnapshotDiff {},
     /// Read ordered text, values, focus and optional pixels from one frame.
     Observe(observe::Observe),
+    /// Compare a saved regular file with expected text or a separate copy, or check its size.
+    VerifyFile(file_check::VerifyFile),
     /// Resume writes after reviewing the effect and confirming the active window and PID.
     Recover {
         #[arg(long)]
@@ -286,6 +290,8 @@ enum Command {
         #[arg(allow_negative_numbers = true)]
         value: f64,
     },
+    /// Read RGB or set #RRGGBB and verify three distinct 0..255 AT-SPI controls.
+    Color(color::Color),
     /// Read up to 16 numeric controls or set comma-separated values and verify the whole group.
     Values {
         #[arg(required = true)]
@@ -756,6 +762,14 @@ fn recoverable(e: &Value, read: bool) -> bool {
     matches!(
         code,
         "invalid_command"
+            | "element_not_showing"
+            | "invalid_file_check"
+            | "unsafe_file"
+            | "file_too_large"
+            | "same_file"
+            | "invalid_color"
+            | "invalid_rgb_range"
+            | "invalid_rgb_value"
             | "geometry_mismatch"
             | "portal_timeout"
             | "launch_ambiguous"

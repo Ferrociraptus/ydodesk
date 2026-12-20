@@ -486,6 +486,85 @@ impl TextField {
     }
 }
 
+struct RgbMeter(f64);
+
+#[zbus::interface(name = "org.a11y.atspi.Value")]
+impl RgbMeter {
+    #[zbus(property)]
+    fn current_value(&self) -> f64 {
+        self.0
+    }
+    #[zbus(property)]
+    fn set_current_value(&mut self, value: f64) {
+        // Simulate an application correcting a channel after a successful write.
+        self.0 = if value == 254.0 { 253.0 } else { value };
+    }
+    #[zbus(property)]
+    fn minimum_value(&self) -> f64 {
+        0.0
+    }
+    #[zbus(property)]
+    fn maximum_value(&self) -> f64 {
+        255.0
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rgb_channel_preflight_and_readback() {
+    let bus = Bus::new();
+    let (conn, _log) = fixture(&bus).await;
+    let server = conn.object_server();
+    for (path, name) in [("/button", "R"), ("/editor", "G"), ("/label", "B")] {
+        server.remove::<Widget, _>(path).await.unwrap();
+        server
+            .at(path, Widget(Role::Slider, name, vec![]))
+            .await
+            .unwrap();
+        server.at(path, RgbMeter(0.0)).await.unwrap();
+    }
+    server.at("/slider", Meter(1.0)).await.unwrap();
+    let pid = std::process::id().to_string();
+    let id = |name| {
+        bus.run(&["find", &pid, "--name", name, "--exact"])["items"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let (red, green, blue, other) = (id("R"), id("G"), id("B"), id("Volume"));
+    let request = |b: &str, set: &str| {
+        serde_json::json!({
+            "cmd":"color", "red":red, "green":green, "blue":b, "set":set
+        })
+        .to_string()
+    };
+    let write = |b, set| bus.pipe(&["batch", "--control"], &request(b, set))[0].clone();
+    assert_eq!(write(&red, "#010203")["error"], "invalid_target");
+    assert_eq!(write(&other, "#010203")["error"], "invalid_rgb_range");
+    for malformed in ["001122", "#+12345", "#fff", "#0066zz"] {
+        assert_eq!(write(&blue, malformed)["error"], "invalid_color");
+    }
+    let read = || bus.run(&["color", "--red", &red, "--green", &green, "--blue", &blue]);
+    assert_eq!(read(), serde_json::json!({"hex":"#000000"}));
+    assert_eq!(
+        bus.pipe(&["batch"], &request(&blue, "#ff1234"))[0]["error"],
+        "read_only"
+    );
+    assert_eq!(
+        write(&blue, "#ff1203"),
+        serde_json::json!({"hex":"#FF1203","matched":true})
+    );
+    assert_eq!(
+        write(&blue, "#00FE01"),
+        serde_json::json!({"hex":"#00FD01","matched":false})
+    );
+    assert_eq!(read()["hex"], "#00FD01");
+    let script = format!("desktop.color({{red:'{red}',green:'{green}',blue:'{blue}'}}).hex");
+    assert_eq!(
+        bus.run(&["js", "--pid", &pid, &script])["result"],
+        "#00FD01"
+    );
+}
+
 struct Meter(f64);
 
 #[zbus::interface(name = "org.a11y.atspi.Value")]

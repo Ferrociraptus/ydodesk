@@ -10,6 +10,7 @@ impl Command {
             self,
             Status {}
                 | Binding {}
+                | VerifyFile(_)
                 | Diagnose { .. }
                 | WaitPlayer { .. }
                 | Observe(crate::observe::Observe { screen: false, .. })
@@ -41,6 +42,7 @@ impl Command {
                 | Expect { .. }
                 | Wait { .. }
                 | Values { set: None, .. }
+                | Color(crate::color::Color { set: None, .. })
                 | Read { .. }
         )
     }
@@ -55,7 +57,7 @@ impl DesktopBackend {
         use Command::*;
         let write = !cmd.is_read();
         crate::recovery::reset();
-        if write && !control {
+        if (write || matches!(cmd, VerifyFile(_))) && !control {
             return Err("read_only");
         }
         let mut writer = if write {
@@ -173,6 +175,7 @@ impl DesktopBackend {
                 match cmd {
                     SnapshotDiff {} => self.ui(self.repeat_ui().await?).await.map(Reply::Ui),
                     Observe(q) => q.run(self).await.map(Reply::Observations),
+                    VerifyFile(q) => q.run().await.map(Reply::FileCheck),
                     Recover {
                         window,
                         pid,
@@ -366,6 +369,7 @@ impl DesktopBackend {
                                 cmd,
                                 Expect { .. }
                                     | Values { .. }
+                                    | Color(_)
                                     | Read { .. }
                                     | Inspect { .. }
                                     | Wait { .. }
@@ -384,6 +388,7 @@ impl DesktopBackend {
                             Snapshot {} => {
                                 Ok(Reply::Inventory(self.inventory(Listing::Snapshot).await?))
                             }
+                            Color(request) => Ok(Reply::Color(request.apply(self).await?)),
                             Values { ids, set } => {
                                 Ok(Reply::Values(self.values(&ids, set.as_deref()).await?))
                             }

@@ -120,7 +120,7 @@ fn api(ctx: &mut Context, id: Option<&str>, call: Bridge) -> JsValue {
             "inspect", "read", "waitFor", "focus", "fill", "setValue", "click", "act",
         ]
     } else {
-        &["ui", "find", "getByRole", "element"]
+        &["ui", "find", "getByRole", "element", "color"]
     };
     for &method in methods {
         let is_element = id.is_some();
@@ -259,6 +259,7 @@ impl DesktopBackend {
                 q["limit"] = json!(2);
                 q
             }
+            "color" => options(args.first(), &["red", "green", "blue", "set"])?,
             "element" => json!({"id":arg()?}),
             "read" => options(args.first(), &["limit", "offset"])?,
             "waitFor" => options(args.first(), &["text", "value", "state", "timeout_ms"])?,
@@ -271,10 +272,10 @@ impl DesktopBackend {
         let scoped = matches!(method, "ui" | "find" | "getByRole");
         if scoped {
             req["pid"] = json!(pid);
-        } else if method != "element" {
+        } else if !matches!(method, "element" | "color") {
             req["id"] = msg["id"].clone();
         }
-        for field in ["within", "id"] {
+        for field in ["within", "id", "red", "green", "blue"] {
             if let Some(raw) = req.get(field) {
                 let full = self.agent.resolve(raw.as_str().ok_or(bad)?).await?;
                 if !full.starts_with(&format!("{pid}:")) {
