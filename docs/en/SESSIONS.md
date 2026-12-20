@@ -43,7 +43,26 @@ First confirm the application and document. When a task branches on UI state in 
 ydodesk js --pid 123 'const q=desktop.getByRole("entry",{name:"Search"}); q.waitFor({state:"focused"}).matched'
 ```
 
-A script runs locally. Reacquire locators after a UI rebuild. Use a single command for a single action, `observe` for several readings, and `transaction` for a checked sequence crossing windows. JS has no raw input or window management. Read `ydodesk schema values`, `schema gesture` or `schema strokes` for exact JSON keys and selected examples. The batch and MCP equivalent is `{"cmd":"schema","operation":"values"}`. Schema discovery works offline. Commands exclusive to local startup are outside the JSON schema.
+A script runs locally. Reacquire locators after a UI rebuild. Use a single command for a single action, `observe` for several readings, and `transaction` for a checked sequence crossing windows. JS can inspect the active window and send guarded input to a bound window. Read `ydodesk schema values`, `schema gesture` or `schema strokes` for exact JSON keys and selected examples. The batch and MCP equivalent is `{"cmd":"schema","operation":"values"}`. Schema discovery works offline. Commands exclusive to local startup are outside the JSON schema.
+
+## Guarded input and dialogs
+
+Use the following as separate examples. Replace the active PID, labels and references with observed values. `ui --names Apply,Cancel` matches up to 32 exact names before the limit (512 bytes each). For large trees use brief, within and fields, then snapshot-diff for the same query. Refresh IDs after layout changes.
+
+```jsonl
+{"cmd":"ui","active_dialog":true,"names":["Apply","Cancel"],"fields":["name","role"]}
+{"cmd":"dialog","action":"accept","id":"@4","checks":[{"id":"@8","state":"enabled"}]}
+{"cmd":"color","red":"@1","green":"@2","blue":"@3","expect":"#0088FF"}
+{"cmd":"js","pid":123,"write":true,"source":"desktop.applyAndVerify('@4',()=>desktop.element('@8').waitFor({state:'enabled'}).matched)"}
+```
+
+Use `dialog accept ID` or `dialog cancel ID` with the full ID in CLI. The caller selects the button by its observed purpose. The action records intent. It cannot infer the meaning of arbitrary localized labels. The button must be showing inside the sole active dialog of the same process, with a unique press, click or activate action. The command checks closure and optional independent checks on existing same-process elements. The default verification budget is 1500 ms (1–4000). An uncertain result blocks further writes pending review. Check effect_verified before claiming an independent effect.
+
+In JS use `desktop.dialog({action:"cancel",id:"@4"})` or `desktop.applyAndVerify("@4",probe)`. The latter accepts once, waits for closure, calls the synchronous probe and returns its boolean. Stop on false or error. For settings, reopen the control from the verified parent and read again. Use color with expect on the new references. If the previous color differs, matched is false and any requested set is skipped. The comparison and update are sequential, not atomic. A match before applying only proves staged values. See `ydodesk --skill=js`.
+
+`desktop.window()` reports the active same-PID ID and geometry. With write access use `desktop.bind()` on the confirmed active window, then `desktop.key("ctrl+s")`, `desktop.click({button:"left",x:40,y:20})` or `desktop.strokes(options)` with client coordinates only. These calls use the same permission, focus and lock checks as CLI. Verify the destination as shortcuts can affect other apps. Use `desktop.transition("dialog")` and `desktop.transition("parent")` for physical input in a separate same-PID modal. For AT-SPI alone leave the parent bound. `desktop.refocus()` explicitly restores the binding. `desktop.waitMs(100)` permits 0–1000 ms per call. Prefer observable conditions.
+
+With --stats each JSON record also contains delta. It identifies the command and reports elapsed_us, operations, errors, UI counts and estimated token deltas for that request, including nested work. A script counts once at the transport. The command name for malformed input is invalid. No parameter values are logged.
 
 ## Choose the application
 
@@ -181,7 +200,7 @@ The last expression becomes `result`, with `calls` counting desktop requests. Wi
 
 Read-only by default. For changes use CLI `--write` or both `--control` and `write:true` in batch and MCP. Review the source. UI actions can send data or delete it. Never evaluate interface content. Errors stop the operation without undoing previous changes. Check the state before retrying.
 
-Each invocation uses a fresh synchronous Boa process with seccomp. No shell, file, network, screenshot or global input API. Limits are 32 KiB of source, 32 calls, 64 KiB per worker message including the result, 256 MiB address space, 3 CPU seconds and 15 seconds elapsed. Return small JSON values. On `js_sandbox` check Linux seccomp support. Use `script` for fixed command sequences. Nesting JS inside it is unsupported.
+Each invocation uses a fresh synchronous Boa process with seccomp. No shell, file, network or screenshot API. The broker restricts physical input to a verified binding. Limits are 32 KiB of source, 32 calls, 64 KiB per worker message including the result, 256 MiB address space, 3 CPU seconds and 15 seconds elapsed. Return small JSON values. On `js_sandbox` check Linux seccomp support. Use `script` for fixed command sequences. Nesting JS inside it is unsupported.
 
 ## Session recovery and element capture
 
