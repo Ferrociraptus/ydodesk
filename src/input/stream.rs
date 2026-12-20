@@ -14,29 +14,29 @@ use tokio::{io::AsyncReadExt, process::Command, sync::Mutex};
 #[derive(Debug, Clone, clap::ValueEnum, Deserialize, JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
 #[serde(rename_all = "lowercase")]
-pub enum Operation {
+pub enum ScreenCastOperation {
     Open,
     Save,
     Close,
 }
 
-struct Grant {
+struct MonitorSharingGrant {
     portal: Proxy<'static>,
     handle: OwnedObjectPath,
     node: u32,
 }
 
 #[derive(Default)]
-pub struct Session(Mutex<Option<Grant>>);
+pub struct ScreenCastSession(Mutex<Option<MonitorSharingGrant>>);
 
-impl Session {
-    pub async fn manage(&self, op: Operation) -> Result<Value> {
+impl ScreenCastSession {
+    pub async fn manage(&self, op: ScreenCastOperation) -> Result<Value> {
         match op {
-            Operation::Close => {
+            ScreenCastOperation::Close => {
                 self.0.lock().await.take();
                 Ok(json!({"open":false}))
             }
-            Operation::Open => {
+            ScreenCastOperation::Open => {
                 let mut slot = self.0.lock().await;
                 check_unlocked().await?;
                 if slot.is_none() {
@@ -61,7 +61,7 @@ impl Session {
                         return Err("ambiguous_output");
                     };
                     check_unlocked().await?;
-                    *slot = Some(Grant {
+                    *slot = Some(MonitorSharingGrant {
                         portal,
                         handle,
                         node: *node,
@@ -69,7 +69,7 @@ impl Session {
                 }
                 Ok(json!({"open":true,"backend":"screencast"}))
             }
-            Operation::Save => {
+            ScreenCastOperation::Save => {
                 let mut out = capture::persist(self.frame().await?).await?;
                 out["backend"] = json!("screencast");
                 Ok(out)

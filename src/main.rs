@@ -69,9 +69,11 @@ enum Command {
     /// Compact UI tree with session references. Use --diff after a snapshot.
     Ui(agent::Ui),
     /// Sample a pixel or fingerprint an area without returning an image.
-    Pixel(pixel::Sample),
+    Pixel(pixel::PixelSampleRequest),
     /// Share one monitor through ScreenCast for on-demand frames in batch or MCP.
-    Stream { operation: input::stream::Operation },
+    Stream {
+        operation: input::stream::ScreenCastOperation,
+    },
     /// Resolve active AT-SPI client coordinates to logical desktop coordinates.
     ClientMap {},
     /// Pin global input to the currently active window until cleared.
@@ -159,7 +161,7 @@ enum Command {
     Workspaces {},
     /// Activate a numbered workspace and verify the result.
     Workspace { number: u32 },
-    /// List Wayland outputs, logical positions and sizes, pixel modes and protocols.
+    /// List Wayland outputs and protocols or the local X11 root canvas.
     Outputs {},
     /// List registered AT-SPI applications and their process IDs.
     Apps {},
@@ -298,7 +300,7 @@ enum Command {
         #[serde(default)]
         horizontal: bool,
     },
-    /// Save a screenshot. Set YDODESK_CAPTURE=wayland for native wlroots capture.
+    /// Save a screenshot. Select YDODESK_CAPTURE=wayland or x11 for native capture.
     Screenshot {
         /// Capture a visible AT-SPI element by full ID or session reference.
         #[arg(long)]
@@ -321,7 +323,7 @@ enum Command {
     /// Run JSON Lines commands on stdin and stop on the first error.
     #[serde(skip)]
     Batch {
-        /// Keep the session after malformed JSON and recoverable validation errors.
+        /// Keep the session on recoverable errors. Rebind the target after focus loss.
         #[arg(long)]
         interactive: bool,
         /// Permit modifications and global input with the selected backend.
@@ -345,7 +347,7 @@ struct Request {
 
 use agent::VecSteps;
 struct Desktop {
-    stream: input::stream::Session,
+    stream: input::stream::ScreenCastSession,
     paused: std::sync::atomic::AtomicBool,
     events: OnceCell<tokio::sync::watch::Receiver<()>>,
     agent: agent::State,
@@ -377,7 +379,7 @@ impl Desktop {
         let write = !matches!(
             cmd,
             Status {}
-                | Pixel(pixel::Sample {
+                | Pixel(pixel::PixelSampleRequest {
                     source: Some(_),
                     screen: false,
                     ..
@@ -441,7 +443,7 @@ impl Desktop {
                 cmd,
                 Target { clear: false, .. }
                     | Stream {
-                        operation: input::stream::Operation::Close
+                        operation: input::stream::ScreenCastOperation::Close
                     }
                     | InputSession {
                         devices: input::Devices::Close

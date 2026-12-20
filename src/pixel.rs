@@ -6,13 +6,13 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 #[derive(Debug, clap::Args, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct Sample {
+pub struct PixelSampleRequest {
     x: u32,
     y: u32,
     /// Image file or data URI. Coordinates are source pixels.
     #[arg(long)]
     pub source: Option<String>,
-    /// Read an open ScreenCast stream or opt-in native Wayland output.
+    /// Read an open ScreenCast stream or opt-in native Wayland or X11 region.
     #[arg(long)]
     #[serde(default)]
     pub screen: bool,
@@ -26,8 +26,8 @@ pub struct Sample {
     compare: Option<String>,
 }
 
-impl Sample {
-    pub async fn run(self, stream: &input::stream::Session) -> Result<Value> {
+impl PixelSampleRequest {
+    pub async fn run(self, stream: &input::stream::ScreenCastSession) -> Result<Value> {
         let Self {
             x,
             y,
