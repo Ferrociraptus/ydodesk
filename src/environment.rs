@@ -35,6 +35,12 @@ fn candidate(dir: &Path, uid: u32) -> Option<String> {
 }
 
 pub fn discover() {
+    if let Some(mut cmd) = prepare(|key| env::var_os(key)) {
+        let _ = cmd.exec();
+    }
+}
+
+fn prepare(get: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<std::process::Command> {
     use rustix::process::{geteuid, getuid};
     let uid = getuid();
     if uid.is_root()
@@ -47,32 +53,31 @@ pub fn discover() {
             "DISPLAY",
         ]
         .iter()
-        .any(|key| env::var_os(key).is_some())
-        || env::var("XDG_SESSION_TYPE").is_ok_and(|v| v != "wayland")
-        || env::var_os("YDODESK_NO_DISCOVERY").is_some()
+        .any(|key| get(key).is_some())
+        || get("XDG_SESSION_TYPE").is_some_and(|v| v != "wayland")
+        || get("YDODESK_NO_DISCOVERY").is_some()
     {
-        return;
+        return None;
     }
     let uid = uid.as_raw();
-    let dir = env::var_os("XDG_RUNTIME_DIR")
+    let dir = get("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(format!("/run/user/{uid}")));
     let bus = dir.join("bus");
     let address = format!("unix:path={}", bus.display());
     if !owned_socket(&bus, uid)
-        || env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some_and(|s| s != address.as_str())
+        || get("DBUS_SESSION_BUS_ADDRESS").is_some_and(|s| s != address.as_str())
     {
-        return;
+        return None;
     }
-    if let Some(name) = candidate(&dir, uid) {
-        let _ = std::process::Command::new("/proc/self/exe")
-            .args(env::args_os().skip(1))
-            .env("XDG_RUNTIME_DIR", dir)
-            .env("WAYLAND_DISPLAY", name)
-            .env("DBUS_SESSION_BUS_ADDRESS", address)
-            .env("XDG_SESSION_TYPE", "wayland")
-            .exec();
-    }
+    let name = candidate(&dir, uid)?;
+    let mut cmd = std::process::Command::new("/proc/self/exe");
+    cmd.args(env::args_os().skip(1))
+        .env("XDG_RUNTIME_DIR", dir)
+        .env("WAYLAND_DISPLAY", name)
+        .env("DBUS_SESSION_BUS_ADDRESS", address)
+        .env("XDG_SESSION_TYPE", "wayland");
+    Some(cmd)
 }
 
 #[test]
@@ -85,6 +90,24 @@ fn private_socket_selection() {
     let uid = rustix::process::getuid().as_raw();
     let socket = |name| UnixListener::bind(dir.path().join(name)).unwrap();
     let _a = socket("wayland-3");
+    let _bus = socket("bus");
+    let env = |key: &str| (key == "XDG_RUNTIME_DIR").then(|| dir.path().as_os_str().to_owned());
+    assert!(prepare(env).is_some());
+    for key in [
+        "SSH_CONNECTION",
+        "XDG_SESSION_TYPE",
+        "YDODESK_NO_DISCOVERY",
+        "DBUS_SESSION_BUS_ADDRESS",
+    ] {
+        assert!(
+            prepare(|k| if k == key {
+                Some("other".into())
+            } else {
+                env(k)
+            })
+            .is_none()
+        );
+    }
     let _b = socket("wayland-3.lock");
     std::os::unix::fs::symlink(dir.path().join("wayland-3"), dir.path().join("wayland-1")).unwrap();
     assert_eq!(candidate(dir.path(), uid).as_deref(), Some("wayland-3"));

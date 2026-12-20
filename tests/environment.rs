@@ -29,6 +29,9 @@ fn stripped_session_uses_only_its_private_runtime() {
     let run = |skip: bool| {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_ydodesk"));
         cmd.env_clear().env("XDG_RUNTIME_DIR", dir.path());
+        if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
+            cmd.env("LLVM_PROFILE_FILE", profile);
+        }
         if skip {
             cmd.env("YDODESK_NO_DISCOVERY", "1");
         }

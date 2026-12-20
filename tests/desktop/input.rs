@@ -315,8 +315,14 @@ async fn persistent_grants_rotate_and_forget() {
         run(&["permissions", "grant"])["error"],
         "secret_service_unavailable"
     );
-    std::fs::copy("tests/fixtures/secret-tool.py", &tool).unwrap();
-    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(
+        std::process::Command::new("rustc")
+            .args(["--edition=2024", "tests/fixtures/secret_tool.rs", "-o"])
+            .arg(&tool)
+            .status()
+            .unwrap()
+            .success()
+    );
     let status = &["permissions", "status"];
     assert_eq!(run(status)["saved"], false);
     let grant = run(&["permissions", "grant"]);
