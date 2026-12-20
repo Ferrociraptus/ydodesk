@@ -24,7 +24,9 @@ Plain batch exits on error. With --interactive continue only on continuing=true.
 | invalid_limit | ui and find take 1–512. Narrow by subtree if truncated. |
 | snapshot_required | Take a fresh ui snapshot with the intended scope before diff. |
 | stale_id / ambiguous_window | Refresh inventory, confirm identity and narrow. Never choose the first match by default. |
-| target_lost | Stop input. Use wait-target for the bound window. Check window-search --active and the document. Rebind only after confirming the intended target. |
+| target_lost | Stop input. Check binding, active window and document. Wait with wait-target or explicitly refocus the original window. Recheck effects before continuing. |
+| unknown_field | Inspect suggestion. Check schema with operation. Use chord for key and value for type. Never resend a whole sequence after partial execution. |
+| element_not_showing | Query the focused editable control in the document pane. After save check verify-file with text or same_as. |
 | layout_unavailable / outside_target | Check client-map, client size, active PID and local bounds. Prefer semantic actions if geometry is missing. |
 | ambiguous_output | Select an exact name from outputs. |
 | partial / truncated / skipped | Narrow the search. Absence is inconclusive. |

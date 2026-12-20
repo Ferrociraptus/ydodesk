@@ -101,7 +101,9 @@ To invoke an action, run `ydodesk act ID ACTION` with its exact advertised name.
 |---|---|---|
 | Check services, permissions and active processes | `capabilities`, `status`, `snapshot` | Session D-Bus and AT-SPI |
 | Find applications and controls | `apps`, `windows`, `find`, `inspect`, `cell` | AT-SPI |
-| Read content or verify an outcome | `read`, `values`, `wait` | AT-SPI Text, Value and states |
+| Read content or verify an outcome | `read`, `values`, `color`, `wait` | AT-SPI Text, RGB channels, Value and states |
+| [Verify a saved file](docs/en/AUTOMATION.md#verify-edits-and-saves) | `verify-file PATH --text TEXT`, `--same-as SOURCE` or `--nonempty` | Local regular files, requires `--control` in batch and MCP |
+| Restore the bound window | `refocus` | Same session, verified window ID and PID, no input replay |
 | Interact with a control | `act`, `focus`, `text`, `caret`, `select-text`, `set-value` | Supported widget interfaces |
 | List connected displays | `outputs` | Wayland `wl_output` or X11 root |
 | Send global input with permission | `input-session`, `key`, `type`, `gesture`, `move`, `drag`, `click`, `scroll`, `strokes`, `wait-target` | XDG RemoteDesktop by default or explicitly selected KWin EIS, Wayland virtual devices or X11 XTEST |

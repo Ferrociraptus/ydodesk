@@ -1,5 +1,17 @@
 # Find and verify controls
 
+Start with the focused, showing editor. For element_not_showing re-query the active document, narrow to the content pane with within and check the label. Hidden editable objects may accept writes without affecting the document. Save once and check an authorized output path separately.
+
+For RGB query a brief dialog with label and spin button roles and bounds. Associate channels by observed labels and aligned controls. Never guess channel order from an unlabeled list. Confirm the applied setting independently after accepting the dialog.
+
+```jsonl
+{"cmd":"ui","active":true,"editable":true,"focused":true,"fields":["name","role","states"]}
+{"cmd":"verify-file","path":"/tmp/example.txt","text":"example","allow_final_newline":true}
+{"cmd":"color","red":"@1","green":"@2","blue":"@3","set":"#0088FF"}
+```
+
+These are separate examples. verify-file needs --control in batch and MCP. Use same_as for an independent byte comparison. nonempty only checks size.
+
 For multi-step inspection use --skill=js. For a compact map use ui --regions, then --within ID --roles entry,button --interfaces Component. Roles are alternatives. All named interfaces must be present. Region rows contain ref, role and direct child count. Folded counts are null.
 
 Use `ui --active-dialog --editable --fields name,readable,bounds` for compact objects with id. Add --focused only for the current field. Omit --fields for positional rows. Use `values @1 @2 @3 --set 10,20,30` in the same process via JSON ids and set arrays. Verify matched and values. For CLI calls use full IDs.

@@ -16,6 +16,10 @@ This checks field text only. JS fill replaces text. Verify the applied effect th
 
 ## One batch line per task
 
+Batch keeps references alive. JS runs the decision locally. If several reads determine a change in one PID, send a single js command in batch and return only the final check. Keep physical shortcuts, refocus and verify-file outside JS. Do not retry failed scripts.
+
+For three confirmed integer RGB controls use `desktop.color({red:"@1",green:"@2",blue:"@3"})`. Add `set:"#0088FF"` with write permission. Check matched and hex before applying the dialog, then check the independent effect. Reacquire references if the dialog was rebuilt.
+
 Replace PID and labels. For writes use both --control and write=true. These examples are independent.
 
 ```jsonl

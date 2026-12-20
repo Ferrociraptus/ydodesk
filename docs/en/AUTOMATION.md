@@ -178,6 +178,34 @@ ydodesk locate icon.png --source frame.png --move-to --origin-x -1600 --origin-y
 
 Use this example only when the image represents an unrotated output with logical origin (−1600, 0) and two pixels per logical unit. Supply the actual origin and scale (0.1–16). ydodesk divides the match center by scale, rounds and adds the origin. Zero or multiple matches return `unique_match_required` even with `--limit 1`. No click follows. Never reuse a stale frame or infer a single scale for a mixed-DPI screen.
 
+## Verify edits and saves
+
+Use the focused editor in the intended document. Queries for editable or focused controls prioritize document content over menus. If the result is partial, narrow it with `--within`. Replacing text requires a showing or focused editable element. On `element_not_showing`, locate the editor again. A successful field readback only verifies that control.
+
+```sh
+ydodesk ui --active --editable --focused --fields name,role,states
+ydodesk verify-file /tmp/example.txt --text example --allow-final-newline
+ydodesk verify-file /tmp/copy.dat --same-as /tmp/source.dat
+```
+
+After saving once, choose exactly one check. `--text` compares exact UTF-8 bytes. Only `--allow-final-newline` accepts an extra LF or CRLF. `--same-as` compares two distinct files byte for byte and rejects hard links to the same inode. `--nonempty` checks size alone. An existing match cannot prove a new save. Use a fresh path or a known different initial value. For structured documents check the actual content separately.
+
+Use authorized local regular files. Final symlinks are rejected. Content comparisons read at most 16 MiB per file plus one overflow byte. Polling defaults to 500 ms, with `--timeout-ms 0` for one sample and a maximum of 4000 ms. Inspect `matched`, `bytes` and `status` (verified, empty, missing, different or file_changed). A mismatch stops a transaction. Batch and MCP require `--control` even for this read. Keep paths and expected text outside JS and avoid secrets in command arguments.
+
+## RGB and focus
+
+```jsonl
+{"cmd":"ui","active_dialog":true,"brief":true,"roles":["label","spin button"],"fields":["name","role","bounds"]}
+{"cmd":"color","red":"@1","green":"@2","blue":"@3","set":"#0088FF"}
+{"cmd":"color","red":"@1","green":"@2","blue":"@3"}
+```
+
+Replace the example IDs with three different AT-SPI Value controls in one process. Confirm channel assignments from labels and bounds. Each must expose integer values in the 0–255 range with those exact endpoints. Omit set to read. A write requires control, updates channels in order and returns the final hex and matched. For dependent actions in one process use `desktop.color({red:"@1",green:"@2",blue:"@3",set:"#0088FF"})` in a single JS request with write enabled. Check the applied effect independently after accepting the dialog.
+
+After target_lost, inspect binding. Wait passively with wait-target or send `{"cmd":"refocus"}` in the same controlled batch or MCP session. The original window ID and PID must match before and after activation. Recheck the document. Refocus never retries input or clears an uncertain write.
+
+For unknown_field, suggestion may name a unique candidate. Confirm it using `{"cmd":"schema","operation":"key"}`. Use chord for key and value for type. Inspect step and executed on a failed plan. No field is silently rewritten.
+
 ## Verification
 
 The [real portal tests](PORTAL_TESTS.md) use the keyboard and pointer in KCalc, verify each result through AT-SPI and check a separate PNG.
