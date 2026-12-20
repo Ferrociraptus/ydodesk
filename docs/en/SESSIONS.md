@@ -4,12 +4,12 @@
 
 ## Choose the application
 
-Load the short offline prompt with `ydodesk --skill`. Use `--skill=accessibility`, `js`, `windows`, `input`, `graphics`, `vision` or `troubleshooting` for one topic. Keep the requested method. For an in-app drawing use the application's tools.
+Use `ydodesk --skill=quick` for the shortest offline introduction. `--skill` lists topics. Load `recipes` for common operations, `planning` for choosing an approach or `performance` for reducing output.
 
 `apps` lists running accessible processes. `app list` and `app search` enumerate up to 256 visible applications from top-level .desktop files in the XDG data directories. Search ignores case. Launch uses an exact ID and the installed `gio launch` helper. It never accepts a shell command. A request can reuse an existing process. Confirm a unique compositor window with `app wait` or `app focus` using a PID, exact window ID or advertised app_id. An app_id can differ from a desktop file ID. Wait defaults to 3000 ms, maximum 60000. Out-of-range deadlines return `invalid_timeout`. Supply one positive PID or one identifier to avoid `invalid_target`. Substitute real identifiers in these examples.
 
 ```sh
-ydodesk --skill=graphics
+ydodesk --skill=quick
 ydodesk app search editor
 ydodesk app list
 ydodesk app launch org.example.Editor
@@ -18,6 +18,22 @@ ydodesk app focus --pid 1234
 ydodesk ui --active
 ydodesk batch --control
 ```
+
+## Compact queries and checkpoints
+
+Start `ydodesk batch --interactive --compact`. Add `--control` for authorized writes. Send individual lines and replace `@3` with a verified editable field in this process.
+
+```jsonl
+{"cmd":"ui","active":true,"interactive_only":true,"brief":true,"fields":["name","role","states"],"limit":12}
+{"cmd":"snapshot-diff"}
+{"cmd":"expect","checks":[{"id":"@3","state":"focused"},{"id":"@3","text":"example"}],"timeout_ms":1500}
+{"cmd":"transaction","steps":[{"cmd":"text","id":"@3","value":"updated"},{"cmd":"expect","checks":[{"id":"@3","text":"updated"}]}]}
+```
+
+- `ui --interactive-only` filters by role and state before the limit. Omit it for labels and static text. `snapshot-diff` repeats the last successful UI query with the same scope and fields, then advances the baseline. A partial tree cannot prove removal. On `snapshot_required` query the intended window again.
+- `--compact` packs uniform objects in `items` into rows with shared `columns` when smaller. Accept both formats. MCP also accepts `{"compact":true,"command":{"cmd":"apps"}}`. Script results keep their shape.
+- `expect` checks 1–16 conditions concurrently. Each specifies one ID and one text, numeric value or state. All must match in one polling round within 1–4000 ms.
+- `transaction` validates 1–32 ordered steps. Use `"as":"q"` and reference `"$q"` in later IDs, including checks. Nested transactions, scripts and JS are unsupported. Success returns the last result and `executed`. Errors or negative `matched` or `accepted` stop execution. The failing step starts at 1. Completed calls include returned mismatches. There is no rollback. Check the effect in the application before retrying, especially after unverified input.
 
 ## Keep one session
 

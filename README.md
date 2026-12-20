@@ -8,7 +8,14 @@ For example, the [isolated KCalc test](tests/kcalc.rs) discovers the visible but
 
 ## Session automation
 
-Use `ydodesk ui --active --brief --limit 24` for a compact tree. In one batch or MCP session, reuse short references, request `ui --diff`, bind global input with `target` and group ordered operations with `script`. See [session commands and the Krita benchmark](docs/en/SESSIONS.md) and [the Russian edition](docs/ru/SESSIONS.md). Use `ydodesk --skill=graphics` for drawing guidance.
+Start with `ydodesk --skill=quick`. Load **planning** to select an operation, **recipes** for examples or **performance** to reduce calls and response size. All skills are application-independent.
+
+```sh
+ydodesk ui --active --interactive-only --fields role,name,hint --limit 12
+ydodesk batch --interactive --control --compact
+```
+
+Use `snapshot-diff` after a UI query, `expect` for several observations and `transaction` for a checked sequence. A failed step stops execution. Earlier effects remain. See [session commands](docs/en/SESSIONS.md) and [the Russian edition](docs/ru/SESSIONS.md).
 
 ### Query the interface from JavaScript
 

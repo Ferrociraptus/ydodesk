@@ -352,3 +352,7 @@ Send individual lines in one process. Adapt IDs, ranges and positions to observe
 - `click left --space client --x 100 --y 90` validates both coordinates before moving. Omit all three options to click in place. `strokes '[{"kind":"path","points":[[12,18],[42,50]]}]' --space client` validates 1–12 paths before moving. Each inherits space, button (left), duration_ms (600) and segments (48), unless overridden. Check executed and end. Verification concerns cursor positions only.
 - After target_lost, `wait-target --timeout-ms 3000` observes the original bound window for 1–10000 ms. It never activates a window or repeats an action. Inspect the document before continuing. An interactive read error such as invalid_reply can leave the grant open. Require continuing=true. Plain batch stops on error.
 - See [input selection](BACKENDS.md) for KWin EIS and Wayland typing. For metadata-only work avoid all pixel operations, including color probes.
+
+## Agent workflows
+
+Start with `ydodesk --skill=quick`. See [session workflows](SESSIONS.md) for compact results, `snapshot-diff`, `expect` and `transaction`.
