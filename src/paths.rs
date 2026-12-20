@@ -77,8 +77,10 @@ pub struct Path {
     to: Option<f64>,
     #[arg(long)]
     button: Option<String>,
+    /// Total duration, 0 to 4800 milliseconds.
     #[arg(long)]
     duration_ms: Option<u64>,
+    /// Number of segments, 2 to 60.
     #[arg(long)]
     segments: Option<usize>,
     /// desktop, output:NAME, window:ID, element:ID, client (automatic) or client:SCALE,DX,DY.
@@ -88,7 +90,10 @@ pub struct Path {
 impl Path {
     fn samples(&self) -> Result<Vec<[i32; 2]>> {
         let n = self.segments.unwrap_or(48);
-        if !(2..=60).contains(&n) || self.duration_ms.unwrap_or(600) > 4800 {
+        if !(2..=60).contains(&n) {
+            return Err("invalid_segments");
+        }
+        if self.duration_ms.unwrap_or(600) > 4800 {
             return Err("invalid_duration");
         }
         let bad = "invalid_path";

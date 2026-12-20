@@ -272,6 +272,10 @@ async fn direct_input_is_opt_in_and_uses_logical_coordinates() {
         ),
         (
             vec!["mouse", "ellipse", "--segments", "61"],
+            "invalid_segments",
+        ),
+        (
+            vec!["mouse", "ellipse", "--duration-ms", "4801"],
             "invalid_duration",
         ),
         (
