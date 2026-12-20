@@ -1,4 +1,5 @@
 //! Explicit screenshot selection. Native frames never fall back to another provider.
+mod kwin;
 use crate::{Result, input};
 use image::RgbImage;
 #[derive(serde::Serialize, Default)]
@@ -42,7 +43,7 @@ use wayland_protocols_wlr::screencopy::v1::client::{
 
 pub fn native() -> Result<bool> {
     match std::env::var("YDODESK_CAPTURE").as_deref() {
-        Ok("wayland" | "x11") => Ok(true),
+        Ok("wayland" | "x11" | "kwin") => Ok(true),
         Ok("portal") | Err(std::env::VarError::NotPresent) => Ok(false),
         _ => Err("invalid_capture_backend"),
     }
@@ -84,10 +85,10 @@ pub(crate) async fn persist(pixels: RgbImage) -> Result<Screenshot> {
     input::check_unlocked().await?;
     let path = file.path().to_str().ok_or("save_failed")?.to_owned();
     file.keep().map_err(|_| "save_failed")?;
-    let backend = if std::env::var("YDODESK_CAPTURE").as_deref() == Ok("x11") {
-        "x11"
-    } else {
-        "wayland"
+    let backend = match std::env::var("YDODESK_CAPTURE").as_deref() {
+        Ok("x11") => "x11",
+        Ok("kwin") => "kwin",
+        _ => "wayland",
     };
     Ok(Screenshot {
         backend: Some(backend),
@@ -246,6 +247,14 @@ async fn wait(
 
 pub async fn image(output: Option<&str>, region: Option<&str>) -> Result<RgbImage> {
     input::check_unlocked().await?;
+    if std::env::var("YDODESK_CAPTURE").as_deref() == Ok("kwin") {
+        let frame =
+            tokio::time::timeout(Duration::from_secs(8), Box::pin(kwin::grab(output, region)))
+                .await
+                .map_err(|_| "capture_timeout")??;
+        input::check_unlocked().await?;
+        return Ok(frame);
+    }
     if std::env::var("YDODESK_CAPTURE").as_deref() == Ok("x11") {
         if output.is_some_and(|s| s != "root") {
             return Err("unknown_output");

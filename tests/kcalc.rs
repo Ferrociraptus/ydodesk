@@ -111,6 +111,17 @@ fn lab(eis: bool) {
     });
     start(&mut private(&helper("at-spi2-registryd")));
     let socket = "wayland-ydodesk";
+    let entries = runtime.path().join(".local/share/applications");
+    std::fs::create_dir_all(&entries).unwrap();
+    let exe = std::fs::canonicalize(env!("CARGO_BIN_EXE_ydodesk")).unwrap();
+    if eis {
+        std::fs::write(
+            entries.join("ydodesk.desktop"),
+            include_str!("../bridges/kwin/ydodesk.desktop.in")
+                .replace("@EXECUTABLE@", exe.to_str().unwrap()),
+        )
+        .unwrap();
+    }
     start(private("kwin_wayland").args([
         "--virtual",
         "--no-global-shortcuts",
@@ -188,6 +199,41 @@ fn lab(eis: bool) {
             .stdout
             == b"b false\n"
     });
+    if eis {
+        let shot = desktop(env!("CARGO_BIN_EXE_ydodesk"))
+            .env("YDODESK_CAPTURE", "kwin")
+            .args(["screenshot", "--region", "20,20,64,32"])
+            .output()
+            .unwrap();
+        let result: Value = serde_json::from_slice(&shot.stdout).unwrap();
+        assert_eq!(result["backend"], "kwin", "{result}");
+        assert_eq!(result["width"], 64);
+        assert_eq!(result["height"], 32);
+        let full = desktop(env!("CARGO_BIN_EXE_ydodesk"))
+            .env("YDODESK_CAPTURE", "kwin")
+            .args([
+                "observe",
+                r#"[{"pixel":[20,20]},{"pixel":[21,21]}]"#,
+                "--screen",
+            ])
+            .output()
+            .unwrap();
+        let result: Value = serde_json::from_slice(&full.stdout).unwrap();
+        assert_eq!(result["readings"].as_array().unwrap().len(), 2);
+    } else {
+        // Some KWin versions accept clients without a desktop entry.
+        let unregistered = desktop(env!("CARGO_BIN_EXE_ydodesk"))
+            .env("YDODESK_CAPTURE", "kwin")
+            .args(["screenshot", "--region", "20,20,64,32"])
+            .output()
+            .unwrap();
+        let result: Value = serde_json::from_slice(&unregistered.stdout).unwrap();
+        if unregistered.status.success() {
+            assert_eq!(result["backend"], "kwin");
+        } else {
+            assert_eq!(result["error"], "permission_denied", "{result}");
+        }
+    }
     assert_eq!(
         run(&["window-geometry", wid, "--x", "10", "--y", "20"])["verified"],
         true
