@@ -37,6 +37,9 @@ type Result<T, E = &'static str> = std::result::Result<T, E>;
     arg_required_else_help = true
 )]
 struct Cli {
+    /// Pack repeated object keys into columns and array rows when smaller.
+    #[arg(long, global = true)]
+    compact: bool,
     /// Save a local input preference (kwin or portal). YDODESK_INPUT overrides it.
     #[arg(long, exclusive=true,value_parser=["kwin","portal"])]
     set_input_backend: Option<String>,
@@ -339,6 +342,8 @@ enum Command {
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct Request {
+    #[serde(default)]
+    compact: bool,
     command: Command,
 }
 
@@ -371,6 +376,7 @@ impl DesktopBackend {
 #[derive(Clone)]
 struct Server {
     desktop: Arc<DesktopBackend>,
+    compact: bool,
     control: bool,
 }
 
@@ -392,11 +398,49 @@ impl Server {
                 .execute_json(request.command, self.control)
                 .await
             {
-                Ok(data) => CallToolResult::structured(data),
+                Ok(data) => CallToolResult::structured(pack(data, self.compact || request.compact)),
                 Err(error) => CallToolResult::structured_error(json!({"error": error})),
             },
         )
     }
+}
+
+// Pack only homogeneous row sets. Keep metadata, errors and arbitrary JS results intact.
+fn pack(mut data: Value, enabled: bool) -> Value {
+    if !enabled {
+        return data;
+    }
+    let Some(rows) = data
+        .get("items")
+        .and_then(Value::as_array)
+        .filter(|r| r.len() > 1)
+    else {
+        return data;
+    };
+    let Some(first) = rows[0].as_object() else {
+        return data;
+    };
+    if first.is_empty()
+        || data.get("columns").is_some()
+        || !rows
+            .iter()
+            .all(|row| row.as_object().is_some_and(|o| o.keys().eq(first.keys())))
+    {
+        return data;
+    }
+    let columns = json!(first.keys().collect::<Vec<_>>());
+    let saved = first.keys().map(|k| k.len() + 3).sum::<usize>() * rows.len();
+    if saved <= columns.to_string().len() + 11 {
+        return data;
+    }
+    let rows = data["items"].as_array_mut().unwrap();
+    for row in rows {
+        if let Value::Object(object) = row.take() {
+            *row = Value::Array(object.into_iter().map(|(_, value)| value).collect());
+        }
+    }
+    data["columns"] = columns;
+    data
 }
 
 // Serde messages can include user data. Only expose schema-defined missing keys.
@@ -490,6 +534,7 @@ async fn run() -> Result<(), Value> {
         Command::Serve { control } => {
             Server {
                 desktop: Arc::new(desktop),
+                compact: args.compact,
                 control,
             }
             .serve(stdio())
@@ -518,7 +563,7 @@ async fn run() -> Result<(), Value> {
                         }),
                 };
                 match result {
-                    Ok(data) => println!("{data}"),
+                    Ok(data) => println!("{}", pack(data, args.compact)),
                     Err(mut e) if interactive && recoverable(&e, read) => {
                         e["continuing"] = json!(true);
                         println!("{e}");
@@ -527,7 +572,10 @@ async fn run() -> Result<(), Value> {
                 }
             }
         }
-        cmd => println!("{}", desktop.execute_json(cmd, true).await?),
+        cmd => {
+            let compact = args.compact && !matches!(cmd, Command::Find(_));
+            println!("{}", pack(desktop.execute_json(cmd, true).await?, compact));
+        }
     }
     Ok(())
 }

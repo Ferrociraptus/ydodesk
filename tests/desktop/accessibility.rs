@@ -575,6 +575,25 @@ async fn compact_session_and_script() {
     assert_eq!(observed[1]["changed"], serde_json::json!([]));
     assert!(observed[1].get("removed").is_none());
     assert_eq!(bus.run(&["snapshot-diff"])["error"], "snapshot_required");
+    let packed = bus.run(&[
+        "ui",
+        "--compact",
+        "--pid",
+        &p,
+        "--all",
+        "--fields",
+        "role,name",
+    ]);
+    assert_eq!(
+        packed["columns"],
+        serde_json::json!(["id", "name", "role"]),
+        "{packed}"
+    );
+    assert_eq!(packed["items"][0][0], "@1");
+    assert_eq!(
+        bus.pipe(&["batch", "--compact"], &interactive.to_string())[0]["items"][0][2],
+        "button"
+    );
     let mut diff = ui.clone();
     diff["diff"] = serde_json::json!(true);
     let rows = bus.pipe(

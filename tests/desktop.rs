@@ -279,6 +279,7 @@ fn check_mcp(target: Option<(&Bus, &str)>) {
     let list = next();
     assert_eq!(list["result"]["tools"][0]["name"], "desktop");
     assert!(list["result"]["tools"][0]["inputSchema"]["properties"]["command"].is_object());
+    assert!(list["result"]["tools"][0]["inputSchema"]["properties"]["compact"].is_object());
     for (id, command) in [
         (3, json!({"cmd":"status"})),
         (4, json!({"cmd":"key","chord":"a"})),

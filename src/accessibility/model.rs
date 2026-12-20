@@ -19,7 +19,7 @@ pub struct Find {
     #[serde(default)]
     pub exact: bool,
     /// Return only ID, name and role, plus bounds when requested.
-    #[arg(long)]
+    #[arg(from_global)]
     #[serde(default)]
     pub compact: bool,
     /// Include available window-relative rectangles. Requires an unlocked session.
