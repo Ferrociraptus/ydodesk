@@ -321,7 +321,7 @@ async fn compact_session_and_script() {
     let id = rows[2]["id"].as_str().unwrap();
     assert_eq!(
         bus.run(&["move", "100", "0", "--space", &format!("element:{id}")])["error"],
-        "outside_target"
+        "layout_unavailable"
     );
     let window = bus.run(&["find", &p, "--role", "window"])["items"][0]["id"].clone();
     conn.object_server()

@@ -647,13 +647,17 @@ pub async fn screen_rect(access: &AccessibilityConnection, id: &str) -> Result<[
         .await
         .map_err(|_| bad)?;
     let p = a.proxies().await.map_err(|_| bad)?;
-    let (x, y, w, h) = p
-        .component()
-        .await
-        .map_err(|_| bad)?
-        .get_extents(CoordType::Screen)
-        .await
-        .map_err(|_| bad)?;
+    let component = p.component().await.map_err(|_| bad)?;
+    let (screen, local) = tokio::join!(
+        component.get_extents(CoordType::Screen),
+        component.get_extents(CoordType::Window)
+    );
+    let (x, y, w, h) = screen.map_err(|_| bad)?;
+    // Some toolkits echo client coordinates for Screen on Wayland.
+    let (left, top, _, _) = local.map_err(|_| bad)?;
+    if (x, y) == (left, top) || (x, y) == (0, 0) {
+        return Err(bad);
+    }
     Ok([x, y, w, h])
 }
 

@@ -81,6 +81,7 @@ pub struct Path {
     duration_ms: Option<u64>,
     #[arg(long)]
     segments: Option<usize>,
+    /// desktop, output:NAME, window:ID, element:ID or client:SCALE,DX,DY.
     #[arg(long)]
     space: Option<String>,
 }
@@ -171,6 +172,32 @@ fn rect(v: &Value) -> Result<[i32; 4]> {
     }
     Ok(nums)
 }
+fn calibrate(raw: &str, points: &mut [[i32; 2]]) -> Result<()> {
+    let mut fields = raw.split(',');
+    let mut next = || {
+        fields
+            .next()
+            .and_then(|v| v.parse::<f64>().ok())
+            .filter(|v| v.is_finite())
+            .ok_or("invalid_space")
+    };
+    let scale = next()?;
+    let offset = [next()?, next()?];
+    if scale <= 0.0 || fields.next().is_some() {
+        return Err("invalid_space");
+    }
+    for point in points {
+        for (axis, delta) in point.iter_mut().zip(offset) {
+            let value = (f64::from(*axis) * scale + delta).round();
+            if !(i32::MIN as f64..=i32::MAX as f64).contains(&value) {
+                return Err("invalid_coordinate");
+            }
+            *axis = value as i32;
+        }
+    }
+    Ok(())
+}
+
 impl Desktop {
     async fn space(&self, space: &str) -> Result<[i32; 4]> {
         let bad = "layout_unavailable";
@@ -220,7 +247,11 @@ impl Desktop {
     pub async fn map_motion(&self, m: &mut input::Motion) -> Result<()> {
         if let Some(space) = m.space.take() {
             m.absolute = true;
-            if space != "desktop" {
+            if let Some(raw) = space.strip_prefix("client:") {
+                let mut point = [m.dx.integer()?, m.dy.integer()?];
+                calibrate(raw, std::slice::from_mut(&mut point))?;
+                [m.dx, m.dy] = point.map(Coord::Px);
+            } else if space != "desktop" {
                 let [x, y, w, h] = self.space(&space).await?;
                 m.dx = Coord::Px(x.checked_add(m.dx.local(w)?).ok_or("invalid_coordinate")?);
                 m.dy = Coord::Px(y.checked_add(m.dy.local(h)?).ok_or("invalid_coordinate")?);
@@ -230,7 +261,10 @@ impl Desktop {
     }
     pub async fn trace(&self, p: Path, slot: &mut Option<input::Session>) -> Result<Value> {
         let mut points = p.samples()?;
-        if let Some(space) = p.space.as_deref().filter(|s| *s != "desktop") {
+        let space = p.space.as_deref().unwrap_or("desktop");
+        if let Some(raw) = space.strip_prefix("client:") {
+            calibrate(raw, &mut points)?;
+        } else if space != "desktop" {
             let [x, y, w, h] = self.space(space).await?;
             for pt in &mut points {
                 pt[0] = x

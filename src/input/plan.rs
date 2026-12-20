@@ -13,6 +13,7 @@ pub struct Motion {
     pub dx: crate::paths::Coord,
     #[arg(allow_negative_numbers = true)]
     pub dy: crate::paths::Coord,
+    /// desktop, output:NAME, window:ID, element:ID or client:SCALE,DX,DY.
     #[arg(long)]
     pub space: Option<String>,
     /// Travel time in milliseconds, at most 5000.

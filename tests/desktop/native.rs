@@ -239,13 +239,25 @@ async fn direct_input_is_opt_in_and_uses_logical_coordinates() {
 {"cmd":"mouse","kind":"ellipse","space":"output:TEST-1","center":"400,300","radius":"40,60","segments":6,"duration_ms":0,"button":"left"}
 {"cmd":"mouse","kind":"arc","center":"200,100","radius":"30","from":0,"to":180,"duration_ms":1}
 {"cmd":"mouse","kind":"bezier","points":[[5,25],[30,40],[50,60],[70,80]],"duration_ms":0}
-{"cmd":"mouse","kind":"path","points":[[30,60],[10,25]],"duration_ms":0}"#,
+{"cmd":"mouse","kind":"path","points":[[30,60],[10,25]],"duration_ms":0}
+{"cmd":"move","dx":101,"dy":94,"space":"client:0.996,0,28.1"}
+{"cmd":"mouse","kind":"path","points":[[30,60],[500,0]],"space":"client:0.996,0,28.1","duration_ms":0}"#,
     ));
     assert!(reply.contains("[10,25]"), "{reply}");
+    assert!(reply.contains("[498,28]"), "{reply}");
+    assert!(events.contains(&"403,205/3840,2160".into()));
     assert!(events.contains(&"1921,2159/3840,2160".into()));
     assert_eq!(events.iter().filter(|e| *e == "button272").count(), 2);
     for (args, error) in [
         (vec!["mouse", "path", "--points", "[[1,2]]"], "invalid_path"),
+        (
+            vec!["move", "1", "1", "--space", "client:0,1,1"],
+            "invalid_space",
+        ),
+        (
+            vec!["move", "1", "1", "--space", "client:NaN,0,0"],
+            "invalid_space",
+        ),
         (
             vec!["mouse", "bezier", "--points", "[[1,2],[4,5]]"],
             "invalid_path",
