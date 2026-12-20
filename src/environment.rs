@@ -72,7 +72,8 @@ fn prepare(get: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<std::proc
     }
     let name = candidate(&dir, uid)?;
     let mut cmd = std::process::Command::new("/proc/self/exe");
-    cmd.args(env::args_os().skip(1))
+    cmd.arg0("ydodesk")
+        .args(env::args_os().skip(1))
         .env("XDG_RUNTIME_DIR", dir)
         .env("WAYLAND_DISPLAY", name)
         .env("DBUS_SESSION_BUS_ADDRESS", address)
