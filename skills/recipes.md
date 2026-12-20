@@ -23,4 +23,4 @@ Inspect dialog switches, then check projected states after an action.
 {"cmd":"snapshot-diff"}
 ```
 
-Use the exact action spelling. If the dialog closes, observe the destination afresh. For drawing use --skill=graphics.
+Use the exact action spelling. If the dialog closes, observe the destination afresh. For coordinate mapping use --skill=graphics.
