@@ -545,6 +545,16 @@ async fn compact_session_and_script() {
     let pid = std::process::id();
     let p = pid.to_string();
     let ui = serde_json::json!({"cmd":"ui","pid":pid,"all":true,"bounds":true,"limit":200});
+    let conditional = serde_json::json!([{"cmd":"find","pid":pid,"name":"Absent item","as":"row"},{"cmd":"status","if":"row"},{"cmd":"status","if_not":"row"}]);
+    assert_eq!(
+        bus.run(&["script", &conditional.to_string()])["error"],
+        "incomplete_inventory"
+    );
+    let bad = serde_json::json!([{"cmd":"status","if":"a","if_not":"b"}]);
+    assert_eq!(
+        bus.run(&["script", &bad.to_string()])["error"],
+        "invalid_script"
+    );
     assert!(bus.run(&["ui", "--pid", &p, "--limit", "200"])["items"].is_array());
     let selected = bus.run(&[
         "ui",
@@ -614,6 +624,9 @@ async fn compact_session_and_script() {
     assert_eq!(rows[1]["changed"], serde_json::json!([]));
     assert_eq!(rows[2]["name"], "Message");
     let id = rows[2]["id"].as_str().unwrap();
+    let conditional = serde_json::json!([{"cmd":"find","pid":pid,"within":id,"name":"Absent item","as":"row"},{"cmd":"status","if":"row"},{"cmd":"status","if_not":"row"}]);
+    let result = bus.run(&["script", &conditional.to_string()]);
+    assert_eq!(result["executed"], 2, "{result}");
     assert_eq!(
         bus.run(&["move", "100", "0", "--space", &format!("element:{id}")])["error"],
         "layout_unavailable"

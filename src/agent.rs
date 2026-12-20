@@ -348,6 +348,22 @@ impl State {
             Err(error) => Err(error),
         }
     }
+    pub async fn reviewed(&self, id: String, pid: u32) -> Result<TargetBinding> {
+        let mut target = self.target.lock().await;
+        input::check_unlocked().await?;
+        let row = active().await?;
+        if row.pid != Some(pid) || row.id != id {
+            return Err("recovery_mismatch");
+        }
+        Ok(target
+            .insert(BoundWindow {
+                id,
+                pid: Some(pid),
+                recover: false,
+                parents: Vec::new(),
+            })
+            .receipt())
+    }
     pub async fn wait_target(&self, ms: u64) -> Result<TargetBinding> {
         use tokio::time::{Duration, sleep, timeout};
         if !(1..=10000).contains(&ms) {
@@ -411,6 +427,7 @@ impl State {
             | SetValue { id, .. }
             | Window { id, .. } => Some(id),
             Wait { id, watch, .. } => id.as_mut().or(watch.reference()),
+            Recover { window, .. } => Some(window),
             Target { window, .. } => window.as_mut(),
             Find(q) => q.within.as_mut(),
             Screenshot { element, .. } => element.as_mut(),
@@ -626,6 +643,13 @@ fn substitute(value: &mut Value, vars: &HashMap<String, Value>) -> Result<()> {
     let Some(name) = value.as_str().and_then(|s| s.strip_prefix('$')) else {
         return Ok(());
     };
+    if let Some(bound) = name.strip_suffix(".window") {
+        *value = vars.get(bound).ok_or("unknown_variable")?["window"]
+            .as_str()
+            .map(Value::from)
+            .ok_or("missing_target")?;
+        return Ok(());
+    }
     let v = vars.get(name).ok_or("unknown_variable")?;
     let target = if let Some(items) = v["items"].as_array() {
         if items.len() != 1
@@ -665,10 +689,15 @@ impl DesktopBackend {
             progress.step = i + 1;
             let map = step.as_object_mut().ok_or("invalid_script")?;
             let bind = map.remove("as");
-            let condition = map.remove("if");
+            let inverse = map.remove("if_not");
+            let negate = inverse.is_some();
+            if negate && map.contains_key("if") {
+                return Err("invalid_script");
+            }
+            let condition = inverse.or_else(|| map.remove("if"));
             if matches!(
                 map.get("cmd").and_then(Value::as_str),
-                Some("script" | "js" | "transaction")
+                Some("script" | "js" | "transaction" | "recover")
             ) || bind.iter().chain(&condition).any(|s| !s.is_string())
             {
                 return Err("invalid_script");
@@ -680,17 +709,28 @@ impl DesktopBackend {
                 Command::Fill(request) => request.validate()?,
                 _ => {}
             }
-            plan.push((step, bind, condition));
+            plan.push((step, bind, condition, negate));
         }
         let mut vars = HashMap::<String, Value>::new();
         let mut result = Value::Null;
-        for (i, (mut step, bind, condition)) in plan.into_iter().enumerate() {
+        for (i, (mut step, bind, condition, negate)) in plan.into_iter().enumerate() {
             progress.step = i + 1;
             if let Some(cond) = condition {
                 let v = vars
                     .get(cond.as_str().unwrap().trim_start_matches('$'))
                     .ok_or("unknown_variable")?;
-                if v["items"].as_array().is_some_and(Vec::is_empty) || v["matched"] == false {
+                let absent = v["items"].as_array().is_some_and(Vec::is_empty)
+                    || v["matched"] == false
+                    || v["accepted"] == false;
+                if negate
+                    && absent
+                    && (v["partial"] == true
+                        || v["truncated"] == true
+                        || v["skipped"].as_u64().unwrap_or_default() > 0)
+                {
+                    return Err("incomplete_inventory");
+                }
+                if absent != negate {
                     continue;
                 }
             }

@@ -50,6 +50,7 @@ impl DesktopBackend {
     ) -> Result<DesktopResponse> {
         use Command::*;
         let write = !cmd.is_read();
+        crate::recovery::reset();
         if write && !control {
             return Err("read_only");
         }
@@ -83,10 +84,26 @@ impl DesktopBackend {
         );
         use std::sync::atomic::Ordering;
         if write
+            && self.uncertain.load(Ordering::Acquire)
+            && !matches!(
+                cmd,
+                Recover { .. }
+                    | InputSession {
+                        devices: input::Devices::Close
+                    }
+                    | Stream {
+                        operation: input::stream::ScreenCastOperation::Close
+                    }
+            )
+        {
+            return Err("recovery_required");
+        }
+        if write
             && self.paused.load(Ordering::Acquire)
             && !matches!(
                 cmd,
-                Target { clear: false, .. }
+                Recover { .. }
+                    | Target { clear: false, .. }
                     | WaitTarget { .. }
                     | Stream {
                         operation: input::stream::ScreenCastOperation::Close
@@ -139,6 +156,19 @@ impl DesktopBackend {
                 let slot = writer.as_deref_mut().ok_or("read_only");
                 match cmd {
                     SnapshotDiff {} => self.ui(self.repeat_ui().await?).await.map(Reply::Ui),
+                    Recover {
+                        window,
+                        pid,
+                        reviewed,
+                    } => {
+                        if !reviewed || pid == 0 || !self.uncertain.load(Ordering::Acquire) {
+                            return Err("recovery_mismatch");
+                        }
+                        let binding = self.agent.reviewed(window, pid).await?;
+                        self.uncertain.store(false, Ordering::Release);
+                        self.paused.store(false, Ordering::Release);
+                        Ok(Reply::Target(binding))
+                    }
                     Ui(q) => self.ui(q).await.map(Reply::Ui),
                     Pixel(q) => Ok(Reply::Pixel(self.sample(q).await?)),
                     Stream { operation } => Ok(Reply::Stream(self.screen_cast(operation).await?)),
@@ -410,7 +440,13 @@ impl DesktopBackend {
             }),
         )
         .await
-        .map_err(|_| if write { "outcome_unknown" } else { "timeout" })?;
+        .unwrap_or(Err(if write { "outcome_unknown" } else { "timeout" }));
+        if let Some(slot) = writer.as_deref_mut()
+            && matches!(result, Err("outcome_unknown"))
+        {
+            self.uncertain.store(true, Ordering::Release);
+            slot.take();
+        }
         if matches!(result, Err("target_lost")) {
             self.paused.store(true, Ordering::Release);
         }

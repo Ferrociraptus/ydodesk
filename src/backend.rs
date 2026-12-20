@@ -9,12 +9,13 @@ use crate::{
 use tokio::sync::{Mutex, OnceCell, Semaphore};
 
 pub(crate) struct DesktopBackend {
+    pub(crate) uncertain: std::sync::atomic::AtomicBool,
     pub(crate) stream: input::stream::ScreenCastSession,
     paused: std::sync::atomic::AtomicBool,
     pub(crate) events: OnceCell<tokio::sync::watch::Receiver<()>>,
     pub(crate) agent: agent::State,
     pub(crate) access: OnceCell<atspi_connection::AccessibilityConnection>,
-    writes: Mutex<Option<input::Session>>,
+    pub(crate) writes: Mutex<Option<input::Session>>,
     templates: vision::Templates,
     readers: Semaphore,
 }
@@ -24,6 +25,7 @@ impl DesktopBackend {
         Self {
             stream: Default::default(),
             paused: Default::default(),
+            uncertain: Default::default(),
             events: OnceCell::new(),
             agent: agent::State::default(),
             access: OnceCell::new(),

@@ -398,9 +398,14 @@ impl DesktopBackend {
             end: paths[count - 1].end,
         };
         for path in paths {
+            let end = path.end;
+            crate::recovery::stroke(receipt.executed, None);
             let reply = Self::draw(path, slot).await?;
             receipt.verified &= reply.verified == Some(true);
             receipt.executed += 1;
+            if reply.verified == Some(true) {
+                crate::recovery::stroke(receipt.executed, Some(end));
+            }
         }
         Ok(receipt)
     }
@@ -478,7 +483,7 @@ impl DesktopBackend {
         .await?;
         input::send(slot, InputRequest::Gesture { sequence }).await?;
         let verified = first.verified == Some(true);
-        if verified && input::cursor().await? != (a, b) {
+        if verified && input::cursor().await.ok() != Some((a, b)) {
             return Err("outcome_unknown");
         }
         Ok(input::InputReceipt {

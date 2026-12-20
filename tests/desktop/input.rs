@@ -546,6 +546,26 @@ async fn portal_grants_and_order() {
     let invalid = r#"[{"kind":"path","points":[[20,2],[20,3]]},{"kind":"arc"}]"#;
     assert_eq!(bus.run(&["strokes", invalid])["error"], "invalid_path");
     assert!(portal.log.lock().unwrap().is_empty());
+    let window = bus.run(&["toplevels"])["items"][0]["id"].clone();
+    let uncertain=bus.pipe(&["batch","--control","--interactive"], &format!(r#"{{"cmd":"script","steps":[{{"cmd":"status"}},{{"cmd":"strokes","duration_ms":0,"paths":[{{"kind":"path","points":[[20,2],[20,3],[20,2]]}},{{"kind":"path","points":[[20,2],[30,2]]}}]}}]}}
+{{"cmd":"key","chord":"b"}}
+{{"cmd":"status"}}
+{{"cmd":"recover","window":{window},"pid":78,"reviewed":true}}
+{{"cmd":"target","pid":77}}
+{{"cmd":"recover","window":{window},"pid":77,"reviewed":true}}
+{{"cmd":"key","chord":"a"}}"#));
+    assert_eq!(
+        uncertain[0],
+        serde_json::json!({"line":1,"step":2,"executed":1,"error":"outcome_unknown","retry_safe":false,"recovery_required":true,"completed":1,"interrupted":2,"last_verified":[20,2],"continuing":true})
+    );
+    assert_eq!(uncertain[1]["error"], "recovery_required");
+    assert_eq!(uncertain[2]["session_bus"], true);
+    assert_eq!(uncertain[3]["error"], "recovery_mismatch");
+    assert_eq!(uncertain[4]["error"], "recovery_required");
+    assert_eq!(uncertain[5]["bound"], true);
+    assert_eq!(uncertain[6]["sent"], true);
+    assert!(!portal.log.lock().unwrap().iter().any(|e| e == "key:98:1"));
+    portal.log.lock().unwrap().clear();
     assert_eq!(
         bus.run(&[
             "click", "left", "--x", "20", "--y", "2", "--space", "desktop"
@@ -806,7 +826,9 @@ impl RecoveringFocus {
 #[zbus::interface(name = "org.ydodesk.Windows")]
 impl Cursor {
     fn request(&self, data: &str) -> String {
-        assert!(data.contains("pointer"));
+        if !data.contains("pointer") {
+            return r#"{"items":[{"id":"42","pid":77,"active":true}]}"#.into();
+        }
         r#"{"x":20,"y":2}"#.into()
     }
 }

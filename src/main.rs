@@ -10,6 +10,7 @@ mod javascript;
 mod meter;
 mod paths;
 mod pixel;
+mod recovery;
 mod services;
 mod vision;
 mod watch;
@@ -82,6 +83,16 @@ enum Command {
     Ui(agent::Ui),
     /// Repeat the last UI query in this session and return changes only.
     SnapshotDiff {},
+    /// Resume writes after reviewing the effect and confirming the active window and PID.
+    Recover {
+        #[arg(long)]
+        window: String,
+        #[arg(long)]
+        pid: u32,
+        #[arg(long)]
+        #[serde(default)]
+        reviewed: bool,
+    },
     /// Sample a pixel or fingerprint an area without returning an image.
     Pixel(pixel::PixelSampleRequest),
     /// Share one monitor through ScreenCast for on-demand frames in batch or MCP.
@@ -386,15 +397,27 @@ impl DesktopBackend {
         control: bool,
         compact: bool,
     ) -> Result<Value, Value> {
+        recovery::track(self.execute_request(cmd, control, compact)).await
+    }
+
+    async fn execute_request(
+        &self,
+        cmd: Command,
+        control: bool,
+        compact: bool,
+    ) -> Result<Value, Value> {
         if let Command::Js { source, pid, write } = cmd {
             if write && !control {
                 return Err("read_only".into());
             }
             let _guard = self.agent.serial.write().await;
-            return self
-                .javascript(source, pid, write)
-                .await
-                .map_err(Value::from);
+            let result = self.javascript(source, pid, write).await;
+            if matches!(result, Err("outcome_unknown")) {
+                self.uncertain
+                    .store(true, std::sync::atomic::Ordering::Release);
+                self.writes.lock().await.take();
+            }
+            return result.map_err(Value::from);
         }
         let strict = matches!(cmd, Command::Transaction { .. });
         if let Command::Script { steps } | Command::Transaction { steps } = cmd {
@@ -404,7 +427,7 @@ impl DesktopBackend {
                 .script(steps, control, strict, &mut progress)
                 .await
                 .map_err(|error| {
-                    if (strict || compact) && progress.step > 0 {
+                    if (strict || compact || error == "outcome_unknown") && progress.step > 0 {
                         json!({"error":error,"step":progress.step,"executed":progress.executed})
                     } else {
                         Value::from(error)
@@ -531,6 +554,7 @@ fn script_diagnostic(raw: &str, line: usize) -> Value {
             if let Some(map) = step.as_object_mut() {
                 map.remove("as");
                 map.remove("if");
+                map.remove("if_not");
             }
             if let Err(e) = serde_json::from_value::<Command>(step.take()) {
                 let mut out = diagnostic(e, line);
@@ -699,6 +723,9 @@ fn recoverable(e: &Value, read: bool) -> bool {
     matches!(
         code,
         "invalid_command"
+            | "outcome_unknown"
+            | "recovery_required"
+            | "recovery_mismatch"
             | "invalid_condition"
             | "condition_failed"
             | "unknown_variable"
