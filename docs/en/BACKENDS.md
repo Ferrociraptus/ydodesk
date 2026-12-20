@@ -2,7 +2,7 @@
 
 [Русский](../ru/BACKENDS.md) · [Guide](GUIDE.md)
 
-The CLI, batch and MCP enter `Desktop::execute`. For windows and workspaces, [DesktopBackendDispatcher](../../src/wm/mod.rs) selects one [DesktopBackend](../../src/wm/backend.rs). Each implementation identifies its session and handles requests. The dispatcher scopes IDs, checks supported actions and verifies mutations. AT-SPI, input and capture are independent. Changing a window provider grants no devices or screen access.
+CLI, batch and MCP share one [DesktopBackend facade](../../src/backend.rs). The [command dispatcher](../../src/backend/dispatch.rs) checks permissions, bounds execution time and serializes writes. For windows and workspaces, [DesktopBackendDispatcher](../../src/wm/mod.rs) selects one [CompositorBackend](../../src/wm/backend.rs) per operation. It checks session identity, supported actions and the outcome of each change. Selecting a window provider grants no devices or screen access.
 
 | Desktop | Rust | Protocol |
 |---|---|---|
@@ -14,26 +14,40 @@ The CLI, batch and MCP enter `Desktop::execute`. For windows and workspaces, [De
 
 ## Rust dispatch
 
+Seven Rust traits define the supported operations. For example, `search_windows` returns a [WindowInventory](../../src/wm/model.rs) and `read` returns [Content](../../src/accessibility/model.rs) with text, a numeric value or both. An unknown window state is `None`, distinct from `Some(false)`. An incomplete tree traversal suppresses removal reports in `ui --diff`.
+
+The dispatcher returns `DesktopResponse`. Dynamic JSON is used for CLI, batch, MCP and script communication. Sway, KWin and GNOME adapters decode protocol messages directly into Rust types. A field with an invalid type in a read reply produces `invalid_reply`. If a write has an uncertain outcome, check the state before trying again.
+
 ```plantuml
 @startuml
-interface DesktopBackend {
-  name()
-  stamp()
-  request(request)
-  pointer_readback()
-  paired_geometry()
-  event_wait()
-  workspaces(number)
+hide empty members
+class DesktopBackend {
+  dispatch(Command) : Result<DesktopResponse>
 }
-Desktop --> DesktopBackendDispatcher : windows and workspaces
-DesktopBackendDispatcher --> DesktopBackend : detect
-DesktopBackend <|.. KWinDesktopBackend
-DesktopBackend <|.. GnomeShellDesktopBackend
-DesktopBackend <|.. SwayDesktopBackend
-DesktopBackend <|.. WaylandDesktopBackend
-DesktopBackend <|.. X11WindowManagerBackend
-Desktop --> ScreenCastSession : explicit monitor selection
-Desktop --> PixelSampleRequest : sample
+interface WindowManagementBackend
+WindowManagementBackend <|.. DesktopBackend
+interface WorkspaceManagementBackend
+WorkspaceManagementBackend <|.. DesktopBackend
+interface KeyboardInputBackend
+KeyboardInputBackend <|.. DesktopBackend
+interface PointerInputBackend
+PointerInputBackend <|.. DesktopBackend
+interface ScreenCaptureBackend
+ScreenCaptureBackend <|.. DesktopBackend
+interface AccessibilityBackend
+AccessibilityBackend <|.. DesktopBackend
+interface SessionPermissionBackend
+SessionPermissionBackend <|.. DesktopBackend
+DesktopBackend --> DesktopBackendDispatcher
+DesktopBackendDispatcher --> CompositorBackend
+interface CompositorBackend {
+  request(CompositorRequest) : Result<CompositorResponse>
+}
+CompositorBackend <|.. KWinDesktopBackend
+CompositorBackend <|.. GnomeShellDesktopBackend
+CompositorBackend <|.. SwayDesktopBackend
+CompositorBackend <|.. WaylandDesktopBackend
+CompositorBackend <|.. X11WindowManagerBackend
 @enduml
 ```
 

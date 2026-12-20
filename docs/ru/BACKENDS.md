@@ -2,7 +2,7 @@
 
 [English](../en/BACKENDS.md) · [Руководство](GUIDE.md)
 
-CLI, batch и MCP вызывают `Desktop::execute`. Для окон и рабочих столов [DesktopBackendDispatcher](../../src/wm/mod.rs) выбирает одну реализацию [DesktopBackend](../../src/wm/backend.rs). Она идентифицирует сеанс и обрабатывает запросы. Диспетчер привязывает ID к сеансу, проверяет доступность действий и результат изменений. AT-SPI, ввод и захват работают независимо. Смена поставщика окон не выдаёт доступа к устройствам или экрану.
+CLI, batch и MCP используют один [фасад DesktopBackend](../../src/backend.rs). [Диспетчер команд](../../src/backend/dispatch.rs) проверяет права, ограничивает время операции и последовательно выполняет изменения. Для окон и рабочих столов [DesktopBackendDispatcher](../../src/wm/mod.rs) выбирает реализацию [CompositorBackend](../../src/wm/backend.rs) на время операции. Он проверяет принадлежность ID сеансу, доступность действия и результат изменения. Выбор оконного адаптера не даёт разрешения на ввод или захват экрана.
 
 | Окружение | Rust | Протокол |
 |---|---|---|
@@ -14,26 +14,40 @@ CLI, batch и MCP вызывают `Desktop::execute`. Для окон и раб
 
 ## Диспетчеризация в Rust
 
+Семь Rust-трейтов описывают доступные операции. Например, `search_windows` возвращает [WindowInventory](../../src/wm/model.rs), а `read` возвращает [Content](../../src/accessibility/model.rs) с текстом, числовым значением или обоими полями. Для неизвестного состояния окна используется `None`. Оно отличается от `Some(false)`. При неполном обходе дерева `ui --diff` не сообщает об удалении элементов.
+
+Диспетчер возвращает `DesktopResponse`. Динамический JSON используется при обмене с CLI, batch, MCP и скриптами. Адаптеры Sway, KWin и GNOME преобразуют сообщения протокола непосредственно в структуры Rust. Неверный тип поля в ответе на чтение приводит к `invalid_reply`. Если результат записи неизвестен, не повторяйте её без проверки состояния.
+
 ```plantuml
 @startuml
-interface DesktopBackend {
-  name()
-  stamp()
-  request(request)
-  pointer_readback()
-  paired_geometry()
-  event_wait()
-  workspaces(number)
+hide empty members
+class DesktopBackend {
+  dispatch(Command) : Result<DesktopResponse>
 }
-Desktop --> DesktopBackendDispatcher : окна и рабочие столы
-DesktopBackendDispatcher --> DesktopBackend : выбор реализации
-DesktopBackend <|.. KWinDesktopBackend
-DesktopBackend <|.. GnomeShellDesktopBackend
-DesktopBackend <|.. SwayDesktopBackend
-DesktopBackend <|.. WaylandDesktopBackend
-DesktopBackend <|.. X11WindowManagerBackend
-Desktop --> ScreenCastSession : явный выбор монитора
-Desktop --> PixelSampleRequest : проверка цвета
+interface WindowManagementBackend
+WindowManagementBackend <|.. DesktopBackend
+interface WorkspaceManagementBackend
+WorkspaceManagementBackend <|.. DesktopBackend
+interface KeyboardInputBackend
+KeyboardInputBackend <|.. DesktopBackend
+interface PointerInputBackend
+PointerInputBackend <|.. DesktopBackend
+interface ScreenCaptureBackend
+ScreenCaptureBackend <|.. DesktopBackend
+interface AccessibilityBackend
+AccessibilityBackend <|.. DesktopBackend
+interface SessionPermissionBackend
+SessionPermissionBackend <|.. DesktopBackend
+DesktopBackend --> DesktopBackendDispatcher
+DesktopBackendDispatcher --> CompositorBackend
+interface CompositorBackend {
+  request(CompositorRequest) : Result<CompositorResponse>
+}
+CompositorBackend <|.. KWinDesktopBackend
+CompositorBackend <|.. GnomeShellDesktopBackend
+CompositorBackend <|.. SwayDesktopBackend
+CompositorBackend <|.. WaylandDesktopBackend
+CompositorBackend <|.. X11WindowManagerBackend
 @enduml
 ```
 
