@@ -97,8 +97,8 @@ jobs:
             target/packages/SHA256SUMS
 
   release:
-    name: Publish verified packages for 0.1.0
-    if: github.event_name == 'push' && github.ref == 'refs/tags/0.1.0'
+    name: Publish verified packages for 0.1.1
+    if: github.event_name == 'push' && github.ref == 'refs/tags/0.1.1'
     needs: packages
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -122,16 +122,19 @@ jobs:
             --notes-file - "$deb" "$rpm" SHA256SUMS <<'NOTES'
           **Give your agent a way to read and operate Linux desktop apps without a screenshot for every step.**
 
-          - Inspect accessible controls, edit text and verify values through AT-SPI.
-          - Use the Rust CLI, ordered JSON Lines or the local MCP tool `desktop`.
-          - Reuse bounded JavaScript workflows with fresh arguments in one session.
-          - Check window identity before sending input and read back the result.
+          ### Changes since 0.1.0
+
+          - Keep interactive sessions open on a mismatched application PID. Inspect focus before continuing.
+          - Accept `activate` for window focus and `text` for the JSON fill value. Conflicting fields are rejected.
+          - Show launch binding and window focus examples in the command schema.
+          - Report `unsupported_keymap` for unmappable KWin input before sending any keys. Use AT-SPI fill for Unicode.
+          - Add integration coverage for focus loss, stale scope, Cyrillic text and KCalc input.
 
           ### Install on x86-64 Linux
 
-          Download the unsigned DEB or RPM and compare its SHA-256 digest with `SHA256SUMS`. Run `sudo apt install ./ydodesk_0.1.0-1_amd64.deb` or `sudo dnf install ./ydodesk-0.1.0-1.x86_64.rpm`.
+          Download the unsigned DEB or RPM and compare its SHA-256 digest with `SHA256SUMS`. Run `sudo apt install ./ydodesk_0.1.1-1_amd64.deb` or `sudo dnf install ./ydodesk-0.1.1-1.x86_64.rpm`.
 
           In your graphical session, run `ydodesk status`. Add the optional agent skill with `npx skills add Ferrociraptus/ydodesk --skill ydodesk`.
 
-          [Getting started](https://github.com/Ferrociraptus/ydodesk/tree/0.1.0#getting-started) · [English](https://github.com/Ferrociraptus/ydodesk/blob/0.1.0/docs/en/README.md) · [Русский](https://github.com/Ferrociraptus/ydodesk/blob/0.1.0/docs/ru/README.md)
+          [Getting started](https://github.com/Ferrociraptus/ydodesk/tree/0.1.1#getting-started) · [English](https://github.com/Ferrociraptus/ydodesk/blob/0.1.1/docs/en/README.md) · [Русский](https://github.com/Ferrociraptus/ydodesk/blob/0.1.1/docs/ru/README.md)
           NOTES

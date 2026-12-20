@@ -4,7 +4,7 @@
 
 | Task | Entry point | Invariant |
 |---|---|---|
-| Linux CI and packages | [GitHub Actions](.github/workflows/linux.yml), [Makefile](packaging/Makefile), [DEB](packaging/debian.control), [RPM](packaging/ydodesk.spec) | Both packages contain the same tested static executable. No capture registration or install hooks. Only the 0.1.0 tag can publish the verified packages. |
+| Linux CI and packages | [GitHub Actions](.github/workflows/linux.yml), [Makefile](packaging/Makefile), [DEB](packaging/debian.control), [RPM](packaging/ydodesk.spec) | Both packages contain the same tested static executable. No capture registration or install hooks. Only the 0.1.1 tag can publish the verified packages. |
 | Window projections and diagnosis | [probes](src/probes.rs), [apps](src/apps.rs), [agent](src/agent.rs) | Session refs share the UI cache. Binding is a read. Launch with bind requires a new unique active app ID. Probe process, windows, AT-SPI and input independently. |
 | Direct KWin images | [capture](src/capture/kwin.rs), [optional desktop entry](bridges/kwin/ydodesk.desktop.in), [virtual test](tests/kcalc.rs) | Explicit provider only. CaptureArea uses signed logical output offsets and bounded raw frames. Never fall back after denial. |
 | CLI, JSON Lines, MCP schema | [src/main.rs](src/main.rs) — `Cli`, `Command`, `Request`, `run`, `Server::desktop` | One typed command vocabulary. Only CLI starts a transport |

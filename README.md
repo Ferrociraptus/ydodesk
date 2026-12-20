@@ -26,10 +26,10 @@ Download the **DEB** or **RPM** from [GitHub Releases](https://github.com/Ferroc
 
 ```sh
 # Fedora
-sudo dnf install ./ydodesk-0.1.0-1.x86_64.rpm
+sudo dnf install ./ydodesk-0.1.1-1.x86_64.rpm
 
 # Debian or Ubuntu
-sudo apt install ./ydodesk_0.1.0-1_amd64.deb
+sudo apt install ./ydodesk_0.1.1-1_amd64.deb
 ```
 
 <details>
