@@ -90,7 +90,34 @@ async fn app_catalog() {
     let bus = Bus::new();
     let conn = bus.connect().await;
     screen(&conn, false).await;
-    let dir = tempfile::tempdir().unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::Builder::new()
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .unwrap();
+    let _socket = std::os::unix::net::UnixListener::bind(dir.path().join("wayland-7")).unwrap();
+    let auth = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+    struct SessionEnvironment(Vec<String>);
+    #[zbus::interface(name = "org.freedesktop.systemd1.Manager")]
+    impl SessionEnvironment {
+        #[zbus(property)]
+        fn environment(&self) -> Vec<String> {
+            self.0.clone()
+        }
+    }
+    conn.request_name("org.freedesktop.systemd1").await.unwrap();
+    conn.object_server()
+        .at(
+            "/org/freedesktop/systemd1",
+            SessionEnvironment(vec![
+                "DISPLAY=:83".into(),
+                "WAYLAND_DISPLAY=wayland-7".into(),
+                format!("XDG_RUNTIME_DIR={}", dir.path().display()),
+                format!("XAUTHORITY={}", auth.path().display()),
+            ]),
+        )
+        .await
+        .unwrap();
     let root = dir.path().join("applications");
     std::fs::create_dir(&root).unwrap();
     for (file, hidden) in [("sample", false), ("hidden", true)] {
@@ -100,6 +127,11 @@ async fn app_catalog() {
         let r = binary()
             .env("DBUS_SESSION_BUS_ADDRESS", &bus.address)
             .env("XDG_DATA_HOME", dir.path())
+            .env("XDG_RUNTIME_DIR", dir.path())
+            .env("WAYLAND_DISPLAY", "wayland-7")
+            .env_remove("SSH_CONNECTION")
+            .env_remove("SSH_TTY")
+            .env_remove("YDODESK_NO_DISCOVERY")
             .env("XDG_DATA_DIRS", dir.path())
             .env_remove("DISPLAY")
             .env_remove("XAUTHORITY")

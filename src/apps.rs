@@ -133,8 +133,17 @@ pub async fn execute(q: App) -> Result<Value> {
             .remove(query.trim_end_matches(".desktop"))
             .ok_or("app_not_found")?;
         input::check_unlocked().await?;
+        let xwayland = crate::environment::launch_display().await;
         let result = tokio::task::spawn_blocking(move || {
-            std::process::Command::new("gio")
+            use std::os::unix::process::CommandExt;
+            let mut launcher = std::process::Command::new("gio");
+            if let Some((display, authority)) = xwayland {
+                launcher
+                    .env("DISPLAY", display)
+                    .env("XAUTHORITY", authority);
+            }
+            launcher
+                .process_group(0)
                 .arg("launch")
                 .arg(path)
                 .stdin(std::process::Stdio::null())

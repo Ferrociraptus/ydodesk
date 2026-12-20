@@ -81,6 +81,61 @@ fn prepare(get: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<std::proc
     Some(cmd)
 }
 
+// XCB applications need the credentials of this Wayland session's X server.
+// Never import unrelated environment entries or override an explicit display.
+pub async fn launch_display() -> Option<(String, PathBuf)> {
+    if [
+        "DISPLAY",
+        "XAUTHORITY",
+        "SSH_CONNECTION",
+        "SSH_TTY",
+        "YDODESK_NO_DISCOVERY",
+    ]
+    .iter()
+    .any(|key| env::var_os(key).is_some())
+    {
+        return None;
+    }
+    let runtime = PathBuf::from(env::var_os("XDG_RUNTIME_DIR")?);
+    let wayland = env::var("WAYLAND_DISPLAY").ok()?;
+    let uid = rustix::process::getuid().as_raw();
+    if candidate(&runtime, uid)? != wayland {
+        return None;
+    }
+    let bus = zbus::Connection::session().await.ok()?;
+    let manager = zbus::Proxy::new(
+        &bus,
+        "org.freedesktop.systemd1",
+        "/org/freedesktop/systemd1",
+        "org.freedesktop.systemd1.Manager",
+    )
+    .await
+    .ok()?;
+    let vars: Vec<String> = manager.get_property("Environment").await.ok()?;
+    matching_display(&vars, &wayland, &runtime, uid)
+}
+
+fn matching_display(
+    vars: &[String],
+    wayland: &str,
+    runtime: &Path,
+    uid: u32,
+) -> Option<(String, PathBuf)> {
+    let value = |prefix: &str| vars.iter().find_map(|s| s.strip_prefix(prefix));
+    if value("WAYLAND_DISPLAY=")? != wayland || Path::new(value("XDG_RUNTIME_DIR=")?) != runtime {
+        return None;
+    }
+    let display = value("DISPLAY=")?;
+    display.strip_prefix(':')?.parse::<u16>().ok()?;
+    let authority = PathBuf::from(value("XAUTHORITY=")?);
+    let meta = authority.symlink_metadata().ok()?;
+    (authority.parent() == Some(runtime)
+        && meta.is_file()
+        && meta.uid() == uid
+        && meta.mode() & 0o077 == 0)
+        .then(|| (display.to_owned(), authority))
+}
+
 #[test]
 fn private_socket_selection() {
     use std::os::unix::net::UnixListener;
