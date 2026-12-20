@@ -1,6 +1,8 @@
 use super::{Bus, screen};
 #[path = "dialog.rs"]
 mod dialog;
+#[path = "recovery.rs"]
+mod recovery;
 use atspi::{ObjectRef, ObjectRefOwned, Role, State, StateSet};
 use std::sync::{Arc, Mutex};
 use zbus::{Connection, zvariant::ObjectPath};

@@ -681,7 +681,9 @@ async fn run() -> Result<(), Value> {
                 if let Ok(cmd) = &parsed {
                     cost.cmd = cmd.into();
                 }
-                let read = parsed.as_ref().is_ok_and(Command::is_read);
+                let read = parsed.as_ref().is_ok_and(|cmd| {
+                    cmd.is_read() || matches!(cmd, Command::Js { write: false, .. })
+                });
                 let result = match parsed {
                     Err(e) => Err(diagnostic(
                         e,
@@ -708,6 +710,16 @@ async fn run() -> Result<(), Value> {
                     }
                     Err(mut e) if interactive && recoverable(&e, read) => {
                         e["continuing"] = json!(true);
+                        if matches!(e["error"].as_str(), Some("stale_id" | "not_readable")) {
+                            e["hint"] = json!(if e["error"] == "stale_id" {
+                                "refresh_ui"
+                            } else {
+                                "inspect_interfaces"
+                            });
+                            if !read {
+                                e["retry_safe"] = json!(false);
+                            }
+                        }
                         cost.record(Some(line.len()), &e, true);
                         println!("{e}");
                     }
@@ -743,7 +755,6 @@ fn recoverable(e: &Value, read: bool) -> bool {
             "invalid_reply"
                 | "invalid_field"
                 | "title_requires_titles"
-                | "stale_id"
                 | "no_active_window"
                 | "incomplete_inventory"
                 | "ambiguous_window"
@@ -751,7 +762,6 @@ fn recoverable(e: &Value, read: bool) -> bool {
                 | "layout_unavailable"
                 | "snapshot_required"
                 | "pid_unavailable"
-                | "not_readable"
                 | "dialog_not_found"
                 | "dialog_unavailable"
                 | "ambiguous_dialog"
@@ -765,6 +775,21 @@ fn recoverable(e: &Value, read: bool) -> bool {
     matches!(
         code,
         "invalid_command"
+            | "stale_id"
+            | "not_readable"
+            | "not_table"
+            | "js_arguments"
+            | "js_invalid_name"
+            | "js_name_taken"
+            | "js_name_unknown"
+            | "js_registry_full"
+            | "js_scope_mismatch"
+            | "js_exception"
+            | "js_call_limit"
+            | "js_async_unsupported"
+            | "js_result"
+            | "js_result_limit"
+            | "js_timeout"
             | "element_not_showing"
             | "invalid_file_check"
             | "unsafe_file"

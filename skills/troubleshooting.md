@@ -23,7 +23,11 @@ Plain batch exits on error. With --interactive continue only on continuing=true.
 | stream_required | After explicit authorization open a stream in this controlled batch or MCP session. |
 | invalid_limit | ui and find take 1–512. Narrow by subtree if truncated. |
 | snapshot_required | Take a fresh ui snapshot with the intended scope before diff. |
-| stale_id / ambiguous_window | Refresh inventory, confirm identity and narrow. Never choose the first match by default. |
+| stale_id / ambiguous_window | Refresh the UI or window inventory, confirm identity and narrow. A document rename may invalidate its editor reference. Never pick the first match by default. |
+| not_readable | Check role and interfaces. Use the actual Text or Value child. For a table verify the Table interface before selecting a cell. |
+| js_name_taken / js_name_unknown | A name is immutable inside one session. Check registration and earlier effects before using it again. |
+| js_scope_mismatch | Use the original PID and write mode after checking identity. Use a fresh name for a new scope. |
+| js_call_limit | Inspect applied changes. Split remaining work into groups below 32 calls. |
 | target_lost | Stop input. Check binding, active window and document. Wait with wait-target or explicitly refocus the original window. Recheck effects before continuing. |
 | unknown_field | Inspect suggestion. Check schema with operation. Use chord for key and value for type. Never resend a whole sequence after partial execution. |
 | element_not_showing | Query the focused editable control in the document pane. After save check verify-file with text or same_as. |
