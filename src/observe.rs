@@ -5,8 +5,9 @@ use rmcp::schemars::{self, JsonSchema};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "lowercase", deny_unknown_fields)]
 pub enum Check {
+    Cell { id: String, row: i32, column: i32 },
     Pixel([u32; 2]),
     Text(String),
     Value(String),
@@ -16,10 +17,10 @@ pub enum Check {
 #[derive(Debug, Deserialize, JsonSchema, clap::Args)]
 #[serde(deny_unknown_fields)]
 pub struct Observe {
-    /// JSON array of 1–32 single-key objects (text, value, focused, pixel).
+    /// JSON array of 1–32 checks (text, value, focused, pixel or cell with id, row, column).
     #[arg(value_parser=parse)]
     checks: Checks,
-    /// Use a single frame of an already authorized open stream.
+    /// Use one frame from the explicitly selected native provider or authorized stream.
     #[arg(long)]
     #[serde(default)]
     pub screen: bool,
@@ -39,6 +40,7 @@ fn parse(raw: &str) -> Result<Checks> {
 #[derive(Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Reading {
+    Cell(crate::accessibility::Content),
     Pixel(String),
     Text(crate::accessibility::TextPage),
     Value(f64),
@@ -79,6 +81,8 @@ impl Observe {
                         .await
                         .map_err(|_| "invalid_image")??,
                 ))
+            } else if screen && crate::capture::native()? {
+                Ok(Some(crate::capture::image(None, None).await?))
             } else if screen {
                 Ok(Some(desktop.stream.frame().await?))
             } else {
@@ -90,6 +94,12 @@ impl Observe {
                 let check = &checks.0[i];
                 async move {
                     let id = match check {
+                        Check::Cell { id, row, column } => {
+                            let table = desktop.agent.resolve(id).await?;
+                            let cell = desktop.cell(&table, *row, *column).await?;
+                            let content = desktop.read(&cell.item.id, 0, 256).await?;
+                            return Ok(Some(Reading::Cell(content)));
+                        }
                         Check::Text(id) | Check::Value(id) | Check::Focused(id) => {
                             desktop.agent.resolve(id).await?
                         }

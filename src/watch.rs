@@ -150,6 +150,18 @@ impl DesktopBackend {
                         timeout_ms: None,
                         limit: Some(50),
                     };
+                    if q.dialog {
+                        let dialogs = accessibility::dialogs(a, pid).await?;
+                        if let [id] = dialogs.as_slice() {
+                            let row = self.inspect(id).await?;
+                            if row.role == "alert" && (q.name.is_none() || q.name == row.name) {
+                                return Ok(Match {
+                                    id: Some(id.clone()),
+                                    ..matched
+                                });
+                            }
+                        }
+                    }
                     let found = accessibility::find_once(a, &cmd, &mut pinned, false).await?;
                     if q.dialog || q.appeared {
                         if let Some(row) = found.items.first() {

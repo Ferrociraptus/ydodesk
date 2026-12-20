@@ -167,6 +167,8 @@ pub struct UiSnapshot {
     pid: u32,
     window: Option<String>,
     partial: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    partial_reasons: Vec<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     regions: Option<Vec<CompactRow>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -574,8 +576,9 @@ impl DesktopBackend {
         let mut rows = BTreeMap::new();
         let mut items = Vec::new();
         let mut partial = tree.partial();
+        let mut partial_reasons = tree.partial_reasons;
         // Reserve space for the envelope, including an empty diff/removal list.
-        let mut remaining = q.token_budget.map(|n| n * 3 - 88);
+        let mut remaining = q.token_budget.map(|n| (n * 3).saturating_sub(156));
         for row in tree.items {
             let id = cache.alias(&row.id)?;
             let parent = has(Field::Parent)
@@ -632,6 +635,7 @@ impl DesktopBackend {
                     + 1;
                 if cost > *bytes {
                     partial = true;
+                    partial_reasons.push("token_budget");
                     break;
                 }
                 *bytes -= cost;
@@ -643,6 +647,7 @@ impl DesktopBackend {
             pid,
             window: wid,
             partial,
+            partial_reasons,
             regions: None,
             items: None,
             changed: None,
@@ -670,6 +675,7 @@ impl DesktopBackend {
                     .is_some_and(|n| removed.iter().map(|id| id.len() + 3).sum::<usize>() > n)
                 {
                     result.partial = true;
+                    result.partial_reasons.push("token_budget");
                     return Ok(result);
                 }
                 result.removed = Some(removed);

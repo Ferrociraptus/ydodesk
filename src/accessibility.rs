@@ -108,7 +108,7 @@ async fn inspect_tree(
     ))
 }
 
-async fn app_roots(
+pub(crate) async fn app_roots(
     access: &AccessibilityConnection,
     pid: Option<u32>,
 ) -> Result<Vec<(u32, Object)>> {
@@ -454,7 +454,9 @@ pub(crate) async fn walk(
     let mut seen = HashSet::new();
     let mut items = Vec::new();
     let mut skipped = 0;
-    let mut truncated = false;
+    let mut folded = false;
+    let mut traversal = false;
+    let mut limited = false;
     while !queue.is_empty() && seen.len() < BUDGET {
         let count = queue.len().min(FANOUT).min(BUDGET - seen.len());
         let batch: Vec<_> = queue
@@ -509,6 +511,7 @@ pub(crate) async fn walk(
                         "frame"
                             | "window"
                             | "dialog"
+                            | "alert"
                             | "menu bar"
                             | "tool bar"
                             | "panel"
@@ -564,11 +567,11 @@ pub(crate) async fn walk(
                     || !matches!(node.role, Role::Filler | Role::Panel | Role::Unknown));
             let parent = parents.get(&node.object).cloned().unwrap_or_default();
             if brief && node.role == Role::Table {
-                truncated = true;
+                folded = true;
             }
             for child in children {
                 if queue.len() >= BUDGET {
-                    truncated = true;
+                    traversal = true;
                     break;
                 }
                 if child.name() == node.object.name() && !seen.contains(&child) {
@@ -586,13 +589,13 @@ pub(crate) async fn walk(
             }
             if include {
                 if items.len() == limit {
-                    truncated = true;
+                    limited = true;
                     break;
                 }
                 items.push((node, parent, child_count));
             }
         }
-        if truncated && items.len() == limit {
+        if limited {
             break;
         }
     }
@@ -620,11 +623,22 @@ pub(crate) async fn walk(
             Err(_) => skipped += 1,
         }
     }
+    traversal |= !limited && !queue.is_empty();
+    let partial_reasons = [
+        (folded, "folded"),
+        (traversal, "traversal"),
+        (limited, "limit"),
+        (skipped > 0, "skipped"),
+    ]
+    .into_iter()
+    .filter_map(|(present, reason)| present.then_some(reason))
+    .collect();
     Ok(Tree {
+        partial_reasons,
         items: rows,
         visited: seen.len(),
         skipped,
-        truncated: truncated || !queue.is_empty(),
+        truncated: folded || traversal || limited,
     })
 }
 
@@ -1095,18 +1109,55 @@ pub(crate) async fn dialogs(access: &AccessibilityConnection, pid: u32) -> Resul
     else {
         return Err("incomplete_inventory");
     };
-    Ok(items
-        .into_iter()
-        .filter_map(|v| match v {
-            Entry::Window(w)
-                if w.role == "dialog"
-                    && w.states.as_ref().is_some_and(|s| s.contains(&"active")) =>
-            {
-                Some(w.id)
+    let mut ids = Vec::new();
+    for entry in &items {
+        let Entry::Window(w) = entry else { continue };
+        let states = w.states.as_deref().unwrap_or_default();
+        if !states.contains(&"active") {
+            continue;
+        }
+        if w.role == "dialog"
+            || (w.role == "alert"
+                && states.contains(&"modal")
+                && alert_parent(access, pid, &w.id, &items).await?)
+        {
+            ids.push(w.id.clone());
+        }
+    }
+    Ok(ids)
+}
+
+async fn alert_parent(
+    access: &AccessibilityConnection,
+    pid: u32,
+    id: &str,
+    items: &[Entry],
+) -> Result<bool> {
+    let alert = resolve(access, id).await?.object;
+    let parent = alert
+        .as_accessible_proxy(access.connection())
+        .await
+        .map_err(|_| "incomplete_inventory")?
+        .parent()
+        .await
+        .map_err(|_| "incomplete_inventory")?;
+    if parent.name() != alert.name() {
+        return Ok(false);
+    }
+    let mut windows = 0;
+    for entry in items {
+        if let Entry::Window(w) = entry
+            && matches!(w.role, "frame" | "window" | "dialog")
+        {
+            windows += 1;
+            if parse_id(&w.id)?.1.as_str() == parent.path_as_str() {
+                return Ok(resolve(access, &w.id).await?.object == parent);
             }
-            _ => None,
-        })
-        .collect())
+        }
+    }
+    // Some toolkits expose top-level modal alerts as siblings of the frame.
+    let roots = app_roots(access, Some(pid)).await?;
+    Ok(windows == 1 && roots.iter().any(|(_, app)| app == &parent))
 }
 
 #[derive(serde::Serialize)]

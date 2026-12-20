@@ -76,6 +76,8 @@ pub struct Element {
 
 #[derive(Serialize, PartialEq)]
 pub struct Tree {
+    #[serde(skip)]
+    pub partial_reasons: Vec<&'static str>,
     pub items: Vec<Element>,
     pub visited: usize,
     pub skipped: usize,

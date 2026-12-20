@@ -48,6 +48,8 @@ impl Widget {
             Role::Panel => StateSet::new(State::Enabled | State::Showing | State::Visible),
             Role::Entry => StateSet::new(State::Enabled | State::Focused | State::Editable),
             Role::Window | Role::Dialog => StateSet::new(State::Enabled | State::Active),
+            Role::Alert if self.1 == "Warning" => StateSet::new(State::Active),
+            Role::Alert => StateSet::new(State::Active | State::Modal),
             Role::Label => StateSet::empty(),
             Role::Button => StateSet::new(State::Sensitive),
             _ => StateSet::new(State::Enabled),
@@ -55,9 +57,14 @@ impl Widget {
     }
     #[zbus(property)]
     fn parent(&self, #[zbus(connection)] conn: &Connection) -> ObjectRefOwned {
+        let parent = match self.1 {
+            "Sibling" => "/app",
+            "Orphan" => "/unknown",
+            _ => "/window",
+        };
         ObjectRef::new_owned(
             conn.unique_name().unwrap().to_owned().into_inner(),
-            ObjectPath::try_from("/window").unwrap(),
+            ObjectPath::try_from(parent).unwrap(),
         )
     }
     fn get_children(&self, #[zbus(connection)] conn: &Connection) -> Vec<ObjectRefOwned> {
@@ -132,12 +139,30 @@ async fn direct_table_lookup_checks_owner_and_password() {
         .await
         .unwrap();
     server.at("/label", Grid).await.unwrap();
+    server
+        .at(
+            "/editor",
+            TextField(Arc::new(Mutex::new("42".into())), 0, None),
+        )
+        .await
+        .unwrap();
     let pid = std::process::id().to_string();
     let grid = bus.run(&["find", &pid, "--role", "table"]);
     let id = grid["items"][0]["id"].as_str().unwrap();
     let found = bus.run(&["cell", id, "9999", "0"]);
     assert_eq!(found["item"]["name"], "Message", "{found}");
     assert_eq!(found["rows"], 10000);
+    let check = serde_json::json!({"cell":{"id":id,"row":9999,"column":0}});
+    let checks = serde_json::json!([check, check]);
+    let direct = bus.run(&["observe", &checks.to_string()]);
+    assert_eq!(direct["readings"][1]["cell"]["text"], "42", "{direct}");
+    let batch = serde_json::json!({"cmd":"observe","checks":checks});
+    assert_eq!(bus.pipe(&["batch"], &batch.to_string())[0], direct);
+    let invalid = serde_json::json!([check, {"cell":{"id":id,"row":9999,"column":1}}]);
+    assert_eq!(
+        bus.run(&["observe", &invalid.to_string()])["error"],
+        "cell_unavailable"
+    );
     assert_eq!(
         bus.run(&["cell", found["item"]["id"].as_str().unwrap(), "0", "0"])["error"],
         "not_table"
@@ -608,6 +633,13 @@ async fn compact_session_and_script() {
     assert_eq!(result[2]["name"], "Message");
     let budget = bus.run(&["ui", "--pid", &p, "--all", "--token-budget", "50"]);
     assert_eq!(budget["partial"], true);
+    assert!(
+        budget["partial_reasons"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s == "token_budget")
+    );
     assert!(budget.to_string().len() <= 150);
     assert_eq!(
         bus.run(&["ui", "--pid", &p, "--interfaces", "bogus"])["error"],
@@ -798,6 +830,27 @@ async fn compact_session_and_script() {
         "role,name",
     ]);
     assert_eq!(dialog["items"][0]["name"], "Prompt", "{dialog}");
+    let server = _conn.object_server();
+    for (name, modal) in [
+        ("Warning", false),
+        ("Confirm", true),
+        ("Orphan", false),
+        ("Sibling", true),
+    ] {
+        server.remove::<Widget, _>("/dialog").await.unwrap();
+        server
+            .at("/dialog", Widget(Role::Alert, name, vec![]))
+            .await
+            .unwrap();
+        let alert = bus.run(&["ui", "--pid", &p, "--all", "--active-dialog"]);
+        if modal {
+            assert_eq!(alert["items"][0][2], "alert", "{alert}");
+            let wait = bus.run(&["wait", "--pid", &p, "--dialog", "--name", name]);
+            assert_eq!(wait["matched"], true, "{wait}");
+        } else {
+            assert_eq!(alert["error"], "dialog_not_found");
+        }
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
