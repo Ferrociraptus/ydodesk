@@ -9,6 +9,8 @@ mod eis;
 mod file_check;
 #[path = "desktop/input.rs"]
 mod input;
+#[path = "desktop/named.rs"]
+mod named;
 #[path = "desktop/native.rs"]
 mod native;
 #[path = "desktop/services.rs"]
@@ -59,6 +61,20 @@ fn session_commands() {
                 if cmd["cmd"] == "js" {
                     if cmd["write"] == true {
                         assert_eq!(bus.pipe(&["batch"], line)[0]["error"], "read_only");
+                    } else if cmd["source"].is_null() {
+                        // Each example runs in a fresh process. A reuse must refer to an earlier definition.
+                        assert!(
+                            examples
+                                .lines()
+                                .take_while(|item| *item != line)
+                                .any(|item| {
+                                    let definition: Value = serde_json::from_str(item).unwrap();
+                                    definition["source"].is_string()
+                                        && definition["name"] == cmd["name"]
+                                        && definition["pid"] == cmd["pid"]
+                                })
+                        );
+                        assert_eq!(bus.pipe(&["batch"], line)[0]["error"], "js_name_unknown");
                     } else {
                         assert_eq!(bus.pipe(&["batch"], line)[0]["error"], "lock_state_unknown");
                     }

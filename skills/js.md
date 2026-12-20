@@ -15,6 +15,17 @@ if (field.read().text !== "ok") field.fill("ok");
 field.waitFor({text:"ok", timeout_ms:1200}).matched
 ```
 
+## Reuse a workflow
+
+For repeated work send name, pid, source and args together on the first run. Then omit source, keep the same pid and write flag, and send fresh data in args. Avoid interpolating data into code. Each call starts a fresh worker. Return a short result. Use direct commands for one-off actions.
+
+```jsonl
+{"cmd":"js","pid":123,"name":"check","args":{"id":"@3","want":"ok"},"source":"desktop.element(args.id).read().text===args.want"}
+{"cmd":"js","pid":123,"name":"check","args":{"id":"@7","want":"ready"}}
+```
+
+Up to 16 immutable names per session, 1–32 ASCII letters, digits, _ or -. args defaults to {} and accepts up to 8 KiB of JSON object data. A registered name can survive a failed run. On js_name_taken check prior effects and use a new name for revised code. Use fresh references after a dialog rebuild. Never replay an entire write script after an error.
+
 ## Apply a setting, reopen and check it
 
 Bind the confirmed parent before opening the dialog. For an AT-SPI button inside the open modal use its **observed** id and desktop.dialog. No physical input or binding change is needed for the AT-SPI action. Avoid Enter or a guessed position. A closed dialog alone does not prove persistence.

@@ -71,7 +71,14 @@ enum Command {
     Schema { operation: String },
     /// Run synchronous sandboxed JavaScript. See --skill=js. Use - for CLI stdin.
     Js {
-        source: String,
+        /// Omit only when invoking an existing session script by name.
+        source: Option<String>,
+        /// Register and run once with source, then reuse with the same PID and write mode.
+        #[arg(long)]
+        name: Option<String>,
+        /// JSON object available as args inside the fresh worker (8 KiB maximum).
+        #[arg(long, value_parser = javascript::parse_args)]
+        args: Option<javascript::Args>,
         /// Scope desktop operations to this PID (default: first active application).
         #[arg(long)]
         pid: Option<u32>,
@@ -452,12 +459,21 @@ impl DesktopBackend {
         if let Command::Schema { operation } = cmd {
             return schema::describe(&operation).map_err(Value::from);
         }
-        if let Command::Js { source, pid, write } = cmd {
+        if let Command::Js {
+            source,
+            name,
+            args,
+            pid,
+            write,
+        } = cmd
+        {
             if write && !control {
                 return Err("read_only".into());
             }
             let _guard = self.agent.serial.write().await;
-            let result = self.javascript(source, pid, write).await;
+            let result = self
+                .javascript(source, name, args.unwrap_or_default(), pid, write)
+                .await;
             if matches!(result, Err("outcome_unknown")) {
                 self.uncertain
                     .store(true, std::sync::atomic::Ordering::Release);
@@ -621,7 +637,13 @@ async fn run() -> Result<(), Value> {
     }
     let desktop = DesktopBackend::new();
     match args.command.ok_or("missing_command")? {
-        Command::Js { source, pid, write } if source == "-" => {
+        Command::Js {
+            source: Some(source),
+            name,
+            args: params,
+            pid,
+            write,
+        } if source == "-" => {
             use std::io::Read;
             let mut source = String::new();
             io::stdin()
@@ -631,7 +653,17 @@ async fn run() -> Result<(), Value> {
             let mut cost = meter::Cost::new("js");
             let bytes = source.len();
             let reply = cost
-                .measure(desktop.execute_json(Command::Js { source, pid, write }, true, false))
+                .measure(desktop.execute_json(
+                    Command::Js {
+                        source: Some(source),
+                        name,
+                        args: params,
+                        pid,
+                        write,
+                    },
+                    true,
+                    false,
+                ))
                 .await;
             cost.record_result(bytes, &reply);
             println!("{}", reply?);

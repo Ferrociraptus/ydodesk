@@ -41,7 +41,11 @@ pub fn describe(name: &str) -> Result<Value> {
         "gesture" => json!({"sequence":[{"key":"ctrl+f"},{"wait":100}]}),
         "mouse" => json!({"kind":"path","points":[[12,40],[40,40]],"space":"client"}),
         "observe" => json!({"checks":[{"text":"@1"},{"focused":"@2"}]}),
-        "js" => json!({"source":"desktop.ui({regions:true})"}),
+        "js" => {
+            json!({"name":"lookup","pid":123,"args":{"label":"Apply"},"source":"desktop.ui({names:[args.label],fields:['id']}).items"})
+        }
+        "key" => json!({"chord":"ctrl+s"}),
+        "type" => json!({"value":"example"}),
         "fill" => json!({"id":"@1","value":"example","checks":[{"id":"@2","state":"enabled"}]}),
         "script" | "transaction" => json!({"steps":[{"cmd":"ui","active":true,"regions":true}]}),
         "ui" => json!({"active":true,"regions":true,"token_budget":240}),
@@ -204,6 +208,8 @@ fn examples_decode() {
         "mouse",
         "observe",
         "js",
+        "key",
+        "type",
         "fill",
         "script",
         "transaction",

@@ -19,6 +19,74 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 const LIMIT: usize = 65536;
 const BAD: &str = "js_protocol";
 
+pub(crate) type Args = std::collections::BTreeMap<String, Value>;
+
+pub(crate) fn parse_args(raw: &str) -> Result<Args> {
+    serde_json::from_str(raw).map_err(|_| "js_arguments")
+}
+
+struct Script {
+    source: String,
+    pid: u32,
+    write: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct Scripts(std::sync::Mutex<std::collections::HashMap<String, Script>>);
+
+impl Scripts {
+    // Only immutable source and its scope survive. Each run gets a new worker and arguments.
+    fn resolve(
+        &self,
+        name: Option<String>,
+        source: Option<String>,
+        pid: Option<u32>,
+        write: bool,
+    ) -> Result<String> {
+        if source
+            .as_ref()
+            .is_some_and(|s| s.is_empty() || s.len() > 32768)
+            || pid == Some(0)
+        {
+            return Err("invalid_script");
+        }
+        let Some(name) = name else {
+            return source.ok_or("invalid_script");
+        };
+        if !(1..=32).contains(&name.len())
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        {
+            return Err("js_invalid_name");
+        }
+        let pid = pid.ok_or("js_scope_mismatch")?;
+        let mut scripts = self.0.lock().map_err(|_| BAD)?;
+        if let Some(script) = scripts.get(&name) {
+            if source.is_some() {
+                return Err("js_name_taken");
+            }
+            if script.pid != pid || script.write != write {
+                return Err("js_scope_mismatch");
+            }
+            return Ok(script.source.clone());
+        }
+        let source = source.ok_or("js_name_unknown")?;
+        if scripts.len() >= 16 {
+            return Err("js_registry_full");
+        }
+        scripts.insert(
+            name,
+            Script {
+                source: source.clone(),
+                pid,
+                write,
+            },
+        );
+        Ok(source)
+    }
+}
+
 fn filter() -> Result<BpfProgram> {
     use libc::*;
     let restricted = |fd| {
@@ -195,12 +263,20 @@ fn apply_and_verify(call: Bridge) -> NativeFunction {
     })
 }
 
+#[cfg(test)]
 fn evaluate(source: &str, call: Bridge) -> Result<Value> {
+    evaluate_with_args(source, &json!({}), call)
+}
+
+fn evaluate_with_args(source: &str, args: &Value, call: Bridge) -> Result<Value> {
     let mut ctx = Context::default();
     ctx.runtime_limits_mut().set_loop_iteration_limit(100_000);
     ctx.runtime_limits_mut().set_recursion_limit(128);
     let desktop = api(&mut ctx, None, call);
     ctx.register_global_property(js_string!("desktop"), desktop, Attribute::empty())
+        .map_err(|_| BAD)?;
+    let args = JsValue::from_json(args, &mut ctx).map_err(|_| "js_arguments")?;
+    ctx.register_global_property(js_string!("args"), args, Attribute::CONFIGURABLE)
         .map_err(|_| BAD)?;
     let value = ctx
         .eval(Source::from_bytes(source))
@@ -219,8 +295,8 @@ fn finish(input: impl BufRead) -> Result<Value> {
     std::io::Read::take(input, LIMIT as u64 * 4)
         .read_line(&mut source)
         .map_err(|_| BAD)?;
-    let code: String = serde_json::from_str(&source).map_err(|_| BAD)?;
-    evaluate(&code, exchange)
+    let (code, args): (String, Value) = serde_json::from_str(&source).map_err(|_| BAD)?;
+    evaluate_with_args(&code, &args, exchange)
 }
 
 fn response(result: Result<Value>) -> Value {
@@ -443,13 +519,16 @@ impl DesktopBackend {
 
     pub async fn javascript(
         &self,
-        source: String,
+        source: Option<String>,
+        name: Option<String>,
+        args: Args,
         mut pid: Option<u32>,
         write: bool,
     ) -> Result<Value> {
-        if source.is_empty() || source.len() > 32768 || pid == Some(0) {
-            return Err("invalid_script");
+        if serde_json::to_vec(&args).map_err(|_| "js_arguments")?.len() > 8192 {
+            return Err("js_arguments");
         }
+        let source = self.scripts.resolve(name, source, pid, write)?;
         let mut child = tokio::process::Command::new("/proc/self/exe")
             .arg("__js_worker")
             .env_clear()
@@ -463,7 +542,7 @@ impl DesktopBackend {
         let mut input = child.stdin.take().ok_or(BAD)?;
         let mut output = BufReader::new(child.stdout.take().ok_or(BAD)?);
         tokio::time::timeout(Duration::from_secs(15), async {
-            let mut reply = json!(source);
+            let mut reply = json!([source, args]);
             for count in 0..=32 {
                 let payload = format!("{reply}\n");
                 if payload.len() > 1024 * 1024 {
@@ -522,6 +601,28 @@ impl DesktopBackend {
 }
 
 #[test]
+fn named_script_capacity_and_reuse() {
+    let scripts = Scripts::default();
+    for index in 0..16 {
+        assert!(
+            scripts
+                .resolve(Some(index.to_string()), Some("1".into()), Some(1), false)
+                .is_ok()
+        );
+    }
+    assert_eq!(
+        scripts.resolve(Some("more".into()), Some("1".into()), Some(1), false),
+        Err("js_registry_full")
+    );
+    assert_eq!(
+        scripts
+            .resolve(Some("0".into()), None, Some(1), false)
+            .unwrap(),
+        "1"
+    );
+}
+
+#[test]
 fn typed_bridge_and_limits() {
     use rustix::process::Resource;
     let seen = std::cell::RefCell::new(Vec::new());
@@ -547,10 +648,13 @@ fn typed_bridge_and_limits() {
     let mut sent = Vec::new();
     assert_eq!(transact(json!(3), &b"5\n"[..], &mut sent), Ok(json!(5)));
     assert_eq!(sent, b"3\n");
-    assert_eq!(response(finish(&b"\"2+3\"\n"[..])), json!({"result":5}));
+    assert_eq!(
+        response(finish(&b"[\"2+3\",{}]\n"[..])),
+        json!({"result":5})
+    );
     assert_eq!(response(finish(&b"bad"[..])), json!({"failure":BAD}));
     assert_eq!(
-        response(finish(&b"\"1n\""[..])),
+        response(finish(&b"[\"1n\",{}]"[..])),
         json!({"failure":"js_result"})
     );
     fn fake(message: Value) -> Result<Value> {
