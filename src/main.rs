@@ -222,6 +222,13 @@ enum Command {
         #[arg(allow_negative_numbers = true)]
         value: f64,
     },
+    /// Read up to 16 numeric controls or set comma-separated values and verify the whole group.
+    Values {
+        #[arg(required = true)]
+        ids: Vec<String>,
+        #[arg(long, value_delimiter = ',', allow_hyphen_values = true)]
+        set: Option<Vec<f64>>,
+    },
     /// Invoke an exact advertised action on a result ID.
     Act {
         id: String,
@@ -520,6 +527,7 @@ fn recoverable(e: &Value, read: bool) -> bool {
                 | "snapshot_required"
                 | "pid_unavailable"
                 | "not_readable"
+                | "dialog_not_found"
                 | "dialog_unavailable"
                 | "ambiguous_dialog"
                 | "value_unavailable"

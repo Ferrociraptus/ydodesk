@@ -280,6 +280,16 @@ impl State {
     }
     pub async fn expand(&self, cmd: &mut Command) -> Result<()> {
         use Command::*;
+        if let Values { ids, .. } = cmd {
+            if !(1..=16).contains(&ids.len()) {
+                return Err("invalid_count");
+            }
+            let cache = self.cache.lock().await;
+            for id in ids {
+                *id = cache.resolve(id)?;
+            }
+            return Ok(());
+        }
         let id = match cmd {
             Inspect { id }
             | Read { id, .. }

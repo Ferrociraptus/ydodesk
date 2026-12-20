@@ -34,6 +34,7 @@ impl Command {
                 | Inspect { .. }
                 | Cell { .. }
                 | Wait { .. }
+                | Values { set: None, .. }
                 | Read { .. }
         )
     }
@@ -234,7 +235,8 @@ impl DesktopBackend {
                         if write
                             || matches!(
                                 cmd,
-                                Read { .. }
+                                Values { .. }
+                                    | Read { .. }
                                     | Inspect { .. }
                                     | Wait { .. }
                                     | Cell { .. }
@@ -251,6 +253,9 @@ impl DesktopBackend {
                             )),
                             Snapshot {} => {
                                 Ok(Reply::Inventory(self.inventory(Listing::Snapshot).await?))
+                            }
+                            Values { ids, set } => {
+                                Ok(Reply::Values(self.values(&ids, set.as_deref()).await?))
                             }
                             Find(q) => Ok(Reply::Tree(self.search(q).await?)),
                             Inspect { id } => {

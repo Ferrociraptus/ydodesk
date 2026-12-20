@@ -863,7 +863,89 @@ pub(crate) async fn dialogs(access: &AccessibilityConnection, pid: u32) -> Resul
         .collect())
 }
 
+#[derive(serde::Serialize)]
+pub struct ValuesReceipt {
+    values: Vec<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    matched: Option<bool>,
+}
+
+async fn numbers(
+    access: &AccessibilityConnection,
+    ids: &[String],
+    set: Option<&[f64]>,
+) -> Result<Vec<f64>> {
+    use futures_util::TryStreamExt;
+    stream::iter(0..ids.len())
+        .map(|i| async move {
+            let node = resolve(access, &ids[i]).await?;
+            let proxy = node
+                .object
+                .as_accessible_proxy(access.connection())
+                .await
+                .map_err(|_| "stale_id")?;
+            let interfaces = proxy.proxies().await.map_err(|_| "stale_id")?;
+            let value = interfaces.value().await.map_err(|_| "value_unavailable")?;
+            if let Some(targets) = set {
+                if node.states.contains(State::ReadOnly)
+                    || !node.states.intersects(State::Enabled | State::Sensitive)
+                {
+                    return Err("not_editable");
+                }
+                let (min, max) = tokio::try_join!(value.minimum_value(), value.maximum_value())
+                    .map_err(|_| "value_unavailable")?;
+                if !targets[i].is_finite() || !(min..=max).contains(&targets[i]) {
+                    return Err("invalid_value");
+                }
+            }
+            value
+                .current_value()
+                .await
+                .ok()
+                .filter(|v| v.is_finite())
+                .ok_or("value_unavailable")
+        })
+        .buffered(FANOUT)
+        .try_collect()
+        .await
+}
+
 impl AccessibilityBackend for DesktopBackend {
+    async fn values(&self, ids: &[String], set: Option<&[f64]>) -> Result<ValuesReceipt> {
+        if set.is_some_and(|v| v.len() != ids.len()) {
+            return Err("invalid_count");
+        }
+        let pid = parse_id(ids.first().ok_or("invalid_count")?)?.0;
+        for (i, id) in ids.iter().enumerate() {
+            if parse_id(id)?.0 != pid || ids[..i].contains(id) {
+                return Err("invalid_target");
+            }
+        }
+        let access = self.access().await?;
+        let values = numbers(access, ids, set).await?;
+        let Some(targets) = set else {
+            return Ok(ValuesReceipt {
+                values,
+                matched: None,
+            });
+        };
+        // Coupled controls can change earlier channels. Read the entire group again.
+        for (i, (id, &value)) in ids.iter().zip(targets).enumerate() {
+            async {
+                crate::input::check_unlocked().await?;
+                self.edit(id, Edit::SetValue { value }).await
+            }
+            .await
+            .map_err(|e| if i == 0 { e } else { "outcome_unknown" })?;
+        }
+        let values = numbers(access, ids, None)
+            .await
+            .map_err(|_| "outcome_unknown")?;
+        Ok(ValuesReceipt {
+            matched: Some(values == targets),
+            values,
+        })
+    }
     async fn inventory(&self, request: Listing) -> Result<Inventory> {
         list(self.access().await?, &request).await
     }

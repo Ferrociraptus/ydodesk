@@ -817,6 +817,41 @@ async fn targeted_text_and_numeric_controls() {
             .unwrap()
     };
     let (entry, slider) = (id("entry"), id("slider"));
+    let server = conn.object_server();
+    server.remove::<Widget, _>("/label").await.unwrap();
+    server
+        .at("/label", Widget(Role::Slider, "Channel", vec![]))
+        .await
+        .unwrap();
+    server.at("/label", Meter(1.0)).await.unwrap();
+    let second = bus.run(&["find", &pid, "--name", "Channel"]);
+    let channel = second["items"][0]["id"].as_str().unwrap();
+    assert_eq!(
+        bus.run(&["values", slider, channel, "--set", "1,12"])["error"],
+        "invalid_value"
+    );
+    assert_eq!(
+        bus.run(&["values", slider, channel])["values"],
+        serde_json::json!([0.0, 1.0])
+    );
+    assert_eq!(
+        bus.run(&["values", slider, channel, "--set", "1"])["error"],
+        "invalid_count"
+    );
+    assert_eq!(
+        bus.run(&["values", slider, slider])["error"],
+        "invalid_target"
+    );
+    assert_eq!(
+        bus.run(&["values", slider, channel, "--set", "2.25,4"]),
+        serde_json::json!({"values":[2.5,4.0],"matched":false})
+    );
+    let group = serde_json::json!({"cmd":"values","ids":[slider,channel],"set":[2,1]}).to_string();
+    assert_eq!(bus.pipe(&["batch"], &group)[0]["error"], "read_only");
+    assert_eq!(
+        bus.pipe(&["batch", "--control"], &group)[0]["matched"],
+        true
+    );
     let check = bus.run(&["inspect", entry]);
     assert_eq!(
         check["window_rect"],

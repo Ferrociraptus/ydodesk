@@ -58,6 +58,7 @@ pub(crate) enum DesktopResponse {
     Cell(Box<a::Cell>),
     Content(a::Content),
     Match(a::Match),
+    Values(a::ValuesReceipt),
     Edit(a::EditReceipt),
     App(apps::ApplicationReply),
     Services(services::ServiceReply),
@@ -128,6 +129,7 @@ pub(crate) trait AccessibilityBackend {
     async fn wait_for(&self, id: &str, condition: a::Condition, ms: u64) -> Result<a::Match>;
     async fn inspect(&self, id: &str) -> Result<a::Element>;
     async fn read(&self, id: &str, offset: i32, limit: i32) -> Result<a::Content>;
+    async fn values(&self, ids: &[String], set: Option<&[f64]>) -> Result<a::ValuesReceipt>;
     async fn edit(&self, id: &str, cmd: a::Edit) -> Result<a::EditReceipt>;
 }
 
