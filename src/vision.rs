@@ -88,7 +88,33 @@ pub struct Locate {
 }
 
 #[derive(Default)]
-pub struct Templates(Mutex<HashMap<String, Arc<RgbImage>>>);
+pub struct Templates(Mutex<HashMap<String, Arc<PreparedTemplate>>>);
+
+struct PreparedTemplate {
+    image: RgbImage,
+    probe: (u32, u32),
+}
+
+impl PreparedTemplate {
+    fn new(image: RgbImage) -> Self {
+        // A contrasting detail rejects empty backgrounds cheaply. Every
+        // surviving candidate still has to pass the full RGB comparison.
+        let mut probe = (0, 0);
+        let mut best = 0;
+        if let Some(first) = image.pixels().next() {
+            for (x, y, p) in image.enumerate_pixels() {
+                let contrast = (0..3)
+                    .map(|i| u16::from(p[i].abs_diff(first[i])))
+                    .sum::<u16>();
+                if contrast > best {
+                    probe = (x, y);
+                    best = contrast;
+                }
+            }
+        }
+        Self { image, probe }
+    }
+}
 
 pub(crate) fn decode(path: &str, side: u32) -> Result<RgbImage> {
     const MAX: u64 = 32 * 1024 * 1024;
@@ -195,20 +221,27 @@ pub async fn analyze(
 
 type Hit = (u64, u32, u32);
 
+#[cfg(test)]
+mod matching_tests;
+
 fn scan(
     src: &RgbImage,
-    pattern: &RgbImage,
+    prepared: &PreparedTemplate,
     area: [u32; 4],
     threshold: f64,
     limit: usize,
 ) -> Result<Vec<Hit>> {
+    let pattern = &prepared.image;
     let [left, top, width, height] = area;
     let (w, h) = pattern.dimensions();
-    if w > width || h > height {
+    if w == 0 || h == 0 || w > width || h > height {
         return Ok(Vec::new());
     }
     let stride = src.width() as usize * 3;
     let len = w as usize * 3;
+    let (px, py) = prepared.probe;
+    let offset = py as usize * stride + px as usize * 3;
+    let probe = pattern.get_pixel(px, py).0;
     let max = ((1.0 - threshold) * pattern.as_raw().len() as f64 * 255.0 + 1e-8) as u64;
     let deadline = Instant::now() + Duration::from_secs(3);
     // Keep only the best limit + 1 in each row. The extra match prevents ambiguous moves.
@@ -216,13 +249,18 @@ fn scan(
         .into_par_iter()
         .map(|y| {
             let mut hits = Vec::new();
+            let mut cutoff = max;
             'position: for x in left..=left + width - w {
                 let start = y as usize * stride + x as usize * 3;
+                if (x - left) % 256 == 0 && Instant::now() >= deadline {
+                    return Err("search_budget_exceeded");
+                }
+                if cutoff == 0 && src.as_raw()[start + offset..start + offset + 3] != probe {
+                    continue;
+                }
                 let mut error = 0;
                 for (i, row) in pattern.as_raw().chunks_exact(len).enumerate() {
-                    if ((i == 0 && (x - left) % 256 == 0) || (i > 0 && i % 64 == 0))
-                        && Instant::now() >= deadline
-                    {
+                    if i > 0 && i % 64 == 0 && Instant::now() >= deadline {
                         return Err("search_budget_exceeded");
                     }
                     let offset = start + i * stride;
@@ -234,7 +272,7 @@ fn scan(
                     } else {
                         for (a, b) in row.iter().zip(sample) {
                             error += u64::from(a.abs_diff(*b));
-                            if error > max {
+                            if error > cutoff {
                                 continue 'position;
                             }
                         }
@@ -244,7 +282,8 @@ fn scan(
                 if hits.len() > limit {
                     hits.sort_unstable();
                     hits.truncate(limit + 1);
-                    if hits[limit].0 == 0 {
+                    cutoff = hits[limit].0;
+                    if cutoff == 0 {
                         break;
                     }
                 }
@@ -259,7 +298,7 @@ fn scan(
 }
 
 impl Templates {
-    async fn load(&self, path: String) -> Result<Arc<RgbImage>> {
+    async fn load(&self, path: String) -> Result<Arc<PreparedTemplate>> {
         if let Some(name) = path.strip_prefix('@') {
             return self
                 .0
@@ -269,9 +308,11 @@ impl Templates {
                 .cloned()
                 .ok_or("unknown_template");
         }
-        tokio::task::spawn_blocking(move || decode(&path, 1024).map(Arc::new))
-            .await
-            .map_err(|_| "invalid_image")?
+        tokio::task::spawn_blocking(move || {
+            decode(&path, 1024).map(PreparedTemplate::new).map(Arc::new)
+        })
+        .await
+        .map_err(|_| "invalid_image")?
     }
 
     pub async fn store(&self, name: String, path: String) -> Result<TemplateInfo> {
@@ -290,8 +331,8 @@ impl Templates {
         }
         let reply = TemplateInfo {
             name: name.clone(),
-            width: image.width(),
-            height: image.height(),
+            width: image.image.width(),
+            height: image.image.height(),
         };
         map.insert(name, image);
         Ok(reply)
@@ -366,6 +407,7 @@ impl Templates {
             )
             .await;
         };
+        let pattern = &pattern.image;
         let (w, h) = pattern.dimensions();
         let matches = hits
             .iter()
