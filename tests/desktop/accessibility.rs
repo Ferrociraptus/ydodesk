@@ -284,6 +284,42 @@ async fn sandboxed_desktop_javascript() {
         .unwrap();
     let pid = std::process::id().to_string();
     let js = |s: &str| bus.run(&["js", "--pid", &pid, s]);
+    let write = |s: &str| bus.run(&["js", "--write", "--pid", &pid, s]);
+    let scope = write(
+        "desktop.bind(); desktop.bind(); desktop.refocus(); desktop.waitMs(1); desktop.window()",
+    );
+    assert_eq!(scope["result"]["pid"], std::process::id(), "{scope}");
+    assert_eq!(scope["calls"], 5);
+    assert_eq!(js("desktop.bind()")["error"], "read_only");
+    assert_eq!(js("desktop.waitMs(1001)")["error"], "js_arguments");
+    assert_eq!(
+        bus.run(&["js", "--pid", "1", "desktop.window()"])["error"],
+        "wrong_app"
+    );
+    assert_eq!(
+        js("desktop.dialog({action:'accept',id:'1:/foreign'})")["error"],
+        "wrong_app"
+    );
+    assert_eq!(write("desktop.key('a')")["error"], "invalid_target");
+    for (source, error) in [
+        ("desktop.transition('dialog')", "invalid_target"),
+        ("desktop.transition('parent')", "target_lost"),
+        ("desktop.transition('unknown')", "js_arguments"),
+        ("desktop.key(42)", "js_arguments"),
+        (
+            "desktop.click({button:'left',space:'desktop',x:1,y:2})",
+            "js_arguments",
+        ),
+        ("desktop.click({x:1,y:2})", "js_arguments"),
+        ("desktop.strokes({paths:[]})", "invalid_count"),
+        (
+            "desktop.strokes({paths:[{kind:'path',space:'desktop'}]})",
+            "js_arguments",
+        ),
+    ] {
+        let out = write(&format!("desktop.bind(); {source}"));
+        assert_eq!(out["error"], error, "{source} => {out}");
+    }
     assert_eq!(bus.pipe(&["js", "-"], "2+3")[0]["result"], 5);
     assert_eq!(js("")["error"], "invalid_script");
     assert_eq!(js("throw 'private'")["error"], "js_exception");

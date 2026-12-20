@@ -1,4 +1,4 @@
-//! A disposable Boa process speaks bounded JSON Lines to a typed AT-SPI broker.
+//! A disposable Boa process speaks bounded JSON Lines to a PID-scoped broker.
 use crate::{DesktopBackend, Result};
 use boa_engine::{
     Context, JsNativeError, JsValue, NativeFunction, Source, js_string, object::ObjectInitializer,
@@ -120,7 +120,22 @@ fn api(ctx: &mut Context, id: Option<&str>, call: Bridge) -> JsValue {
             "inspect", "read", "waitFor", "focus", "fill", "setValue", "click", "act",
         ]
     } else {
-        &["ui", "find", "getByRole", "element", "color"]
+        &[
+            "ui",
+            "find",
+            "getByRole",
+            "element",
+            "color",
+            "dialog",
+            "window",
+            "bind",
+            "transition",
+            "refocus",
+            "waitMs",
+            "key",
+            "click",
+            "strokes",
+        ]
     };
     for &method in methods {
         let is_element = id.is_some();
@@ -154,7 +169,30 @@ fn api(ctx: &mut Context, id: Option<&str>, call: Bridge) -> JsValue {
         });
         obj.function(function, js_string!(method), 0);
     }
+    if id.is_none() {
+        obj.function(apply_and_verify(call), js_string!("applyAndVerify"), 2);
+    }
     obj.build().into()
+}
+
+// Keep the callback inside Boa. Only the typed dialog request crosses the broker.
+fn apply_and_verify(call: Bridge) -> NativeFunction {
+    NativeFunction::from_copy_closure(move |_, args, ctx| {
+        let invalid =
+            || JsNativeError::typ().with_message("expected button id and synchronous check");
+        let [id, check] = args else {
+            return Err(invalid().into());
+        };
+        let id = id.as_string().ok_or_else(invalid)?.to_std_string_escaped();
+        let check = check.as_callable().ok_or_else(invalid)?;
+        let reply = call(json!({"method":"dialog","args":[{"id":id,"action":"accept"}]}))
+            .map_err(|_| invalid())?;
+        if reply["closed"] != true || reply["accepted"] != true {
+            return Ok(JsValue::from(false));
+        }
+        let result = check.call(&JsValue::undefined(), &[], ctx)?;
+        Ok(JsValue::from(result.as_boolean().ok_or_else(invalid)?))
+    })
 }
 
 fn evaluate(source: &str, call: Bridge) -> Result<Value> {
@@ -210,12 +248,103 @@ fn options(arg: Option<&Value>, allowed: &[&str]) -> Result<Value> {
 }
 
 impl DesktopBackend {
+    // The outer JS execution holds the session lock. Only an explicit bind can
+    // establish a target, and existing bindings cannot be silently replaced.
+    async fn js_window(
+        &self,
+        method: &str,
+        args: &[Value],
+        pid: u32,
+        write: bool,
+    ) -> Result<Value> {
+        let bad = "js_arguments";
+        if method == "window" {
+            let row = crate::agent::active().await?;
+            if row.pid != Some(pid) {
+                return Err("wrong_app");
+            }
+            return Ok(json!({
+                "id":row.id,"pid":pid,"geometry":row.geometry,"client_geometry":row.client_geometry
+            }));
+        }
+        if !write {
+            return Err("read_only");
+        }
+        let binding = self.agent.binding().await?;
+        if method == "bind" && !binding.bound {
+            return Ok(json!(
+                self.dispatch(
+                    crate::Command::Target {
+                        window: None,
+                        pid: Some(pid),
+                        clear: false,
+                        recover: false,
+                        transition: None,
+                    },
+                    true
+                )
+                .await?
+            ));
+        }
+        if binding.pid != Some(pid) {
+            return Err("invalid_target");
+        }
+        let value = args.first().ok_or(bad);
+        let request = match method {
+            "refocus" => json!({"cmd":"refocus"}),
+            "transition" => match value?.as_str() {
+                Some("dialog") => json!({"cmd":"target","transition":"dialog",
+                    "window":crate::agent::active().await?.id}),
+                Some("parent") => json!({"cmd":"target","transition":"parent"}),
+                _ => return Err(bad),
+            },
+            "bind" if binding.active == Some(true) => return Ok(json!(binding)),
+            "bind" => return Err("target_lost"),
+            "key" => json!({"cmd":"key","chord":value?}),
+            "click" | "strokes" => {
+                let mut req = value?.clone();
+                let outside = |v: &Value| v.get("space").is_some_and(|s| s != "client");
+                if !req.is_object()
+                    || outside(&req)
+                    || req["paths"]
+                        .as_array()
+                        .is_some_and(|paths| paths.iter().any(outside))
+                    || method == "click" && (req["x"].is_null() || req["y"].is_null())
+                {
+                    return Err(bad);
+                }
+                req["space"] = json!("client");
+                req["cmd"] = json!(method);
+                req
+            }
+            _ => return Err(BAD),
+        };
+        let cmd = serde_json::from_value(request).map_err(|_| bad)?;
+        Ok(json!(self.dispatch(cmd, true).await?))
+    }
+
     async fn js_call(&self, msg: Value, pid: u32, write: bool) -> Result<Value> {
         let method = msg["method"].as_str().ok_or(BAD)?;
         let args = msg["args"].as_array().ok_or(BAD)?;
         let bad = "js_arguments";
         let arg = || args.first().and_then(Value::as_str).ok_or(bad);
         let locator = method == "getByRole";
+        if method == "waitMs" {
+            let ms = args
+                .first()
+                .and_then(Value::as_u64)
+                .filter(|n| *n <= 1000)
+                .ok_or(bad)?;
+            tokio::time::sleep(Duration::from_millis(ms)).await;
+            return Ok(Value::Null);
+        }
+        if matches!(
+            method,
+            "window" | "bind" | "refocus" | "transition" | "key" | "strokes"
+        ) || method == "click" && msg["id"].is_null()
+        {
+            return self.js_window(method, args, pid, write).await;
+        }
         let mut req = match method {
             "ui" => options(
                 args.first(),
@@ -232,6 +361,7 @@ impl DesktopBackend {
                     "active_dialog",
                     "interactive_only",
                     "roles",
+                    "names",
                     "interfaces",
                     "regions",
                     "token_budget",
@@ -259,7 +389,8 @@ impl DesktopBackend {
                 q["limit"] = json!(2);
                 q
             }
-            "color" => options(args.first(), &["red", "green", "blue", "set"])?,
+            "color" => options(args.first(), &["red", "green", "blue", "set", "expect"])?,
+            "dialog" => options(args.first(), &["id", "action"])?,
             "element" => json!({"id":arg()?}),
             "read" => options(args.first(), &["limit", "offset"])?,
             "waitFor" => options(args.first(), &["text", "value", "state", "timeout_ms"])?,
@@ -272,7 +403,7 @@ impl DesktopBackend {
         let scoped = matches!(method, "ui" | "find" | "getByRole");
         if scoped {
             req["pid"] = json!(pid);
-        } else if !matches!(method, "element" | "color") {
+        } else if !matches!(method, "element" | "color" | "dialog") {
             req["id"] = msg["id"].clone();
         }
         for field in ["within", "id", "red", "green", "blue"] {
@@ -426,6 +557,7 @@ fn typed_bridge_and_limits() {
         match message["method"].as_str().unwrap() {
             "getByRole" | "element" => Ok(json!("example")),
             "read" => Ok(json!({"text":"test"})),
+            "dialog" => Ok(json!({"accepted":true,"closed":message["args"][0]["id"]=="@1"})),
             _ => Err(BAD),
         }
     }
@@ -436,6 +568,19 @@ fn typed_bridge_and_limits() {
         ),
         Ok(json!("test"))
     );
+    for (script, expected) in [
+        (
+            "desktop.applyAndVerify('@1',()=>desktop.element('x').read().text==='test')",
+            true,
+        ),
+        ("desktop.applyAndVerify('@1',()=>false)", false),
+        ("desktop.applyAndVerify('@2',()=>{throw 0})", false),
+    ] {
+        assert_eq!(evaluate(script, fake), Ok(json!(expected)));
+    }
+    for args in ["", "1,()=>true", "'@1',42", "'@1',()=>({})"] {
+        assert!(evaluate(&format!("desktop.applyAndVerify({args})"), fake).is_err());
+    }
     assert!(evaluate("desktop.ui()", fake).is_err());
     assert!(evaluate("desktop.find(1,2,3)", fake).is_err());
     assert!(evaluate("Promise.resolve(1)", fake).is_err());
