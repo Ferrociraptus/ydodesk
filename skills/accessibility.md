@@ -1,5 +1,7 @@
 # Find and verify controls
 
+For an authorized visible crop, use `screenshot --element ID` with a full ID or a session reference. Check the vision topic for portal restrictions.
+
 In one batch or MCP session, start with the first line. Substitute observed references in later requests.
 
 ```jsonl

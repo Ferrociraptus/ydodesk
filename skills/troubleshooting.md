@@ -1,9 +1,12 @@
 # Recover without repeating writes
 
-A batch exits on the first error. A new process needs fresh references, bindings and grants. In MCP check isError and structuredContent. Earlier script steps can remain effective.
+Plain batch exits on error. With --interactive continue only on continuing=true. A new process needs fresh references and bindings. In MCP check isError and structuredContent. Earlier script steps can remain effective.
 
 | Signal | Next check |
 |---|---|
+| wayland_display=false | Start from the intended desktop. Discovery needs one owned wayland-N socket and a local bus in a private runtime directory. Never guess a display. |
+| invalid_segments / invalid_duration | For mouse use 2–60 segments and 0–4800 ms. |
+| permission_busy / secret_service_unavailable | Check for another grant operation or a missing secret-tool and unlocked Secret Service. |
 | invalid_command | Batch line and script validation step count from 1. Check missing_field or reason. Use `ydodesk COMMAND --help` for arguments and MCP schema for JSON keys. |
 | invalid_target / invalid_timeout | For app wait use one PID or one identifier. Timeout is 1–60000 ms. |
 | invalid_limit | ui and find take 1–512. Narrow by subtree if truncated. |

@@ -1,5 +1,7 @@
 # Draw with the application's tools
 
+Mouse paths accept 2–60 segments and 0–4800 ms. For an authorized element preview see `ydodesk --skill=vision`.
+
 Honor the requested method. Never substitute an imported image or generated document. Confirm the document, brush, color, zoom and canvas bounds. Start a new document when requested. After dismissing a dialog, wait for the intended compositor window to regain focus. A missing dialog in AT-SPI is insufficient.
 
 After input consent pin the active window. Run `client-map` after layout changes. Check window and size. Pass local AT-SPI window_rect points directly with `--space client`. Each command refreshes scale and offset. Applying either again moves the stroke. The client includes toolbars. A zero canvas origin alone gives no reliable canvas bounds.

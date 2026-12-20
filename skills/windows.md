@@ -1,5 +1,11 @@
 # Identify the window
 
+For launchers that terminate children on exit, keep a separate batch open for launching. Replace DESKTOP_ID with an actual search result.
+
+```jsonl
+{"cmd":"app","operation":"launch","query":"DESKTOP_ID"}
+```
+
 Use `apps` for registered AT-SPI processes and `windows --pid PID` for their accessible top levels. Use `toplevels` for compositor IDs and supported actions. Keep the two ID types separate.
 
 1. For an installed application, use `app search QUERY` then `app launch DESKTOP_ID`. Launch can reuse a process. Use `app wait --pid PID --timeout-ms 30000` for a known PID or `app wait APP_ID` for an exact compositor app_id. Supply one selector. A desktop file ID can differ from app_id.

@@ -1,5 +1,9 @@
 # Authorized input
 
+Use `ydodesk batch --interactive --control` for one request at a time. Wait for each reply. A validation error with continuing=true keeps the process alive. Correct the request and verify prior effects. Plain batch stops on error.
+
+RemoteDesktop v2 may restore a previous grant for the exact device set. Only the owner should opt in with `ydodesk permissions grant --devices both`. Use `permissions status` for the same set. `permissions revoke` forgets its local token. Close active sessions separately. Never read or print secrets. A portal may still prompt.
+
 Check `status` and `capabilities`. In one controlled process request keyboard, pointer or both as needed. Let the user authorize the portal. Recheck the intended active window after consent, then bind its observed ID. Example JSON Lines for pointer control:
 
 ```jsonl
@@ -17,6 +21,8 @@ Replace @w1 and confirm the document before moving. Check `pointer` where availa
 - move and drag default to relative offsets. For absolute logical positions use `--space client`, `--space output:NAME` or `--space desktop`. Read signed logical_position and logical_size from `outputs`. Portal absolute motion needs cursor readback.
 - For explicitly configured YDODESK_INPUT=wayland check wayland_input in outputs. Native input has no consent prompt or global cursor query. Use zero duration for native absolute moves. Never change backend or start a lock supervisor to overcome denial.
 - `click left --count 2` uses the current pointer. Positive scroll goes down or right. Use `key ctrl+s` only for an authorized save. Pair presses and releases in one gesture.
+
+For keyboard shortcuts use the chord field, e.g. `{"cmd":"key","chord":"ctrl+f"}` with a keyboard grant.
 
 ## Ordered operations
 
