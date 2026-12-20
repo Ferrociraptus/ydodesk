@@ -1,6 +1,59 @@
 use super::*;
 use serde_json::json;
 
+#[test]
+fn desktop_regression_discovery_and_typing() {
+    let bus = Bus::new();
+    let app = bus.run(&["schema", "app"]);
+    assert_eq!(app["launch"]["bind"], "APP_ID");
+    assert_eq!(app["launch"]["operation"], "launch");
+    assert_eq!(bus.run(&["schema", "window"])["example"]["action"], "focus");
+    let rows = bus.pipe(
+        &["batch", "--interactive", "--control"],
+        r#"{"cmd":"window-search","fields":["title"]}
+{"cmd":"key","chord":"ctrl++"}
+{"cmd":"app","operation":"launch","query":"private","bind":true}
+{"cmd":"schema","operation":"missing"}"#,
+    );
+    assert_eq!(rows[0]["error"], "title_requires_titles");
+    assert_eq!(rows[0]["hint"], "set_titles_true_or_omit_title");
+    assert_eq!(rows[1]["hint"], "use_key_names_or_type_text");
+    assert_eq!(rows[2]["field"], "bind");
+    assert_eq!(rows[2]["hint"], "bind_requires_exact_app_id");
+    assert_eq!(rows[3]["hint"], "use_schema_with_command_name");
+    assert!(!format!("{rows:?}").contains("private"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn desktop_regression_fill_text_alias_and_duplicate_rejection() {
+    let bus = Bus::new();
+    let (conn, _) = fixture(&bus).await;
+    let server = conn.object_server();
+    server.remove::<Editor, _>("/editor").await.unwrap();
+    let data = Arc::new(Mutex::new(String::new()));
+    server
+        .at("/editor", UpdatingEditor(data.clone()))
+        .await
+        .unwrap();
+    server
+        .at("/editor", TextField(data, 0, None))
+        .await
+        .unwrap();
+    let pid = std::process::id();
+    let id = &bus.run(&["find", &pid.to_string(), "--role", "entry"])["items"][0]["id"];
+    let lines = [
+        json!({"cmd":"fill","id":id,"text":"Тест 7429"}),
+        json!({"cmd":"fill","id":id,"value":"first","text":"second"}),
+        json!({"cmd":"read","id":id}),
+    ]
+    .map(|q| q.to_string())
+    .join("\n");
+    let rows = bus.pipe(&["batch", "--control", "--interactive"], &lines);
+    assert!(rows[0].get("error").is_none(), "{rows:?}");
+    assert_eq!(rows[1]["error"], "invalid_command");
+    assert_eq!(rows[2]["text"], "Тест 7429");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn stale_and_unreadable_script_targets_keep_the_interactive_session() {
     let bus = Bus::new();

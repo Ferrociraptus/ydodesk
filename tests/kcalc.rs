@@ -322,6 +322,19 @@ fn lab(eis: bool) {
             b"b false\n"
         );
         assert_eq!(run(&["input-session", "both"])["backend"], "kwin");
+        let out = desktop(env!("CARGO_BIN_EXE_ydodesk"))
+            .args(["type", "1Тест"])
+            .output()
+            .unwrap();
+        let rejected: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(rejected["error"], "unsupported_keymap");
+        assert_eq!(run(&["read", id])["text"], "");
+        run(&["key", "ctrl+v"]);
+        assert_eq!(run(&["read", id])["text"], "");
+        run(&["type", "84"]);
+        assert_eq!(run(&["wait", id, "--text", "84"])["matched"], true);
+        run(&["key", "esc"]);
+        assert_eq!(run(&["wait", id, "--text", ""])["matched"], true);
         assert_eq!(
             run(&["move", "5", "5", "--absolute", "--duration-ms", "40"])["verified"],
             true

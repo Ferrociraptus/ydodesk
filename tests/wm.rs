@@ -187,6 +187,10 @@ async fn refocus_requires_the_original_binding_before_and_after_activation() {
         assert_eq!(rows[2]["bound"], true, "{rows:?}");
         assert_eq!(rows[4]["error"], "target_lost", "{rows:?}");
         assert_eq!(rows[5]["error"], "rebind_required", "{rows:?}");
+        for row in &rows[4..6] {
+            assert_eq!(row["hint"], "check_binding_then_refocus_or_rebind");
+            assert_eq!(row["retry_safe"], false);
+        }
         let requests = requests.lock().unwrap();
         if replace_on == "minimize" {
             assert_eq!(rows[6]["error"], "target_lost", "{rows:?}");
@@ -202,6 +206,38 @@ async fn refocus_requires_the_original_binding_before_and_after_activation() {
             }
         }
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn desktop_regression_window_and_script_scope() {
+    let bus = Bus::new();
+    let conn = bus.connect().await;
+    screen(&conn, false).await;
+    conn.request_name("org.gnome.Shell").await.unwrap();
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let fixture = FocusFixture {
+        active: true,
+        pid: 77,
+        replace_on: "never",
+        requests: requests.clone(),
+    };
+    conn.object_server()
+        .at("/org/ydodesk/Windows", fixture)
+        .await
+        .unwrap();
+    let rows = bus.pipe(
+        &["batch", "--interactive", "--control"],
+        r#"{"cmd":"window-search","fields":["ref"]}
+{"cmd":"window","id":"@w1","action":"activate"}
+{"cmd":"js","pid":78,"source":"desktop.window()"}
+{"cmd":"target","window":"@w1"}
+{"cmd":"binding"}"#,
+    );
+    assert_eq!(rows.len(), 5, "{rows:?}");
+    assert_eq!(rows[2]["error"], "wrong_app");
+    assert_eq!(rows[2]["hint"], "check_active_window_and_pid");
+    assert_eq!(rows[4]["active"], true);
+    assert_eq!(*requests.lock().unwrap(), ["focus"]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
