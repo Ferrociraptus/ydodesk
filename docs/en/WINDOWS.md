@@ -47,6 +47,8 @@ The MCP tool is `desktop`. For batch mode pass the inner object on a line by its
 start
 if (Explicit YDODESK_WM?) then (yes)
   :Use the requested provider only;
+elseif (Local X11 session?) then (yes)
+  :X11 window manager;
 elseif (SWAYSOCK set?) then (yes)
   :Sway IPC;
 elseif (KWin owns its bus name?) then (yes)
@@ -64,10 +66,11 @@ stop
 @enduml
 ```
 
-The default is `YDODESK_WM=auto`. Values `kwin`, `gnome`, `sway` and `wayland` select one provider. In a nested session verify the socket and bus environment before acting. A stale `SWAYSOCK` can still point to the parent session. A denied or failed operation never triggers a write through another provider.
+The default is `YDODESK_WM=auto`. Values `x11`, `kwin`, `gnome`, `sway` and `wayland` select one provider. In a nested session verify the socket and bus environment before acting. A stale `SWAYSOCK` can still point to the parent session. A denied or failed operation never triggers a write through another provider.
 
 | Provider | Window operations | Workspaces |
 |---|---|---|
+| [X11](BACKENDS.md) | Xfwm4, Openbox, Cinnamon and compatible window managers. Focus, fullscreen, move and close when advertised | Numbered desktops starting at 1 |
 | KDE Plasma 6 | A [fixed KWin script](../../src/wm/kwin.js) uses the [scripting API](https://develop.kde.org/docs/plasma/kwin/api/). It runs transiently for each request and is unloaded. No permanent plugin is installed | Native D-Bus count and switching by existing number starting at 1 |
 | GNOME Shell | The optional [extension](../../bridges/gnome/ydodesk@local/extension.js) uses [Meta.Window](https://mutter.gnome.org/meta/class.Window.html). Inspect `actions` for the individual window | Existing numbers starting at 1. Dynamic workspaces can disappear or be renumbered after a move |
 | Sway | [IPC](https://github.com/swaywm/sway/blob/master/sway/sway-ipc.7.scd) includes tiled and floating windows. Focus, fullscreen, move and close use a numeric container ID | Positive Sway numbers. Gaps are valid. A missing number can create a workspace. Named workspaces without a positive number appear as `null` |

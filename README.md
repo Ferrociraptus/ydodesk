@@ -1,6 +1,6 @@
 # ydodesk
 
-[English documentation](docs/en/README.md) · [Russian documentation](docs/ru/README.md) · [Command reference](docs/en/GUIDE.md) · [Compatibility and measurements](docs/en/PORTABILITY.md)
+[English documentation](docs/en/README.md) · [Russian documentation](docs/ru/README.md) · [Command reference](docs/en/GUIDE.md) · [Compatibility and measurements](docs/en/PORTABILITY.md) · [Desktop backends and pixel checks](docs/en/BACKENDS.md)
 
 **Find a Linux desktop control, act on it and verify the result without a screenshot.** ydodesk is a Rust CLI and a local MCP server. It uses accessibility metadata, Wayland output information and session services. The same operations work across applications that implement the relevant interfaces.
 
@@ -8,7 +8,7 @@ For example, the [isolated KCalc test](tests/kcalc.rs) discovers the visible but
 
 ## Session automation
 
-Use `ydodesk ui --active` for a compact tree. In one batch or MCP session, reuse short references, request `ui --diff`, bind global input with `target` and group ordered operations with `script`. See [session commands and the Krita benchmark](docs/en/SESSIONS.md) and [the Russian edition](docs/ru/SESSIONS.md). Use `ydodesk --skill=graphics` for drawing guidance.
+Use `ydodesk ui --active --brief --limit 24` for a compact tree. In one batch or MCP session, reuse short references, request `ui --diff`, bind global input with `target` and group ordered operations with `script`. See [session commands and the Krita benchmark](docs/en/SESSIONS.md) and [the Russian edition](docs/ru/SESSIONS.md). Use `ydodesk --skill=graphics` for drawing guidance.
 
 ### Query the interface from JavaScript
 
@@ -84,9 +84,10 @@ To invoke an action, run `ydodesk act ID ACTION` with its exact advertised name.
 | Find applications and controls | `apps`, `windows`, `find`, `inspect`, `cell` | AT-SPI |
 | Read content or verify an outcome | `read`, `wait` | AT-SPI Text, Value and states |
 | Interact with a control | `act`, `focus`, `text`, `caret`, `select-text`, `set-value` | Supported widget interfaces |
-| List connected displays | `outputs` | Wayland `wl_output` |
-| Send global input with permission | `input-session`, `key`, `type`, `gesture`, `move`, `drag`, `click`, `scroll` | XDG RemoteDesktop by default or explicitly selected Wayland virtual devices |
+| List connected displays | `outputs` | Wayland `wl_output` or X11 root |
+| Send global input with permission | `input-session`, `key`, `type`, `gesture`, `move`, `drag`, `click`, `scroll` | XDG RemoteDesktop by default or explicitly selected Wayland virtual devices or X11 XTEST |
 | Find and position a window | `window-search`, `window-geometry`, `window-state`, `pointer` | Available fields depend on the compositor |
+| Compare a color or square without returning the frame | `pixel`, `stream` | File, shared PipeWire monitor, native Wayland or X11 |
 | Match an image on explicit request | `template`, `locate`, `screenshot` | Local PNG/JPEG, Screenshot portal or native wlroots capture |
 | Control a running player | `players --actions`, `media` | Any compatible [MPRIS](https://specifications.freedesktop.org/mpris/latest/) instance |
 | List and manage compositor windows | `toplevels`, `window` | KWin 6, GNOME Shell extension, Sway IPC or Wayland protocols |

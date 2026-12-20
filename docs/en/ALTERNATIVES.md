@@ -1,5 +1,7 @@
 # Linux desktop automation tools and MCP servers
 
+[ScreenCast](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.ScreenCast.html) supports a reusable monitor selection. [Extended Window Manager Hints](https://specifications.freedesktop.org/wm/latest-single/) provides a common protocol for X11 window managers. See [implemented adapters](BACKENDS.md).
+
 [Playwright locators](https://playwright.dev/docs/locators) inspired strict role and name matching. ydodesk resolves an AT-SPI ID immediately. Repeat the lookup after a rebuild of the interface. [Boa](https://docs.rs/boa_engine/0.22.0/boa_engine/) evaluates synchronous expressions in a separate process with a [seccompiler](https://docs.rs/seccompiler/0.5.0/seccompiler/) syscall filter. [RemoteDesktop v2](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.RemoteDesktop.html) can restore an authorized device set at the portal's discretion.
 
 [Русский](../ru/ALTERNATIVES.md) · [Guide](GUIDE.md) · [Window controls](WINDOWS.md) · [Input and image search](AUTOMATION.md)

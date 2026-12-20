@@ -1,5 +1,7 @@
 # ydodesk user guide
 
+[Choosing a backend, compact UI, stream and pixel](BACKENDS.md)
+
 [Русский](../ru/GUIDE.md) · [Home](../../README.md) · [Design](DESIGN.md) · [Sessions, scripts and graphics](SESSIONS.md) · [Wayland capabilities](RESEARCH.md)
 
 `ydodesk` runs in the current user's Linux graphical session. Find an application and a control first. If the control advertises an action, invoke it by name. This works independently of window position and requires no image recognition.

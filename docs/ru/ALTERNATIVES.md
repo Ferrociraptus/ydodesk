@@ -1,5 +1,7 @@
 # Инструменты и MCP-серверы для автоматизации рабочего стола Linux
 
+[ScreenCast](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.ScreenCast.html) позволяет повторно использовать выбранный монитор. [Extended Window Manager Hints](https://specifications.freedesktop.org/wm/latest-single/) задаёт общий протокол для оконных менеджеров X11. См. [реализации](BACKENDS.md).
+
 По примеру [локаторов Playwright](https://playwright.dev/docs/locators) реализован строгий поиск по роли и имени. ydodesk сразу определяет ID AT-SPI. После перестроения интерфейса повторите поиск. [Boa](https://docs.rs/boa_engine/0.22.0/boa_engine/) выполняет синхронные выражения в отдельном процессе с фильтром системных вызовов [seccompiler](https://docs.rs/seccompiler/0.5.0/seccompiler/). [RemoteDesktop v2](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.RemoteDesktop.html) позволяет порталу восстановить доступ к ранее разрешённому набору устройств.
 
 [English](../en/ALTERNATIVES.md) · [Руководство](GUIDE.md) · [Управление окнами](WINDOWS.md) · [Ввод и поиск по изображению](AUTOMATION.md)
