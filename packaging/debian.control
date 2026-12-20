@@ -1,0 +1,9 @@
+Package: ydodesk
+Version: @VERSION@-1
+Architecture: amd64
+Section: utils
+Priority: optional
+Maintainer: ydodesk maintainers <noreply@localhost>
+Description: Linux desktop automation CLI and local MCP server
+ Inspect desktop metadata, query accessible controls and perform
+ explicitly authorized desktop actions using native Linux interfaces.
