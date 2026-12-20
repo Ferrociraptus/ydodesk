@@ -134,6 +134,17 @@ async fn locks_and_fail_fast() {
     );
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[1]["error"], "read_only");
+    let bad = bus.pipe(&["batch"], "{\"cmd\":\"status\"}\n{\"cmd\":\"act\"}");
+    assert_eq!(bad[1]["line"], 2);
+    assert_eq!(bad[1]["missing_field"], "id");
+    let script = bus.pipe(
+        &["batch", "--control"],
+        r#"{"cmd":"script","steps":[{"cmd":"status","as":"s"},{"cmd":"find"}]}"#,
+    );
+    assert_eq!(script[0]["step"], 2);
+    assert_eq!(script[0]["missing_field"], "pid");
+    let secret = bus.pipe(&["batch"], r#"{"cmd":"find","pid":"private"}"#);
+    assert!(!secret[0].to_string().contains("private"));
     for invalid in [
         r#"{"cmd":"serve"}"#,
         r#"{"cmd":"status","extra":1}"#,

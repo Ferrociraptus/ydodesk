@@ -515,7 +515,47 @@ impl Server {
     }
 }
 
-async fn run() -> Result<()> {
+// Serde messages can include user data. Only expose schema-defined missing keys.
+fn diagnostic(error: serde_json::Error, line: usize) -> Value {
+    let message = error.to_string();
+    let mut out = json!({"error":"invalid_command","line":line});
+    if let Some(key) = message.strip_prefix("missing field `")
+        && let Some((key, _)) = key.split_once('`')
+    {
+        out["missing_field"] = json!(key);
+    } else {
+        out["reason"] = json!(if error.is_syntax() || error.is_eof() {
+            "invalid_json"
+        } else if message.starts_with("unknown field") {
+            "unknown_field"
+        } else if message.starts_with("unknown variant") {
+            "unknown_variant"
+        } else {
+            "invalid_value"
+        });
+    }
+    out
+}
+
+fn script_diagnostic(raw: &str, line: usize) -> Value {
+    let mut data = serde_json::from_str::<Value>(raw).unwrap_or_default();
+    if let Some(steps) = data["steps"].as_array_mut() {
+        for (i, step) in steps.iter_mut().take(32).enumerate() {
+            if let Some(map) = step.as_object_mut() {
+                map.remove("as");
+                map.remove("if");
+            }
+            if let Err(e) = serde_json::from_value::<Command>(step.take()) {
+                let mut out = diagnostic(e, line);
+                out["step"] = json!(i + 1);
+                return out;
+            }
+        }
+    }
+    json!({"error":"invalid_command","line":line})
+}
+
+async fn run() -> Result<(), Value> {
     let args = Cli::parse();
     if let Some(topic) = args.skill {
         print!("{}", agent::skill(&topic)?);
@@ -530,7 +570,7 @@ async fn run() -> Result<()> {
         readers: Semaphore::new(4),
     };
     match args.command.ok_or("missing_command")? {
-        Command::SwaylockService {} => return input::serve_locker().await,
+        Command::SwaylockService {} => input::serve_locker().await?,
         Command::Swaylock {} => {
             input::lock_screen().await?;
             println!("{}", json!({"locked":true}));
@@ -539,7 +579,7 @@ async fn run() -> Result<()> {
             use std::os::unix::process::CommandExt;
             input::check_unlocked().await?;
             let _error = std::process::Command::new("kdotool").args(args).exec();
-            return Err("kdotool_unavailable");
+            return Err("kdotool_unavailable".into());
         }
         Command::Serve { control } => {
             Server {
@@ -554,10 +594,14 @@ async fn run() -> Result<()> {
             .map_err(|_| "mcp_transport_failed")?;
         }
         Command::Batch { control } => {
-            for line in io::stdin().lock().lines() {
+            for (i, line) in io::stdin().lock().lines().enumerate() {
                 let line = line.map_err(|_| "invalid_input")?;
-                let cmd = serde_json::from_str(&line).map_err(|_| "invalid_command")?;
-                println!("{}", desktop.execute(cmd, control).await?);
+                let cmd = serde_json::from_str(&line).map_err(|e| diagnostic(e, i + 1))?;
+                let result = desktop.execute(cmd, control).await.map_err(|e| match e {
+                    "invalid_command" => script_diagnostic(&line, i + 1),
+                    _ => json!({"error":e,"line":i+1}),
+                })?;
+                println!("{result}");
             }
         }
         cmd => println!("{}", desktop.execute(cmd, true).await?),
@@ -568,8 +612,10 @@ async fn run() -> Result<()> {
 #[tokio::main(worker_threads = 2)]
 async fn main() -> std::process::ExitCode {
     if let Err(error) = run().await {
-        if error.starts_with("mcp_") {
-            eprintln!("{error}");
+        if let Some(code) = error.as_str().filter(|s| s.starts_with("mcp_")) {
+            eprintln!("{code}");
+        } else if error.is_object() {
+            println!("{error}");
         } else {
             println!("{}", json!({"error": error}));
         }
