@@ -39,7 +39,7 @@ ydodesk outputs
 
 If `wayland_display` is false in the agent, compare these values locally with the graphical terminal. Pass the session's actual values through the launcher's environment and restart the agent. Keep bus addresses private. Avoid hardcoding a UID or socket name. A sandbox also needs permission to reach the sockets. After `app launch`, verify the window with `app wait APP_ID` or `window-search`. `requested:true` only acknowledges the launch request.
 
-If the launcher cleans up child processes when a command exits, keep `ydodesk batch --control` open. Replace DESKTOP_ID with an exact result from `ydodesk app search QUERY`. Send the lines separately, allowing time for startup. Verify the active window before sending input.
+If the launcher cleans up child processes when a command exits, keep `ydodesk batch --control` open. Replace DESKTOP_ID with an exact result from `ydodesk app search QUERY`. Send the lines separately, allowing time for startup. Verify the active window before sending input. Use a second process for subsequent control. A malformed command ends the batch and can close a child application in such environments. For work that must outlive the agent, launch the application from the desktop first.
 
 ```jsonl
 {"cmd":"app","operation":"launch","query":"DESKTOP_ID"}
