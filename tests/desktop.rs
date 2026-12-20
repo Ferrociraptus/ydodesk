@@ -149,6 +149,13 @@ fn cli_offline_and_skill() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn locks_and_fail_fast() {
     let bus = Bus::new();
+    let failed = bus.pipe(
+        &["batch", "--interactive"],
+        "bad json\n{\"cmd\":\"click\",\"button\":\"left\"}\n{\"cmd\":\"apps\"}",
+    );
+    assert_eq!(failed.len(), 2);
+    assert_eq!(failed[0]["continuing"], true);
+    assert_eq!(failed[1]["error"], "read_only");
     let rows = bus.pipe(
         &["batch"],
         "{\"cmd\":\"status\"}\n{\"cmd\":\"click\",\"button\":\"left\"}\n{\"cmd\":\"apps\"}\n",

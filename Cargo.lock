@@ -1695,6 +1695,7 @@ dependencies = [
  "rayon",
  "regex",
  "rmcp",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",

@@ -271,6 +271,30 @@ async fn portal_grants_and_order() {
     let portal = Portal::default();
     let path = "/org/freedesktop/portal/desktop";
     conn.object_server().at(path, portal.clone()).await.unwrap();
+    let responses = bus.pipe(
+        &["batch", "--control", "--interactive"],
+        r#"{"cmd":"input-session","devices":"both"}
+{"cmd":"key"}
+{"cmd":"mouse","kind":"arc","segments":80,"center":"0,0","radius":"1"}
+{"cmd":"key","chord":"a"}
+{"cmd":"input-session","devices":"close"}"#,
+    );
+    assert_eq!(responses[1]["missing_field"], "chord");
+    assert_eq!(responses[2]["error"], "invalid_segments");
+    assert_eq!(responses[2]["continuing"], true);
+    assert_eq!(responses[3]["sent"], true);
+    assert_eq!(responses[4]["open"], false);
+    assert_eq!(
+        portal
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|v| v.starts_with("select:"))
+            .count(),
+        1
+    );
+    portal.log.lock().unwrap().clear();
     assert_eq!(bus.run(&["status"])["portal_device_mask"], 3);
     assert_eq!(bus.run(&["status"])["portal_versions"]["remote_desktop"], 2);
     assert!(portal.log.lock().unwrap().is_empty());

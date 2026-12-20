@@ -3,6 +3,7 @@ mod agent;
 mod apps;
 mod capture;
 mod display;
+mod environment;
 mod input;
 mod paths;
 mod services;
@@ -287,6 +288,9 @@ enum Command {
     /// Run JSON Lines commands on stdin and stop on the first error.
     #[serde(skip)]
     Batch {
+        /// Keep the session after malformed JSON and recoverable validation errors.
+        #[arg(long)]
+        interactive: bool,
         /// Permit modifications and global input with the selected backend.
         #[arg(long)]
         control: bool,
@@ -597,15 +601,27 @@ async fn run() -> Result<(), Value> {
             .await
             .map_err(|_| "mcp_transport_failed")?;
         }
-        Command::Batch { control } => {
+        Command::Batch {
+            control,
+            interactive,
+        } => {
             for (i, line) in io::stdin().lock().lines().enumerate() {
                 let line = line.map_err(|_| "invalid_input")?;
-                let cmd = serde_json::from_str(&line).map_err(|e| diagnostic(e, i + 1))?;
-                let result = desktop.execute(cmd, control).await.map_err(|e| match e {
-                    "invalid_command" => script_diagnostic(&line, i + 1),
-                    _ => json!({"error":e,"line":i+1}),
-                })?;
-                println!("{result}");
+                let result = match serde_json::from_str(&line) {
+                    Err(e) => Err(diagnostic(e, i + 1)),
+                    Ok(cmd) => desktop.execute(cmd, control).await.map_err(|e| match e {
+                        "invalid_command" => script_diagnostic(&line, i + 1),
+                        _ => json!({"error":e,"line":i+1}),
+                    }),
+                };
+                match result {
+                    Ok(data) => println!("{data}"),
+                    Err(mut e) if interactive && recoverable(&e) => {
+                        e["continuing"] = json!(true);
+                        println!("{e}");
+                    }
+                    Err(e) => return Err(e),
+                }
             }
         }
         cmd => println!("{}", desktop.execute(cmd, true).await?),
@@ -613,8 +629,39 @@ async fn run() -> Result<(), Value> {
     Ok(())
 }
 
+fn recoverable(e: &Value) -> bool {
+    let code = e["error"].as_str().unwrap_or_default();
+    matches!(
+        code,
+        "invalid_command"
+            | "invalid_button"
+            | "invalid_key"
+            | "invalid_count"
+            | "invalid_text"
+            | "invalid_duration"
+            | "invalid_sequence"
+            | "invalid_segments"
+            | "invalid_coordinate"
+            | "invalid_path"
+            | "invalid_space"
+            | "invalid_limit"
+            | "invalid_timeout"
+            | "invalid_script"
+            | "invalid_target"
+            | "invalid_id"
+            | "missing_name"
+            | "unbalanced_input"
+            | "outside_target"
+    )
+}
+
+fn main() -> std::process::ExitCode {
+    environment::discover();
+    runtime()
+}
+
 #[tokio::main(worker_threads = 2)]
-async fn main() -> std::process::ExitCode {
+async fn runtime() -> std::process::ExitCode {
     if let Err(error) = run().await {
         if let Some(code) = error.as_str().filter(|s| s.starts_with("mcp_")) {
             eprintln!("{code}");
