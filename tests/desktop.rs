@@ -21,6 +21,7 @@ use std::process::Stdio;
 fn session_commands() {
     let bus = Bus::new();
     for topic in [
+        "js",
         "input",
         "windows",
         "accessibility",
@@ -42,11 +43,22 @@ fn session_commands() {
             let mut steps = vec![json!({"cmd":"read","id":"$missing"})];
             for line in examples.lines() {
                 let mut cmd: Value = serde_json::from_str(line).unwrap();
+                if cmd["cmd"] == "js" {
+                    if cmd["write"] == true {
+                        assert_eq!(bus.pipe(&["batch"], line)[0]["error"], "read_only");
+                    } else {
+                        assert_eq!(bus.pipe(&["batch"], line)[0]["error"], "lock_state_unknown");
+                    }
+                    continue;
+                }
                 if cmd["cmd"] == "script" {
                     steps.append(cmd["steps"].as_array_mut().unwrap());
                 } else {
                     steps.push(cmd);
                 }
+            }
+            if steps.len() == 1 {
+                continue;
             }
             let result = bus.run(&["script", &json!(steps).to_string()]);
             assert_eq!(result["error"], "unknown_variable", "{topic}: {result}");

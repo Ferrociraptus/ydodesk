@@ -11,6 +11,7 @@ pub fn skill(topic: &str) -> Result<&'static str> {
         "accessibility" => include_str!("../skills/accessibility.md"),
         "windows" => include_str!("../skills/windows.md"),
         "input" => include_str!("../skills/input.md"),
+        "js" => include_str!("../skills/js.md"),
         "graphics" => include_str!("../skills/graphics.md"),
         "vision" => include_str!("../skills/vision.md"),
         "troubleshooting" => include_str!("../skills/troubleshooting.md"),
@@ -304,8 +305,10 @@ impl Desktop {
             let map = step.as_object_mut().ok_or("invalid_script")?;
             let bind = map.remove("as");
             let condition = map.remove("if");
-            if map.get("cmd") == Some(&json!("script"))
-                || bind.iter().chain(&condition).any(|s| !s.is_string())
+            if matches!(
+                map.get("cmd").and_then(Value::as_str),
+                Some("script" | "js")
+            ) || bind.iter().chain(&condition).any(|s| !s.is_string())
             {
                 return Err("invalid_script");
             }

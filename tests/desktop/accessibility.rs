@@ -221,6 +221,95 @@ async fn client_coordinates() {
     );
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sandboxed_desktop_javascript() {
+    let bus = Bus::new();
+    let (conn, log) = fixture(&bus).await;
+    conn.request_name("org.gnome.Shell").await.unwrap();
+    let server = conn.object_server();
+    server
+        .at("/org/ydodesk/Windows", ClientWindow)
+        .await
+        .unwrap();
+    server
+        .at(
+            "/editor",
+            TextField(Arc::new(Mutex::new("ok".into())), 0, None),
+        )
+        .await
+        .unwrap();
+    let pid = std::process::id().to_string();
+    let js = |s: &str| bus.run(&["js", "--pid", &pid, s]);
+    assert_eq!(bus.pipe(&["js", "-"], "2+3")[0]["result"], 5);
+    assert_eq!(js("")["error"], "invalid_script");
+    assert_eq!(js("throw 'private'")["error"], "js_exception");
+    assert_eq!(js("Promise.resolve(1)")["error"], "js_async_unsupported");
+    assert_eq!(js("1n")["error"], "js_result");
+    assert_eq!(js("'x'.repeat(70000)")["error"], "js_result_limit");
+    assert_eq!(
+        js("[typeof process,typeof require,typeof fetch]")["result"],
+        serde_json::json!(["undefined", "undefined", "undefined"])
+    );
+    assert_eq!(
+        js("desktop.getByRole('button')")["error"],
+        "ambiguous_target"
+    );
+    server.remove::<Widget, _>("/window").await.unwrap();
+    server
+        .at(
+            "/window",
+            Widget(Role::Window, "Sample", vec!["/button", "/editor"]),
+        )
+        .await
+        .unwrap();
+    let read = js(
+        "const e=desktop.getByRole('entry',{name:'Message'}); [e.inspect().role,e.waitFor({state:'focused'}).matched,e.read().text]",
+    );
+    assert_eq!(
+        read["result"],
+        serde_json::json!(["entry", true, "ok"]),
+        "{read}"
+    );
+    assert_eq!(read["calls"], 4);
+    assert_eq!(
+        js("desktop.getByRole('entry').fill('blocked')")["error"],
+        "read_only"
+    );
+    assert_eq!(
+        js("desktop.getByRole('slider')")["error"],
+        "element_not_found"
+    );
+    assert_eq!(js("desktop.find({pid:42})")["error"], "js_arguments");
+    assert_eq!(js("desktop.element('42:foreign')")["error"], "wrong_app");
+    assert_eq!(
+        js("desktop.getByRole('button').click()")["error"],
+        "read_only"
+    );
+    assert_eq!(
+        js("desktop.getByRole('entry').setValue(3)")["error"],
+        "read_only"
+    );
+    assert!(log.0.lock().unwrap().is_empty());
+    let action=bus.run(&["js","--write","const e=desktop.getByRole('entry'); e.focus(); e.fill('abc'); desktop.getByRole('button').act('press')"]);
+    assert_eq!(action["result"]["accepted"], true, "{action}");
+    assert_eq!(*log.0.lock().unwrap(), ["focus", "abc", "press:0"]);
+    let rows = bus.pipe(
+        &["batch"],
+        r#"{"cmd":"js","source":"desktop.ui({all:true}).items[3][0]"}
+{"cmd":"js","source":"desktop.element('@4').read({limit:1}).text"}"#,
+    );
+    assert_eq!(rows[1]["result"], "o", "{rows:?}");
+    assert_eq!(js("desktop.find({role:'entry'}).items.length")["result"], 1);
+    assert_eq!(
+        js("for(let i=0;i<33;i++)desktop.element('42:fake')")["error"],
+        "wrong_app"
+    );
+    assert_eq!(
+        js("const id=desktop.getByRole('entry').id; for(let i=0;i<33;i++)desktop.element(id)")["error"],
+        "js_call_limit"
+    );
+}
+
 struct Focus(Recorder);
 
 struct Tile;

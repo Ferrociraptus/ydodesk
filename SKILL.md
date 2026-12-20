@@ -18,6 +18,7 @@ Load only the relevant topic with `ydodesk --skill=TOPIC`:
 - accessibility — search, text, values and waits
 - windows — launch, focus and workspaces
 - input — permissions, gestures and scripts
+- js — bounded local JavaScript, role locators and assertions without screenshots
 - graphics — client mapping and drawing
 - vision — authorized capture and local analysis
 - troubleshooting — errors and recovery

@@ -6,6 +6,7 @@ mod display;
 mod element;
 mod environment;
 mod input;
+mod javascript;
 mod paths;
 mod services;
 mod vision;
@@ -45,6 +46,17 @@ struct Cli {
 #[derive(Debug, Subcommand, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "cmd", rename_all = "kebab-case", deny_unknown_fields)]
 enum Command {
+    /// Run synchronous sandboxed JavaScript. See --skill=js. Use - for CLI stdin.
+    Js {
+        source: String,
+        /// Scope desktop operations to this PID (default: first active application).
+        #[arg(long)]
+        pid: Option<u32>,
+        /// Allow semantic AT-SPI changes. Batch and MCP also require --control.
+        #[arg(long)]
+        #[serde(default)]
+        write: bool,
+    },
     /// Manage local RemoteDesktop v2 restoration. Revoke forgets the stored token only.
     #[serde(skip)]
     Permissions {
@@ -337,6 +349,13 @@ struct Desktop {
 
 impl Desktop {
     async fn execute(&self, cmd: Command, control: bool) -> Result<Value> {
+        if let Command::Js { source, pid, write } = cmd {
+            if write && !control {
+                return Err("read_only");
+            }
+            let _guard = self.agent.serial.write().await;
+            return self.javascript(source, pid, write).await;
+        }
         if let Command::Script { steps } = cmd {
             let _guard = self.agent.serial.write().await;
             return self.script(steps, control).await;
@@ -604,6 +623,20 @@ async fn run() -> Result<(), Value> {
         readers: Semaphore::new(4),
     };
     match args.command.ok_or("missing_command")? {
+        Command::Js { source, pid, write } if source == "-" => {
+            use std::io::Read;
+            let mut source = String::new();
+            io::stdin()
+                .take(32769)
+                .read_to_string(&mut source)
+                .map_err(|_| "invalid_input")?;
+            println!(
+                "{}",
+                desktop
+                    .execute(Command::Js { source, pid, write }, true)
+                    .await?
+            );
+        }
         Command::Permissions { operation, devices } => {
             let reply = timeout(
                 Duration::from_secs(100),
@@ -691,6 +724,12 @@ fn recoverable(e: &Value) -> bool {
 }
 
 fn main() -> std::process::ExitCode {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|s| s == "__js_worker")
+    {
+        return javascript::worker();
+    }
     environment::discover();
     runtime()
 }

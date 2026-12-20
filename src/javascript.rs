@@ -1,0 +1,426 @@
+//! A disposable Boa process speaks bounded JSON Lines to a typed AT-SPI broker.
+use crate::{Desktop, Result};
+use boa_engine::{
+    Context, JsNativeError, JsValue, NativeFunction, Source, js_string, object::ObjectInitializer,
+    property::Attribute,
+};
+use seccompiler::{
+    BpfProgram, SeccompAction, SeccompCmpArgLen, SeccompCmpOp, SeccompCondition, SeccompFilter,
+    SeccompRule,
+};
+use serde_json::{Value, json};
+use std::{
+    io::{self, BufRead, Write},
+    process::{ExitCode, Stdio},
+    time::Duration,
+};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+
+const LIMIT: usize = 65536;
+const BAD: &str = "js_protocol";
+
+fn filter() -> Result<BpfProgram> {
+    use libc::*;
+    let restricted = |fd| {
+        SeccompRule::new(vec![
+            SeccompCondition::new(0, SeccompCmpArgLen::Dword, SeccompCmpOp::Eq, fd).unwrap(),
+        ])
+        .unwrap()
+    };
+    let mut rules = std::collections::BTreeMap::new();
+    for syscall in [
+        SYS_exit,
+        SYS_exit_group,
+        SYS_brk,
+        SYS_munmap,
+        SYS_mremap,
+        SYS_madvise,
+        SYS_futex,
+        SYS_getrandom,
+        SYS_clock_gettime,
+        SYS_rt_sigreturn,
+        SYS_rt_sigprocmask,
+        SYS_sigaltstack,
+        SYS_getpid,
+        SYS_gettid,
+        SYS_mprotect,
+    ] {
+        rules.insert(syscall, vec![]);
+    }
+    rules.insert(SYS_read, vec![restricted(0)]);
+    rules.insert(SYS_write, vec![restricted(1)]);
+    // Only anonymous memory. No files, sockets, process creation or execution.
+    let flag = MAP_ANONYMOUS as u64;
+    let anon = SeccompCondition::new(
+        3,
+        SeccompCmpArgLen::Dword,
+        SeccompCmpOp::MaskedEq(flag),
+        flag,
+    )
+    .unwrap();
+    rules.insert(SYS_mmap, vec![SeccompRule::new(vec![anon]).unwrap()]);
+    let bad = "js_sandbox";
+    SeccompFilter::new(
+        rules,
+        SeccompAction::Errno(EPERM as u32),
+        SeccompAction::Allow,
+        std::env::consts::ARCH.try_into().map_err(|_| bad)?,
+    )
+    .and_then(TryInto::try_into)
+    .map_err(|_| bad)
+}
+
+fn resource_limits(
+    apply: impl Fn(rustix::process::Resource, rustix::process::Rlimit) -> rustix::io::Result<()>,
+) -> Result<()> {
+    use rustix::process::{Resource, Rlimit};
+    for (resource, n) in [
+        (Resource::Core, 0),
+        (Resource::Cpu, 3),
+        (Resource::As, 256 * 1024 * 1024),
+    ] {
+        apply(
+            resource,
+            Rlimit {
+                current: Some(n),
+                maximum: Some(n),
+            },
+        )
+        .map_err(|_| "js_sandbox")?;
+    }
+    Ok(())
+}
+
+fn sandbox() -> Result<()> {
+    resource_limits(rustix::process::setrlimit)?;
+    seccompiler::apply_filter(&filter()?).map_err(|_| "js_sandbox")
+}
+
+fn exchange(msg: Value) -> Result<Value> {
+    transact(msg, io::stdin().lock(), io::stdout())
+}
+
+fn transact(msg: Value, mut input: impl BufRead, mut output: impl Write) -> Result<Value> {
+    let request = msg.to_string();
+    if request.len() > LIMIT {
+        return Err(BAD);
+    }
+    writeln!(output, "{request}").map_err(|_| BAD)?;
+    let mut reply = String::new();
+    input.read_line(&mut reply).map_err(|_| BAD)?;
+    serde_json::from_str(&reply).map_err(|_| BAD)
+}
+
+type Bridge = fn(Value) -> Result<Value>;
+fn api(ctx: &mut Context, id: Option<&str>, call: Bridge) -> JsValue {
+    let mut obj = ObjectInitializer::new(ctx);
+    let methods: &[&'static str] = if let Some(id) = id {
+        obj.property(js_string!("id"), js_string!(id), Attribute::ENUMERABLE);
+        &[
+            "inspect", "read", "waitFor", "focus", "fill", "setValue", "click", "act",
+        ]
+    } else {
+        &["ui", "find", "getByRole", "element"]
+    };
+    for &method in methods {
+        let is_element = id.is_some();
+        let function = NativeFunction::from_copy_closure(move |this, args, ctx| {
+            let bad = || JsNativeError::typ().with_message("invalid arguments");
+            if args.len() > 2 {
+                return Err(bad().into());
+            }
+            let mut params = vec![];
+            for arg in args {
+                params.push(arg.to_json(ctx)?.ok_or_else(bad)?);
+            }
+            let target = if is_element {
+                Some(
+                    this.as_object()
+                        .ok_or_else(bad)?
+                        .get(js_string!("id"), ctx)?
+                        .as_string()
+                        .ok_or_else(bad)?
+                        .to_std_string_escaped(),
+                )
+            } else {
+                None
+            };
+            let result =
+                call(json!({"method":method,"args":params,"id":target})).map_err(|_| bad())?;
+            if matches!(method, "getByRole" | "element") {
+                return Ok(api(ctx, Some(result.as_str().ok_or_else(bad)?), call));
+            }
+            JsValue::from_json(&result, ctx)
+        });
+        obj.function(function, js_string!(method), 0);
+    }
+    obj.build().into()
+}
+
+fn evaluate(source: &str, call: Bridge) -> Result<Value> {
+    let mut ctx = Context::default();
+    ctx.runtime_limits_mut().set_loop_iteration_limit(100_000);
+    ctx.runtime_limits_mut().set_recursion_limit(128);
+    let desktop = api(&mut ctx, None, call);
+    ctx.register_global_property(js_string!("desktop"), desktop, Attribute::empty())
+        .map_err(|_| BAD)?;
+    let value = ctx
+        .eval(Source::from_bytes(source))
+        .map_err(|_| "js_exception")?;
+    if value.is_promise() {
+        return Err("js_async_unsupported");
+    }
+    Ok(value
+        .to_json(&mut ctx)
+        .map_err(|_| "js_result")?
+        .unwrap_or(Value::Null))
+}
+
+fn finish(input: impl BufRead) -> Result<Value> {
+    let mut source = String::new();
+    std::io::Read::take(input, LIMIT as u64 * 4)
+        .read_line(&mut source)
+        .map_err(|_| BAD)?;
+    let code: String = serde_json::from_str(&source).map_err(|_| BAD)?;
+    evaluate(&code, exchange)
+}
+
+fn response(result: Result<Value>) -> Value {
+    match result {
+        Ok(v) => json!({"result":v}),
+        Err(e) => json!({"failure":e}),
+    }
+}
+
+pub fn worker() -> ExitCode {
+    let result = response(sandbox().and_then(|_| finish(io::stdin().lock())));
+    println!("{result}");
+    ExitCode::SUCCESS
+}
+
+fn options(arg: Option<&Value>, allowed: &[&str]) -> Result<Value> {
+    let value = arg.cloned().unwrap_or(json!({}));
+    if !value
+        .as_object()
+        .is_some_and(|o| o.keys().all(|k| allowed.contains(&k.as_str())))
+    {
+        return Err("js_arguments");
+    }
+    Ok(value)
+}
+
+impl Desktop {
+    async fn js_call(&self, msg: Value, pid: u32, write: bool) -> Result<Value> {
+        let method = msg["method"].as_str().ok_or(BAD)?;
+        let args = msg["args"].as_array().ok_or(BAD)?;
+        let bad = "js_arguments";
+        let arg = || args.first().and_then(Value::as_str).ok_or(bad);
+        let locator = method == "getByRole";
+        let mut req = match method {
+            "ui" => options(args.first(), &["within", "limit", "all", "bounds", "diff"])?,
+            "find" => options(
+                args.first(),
+                &[
+                    "name",
+                    "role",
+                    "state",
+                    "exact",
+                    "within",
+                    "limit",
+                    "compact",
+                    "bounds",
+                    "timeout_ms",
+                ],
+            )?,
+            "getByRole" => {
+                let mut q = options(args.get(1), &["name", "within", "timeout_ms"])?;
+                q["role"] = json!(arg()?);
+                q["exact"] = json!(q.get("name").is_some());
+                q["limit"] = json!(2);
+                q
+            }
+            "element" => json!({"id":arg()?}),
+            "read" => options(args.first(), &["limit", "offset"])?,
+            "waitFor" => options(args.first(), &["text", "value", "state", "timeout_ms"])?,
+            "inspect" | "focus" | "click" => json!({}),
+            "fill" => json!({"value":arg()?}),
+            "act" => json!({"action":arg()?}),
+            "setValue" => json!({"value":args.first().ok_or(bad)?}),
+            _ => return Err(BAD),
+        };
+        let scoped = matches!(method, "ui" | "find" | "getByRole");
+        if scoped {
+            req["pid"] = json!(pid);
+        } else if method != "element" {
+            req["id"] = msg["id"].clone();
+        }
+        for field in ["within", "id"] {
+            if let Some(raw) = req.get(field) {
+                let full = self.agent.resolve(raw.as_str().ok_or(bad)?).await?;
+                if !full.starts_with(&format!("{pid}:")) {
+                    return Err("wrong_app");
+                }
+                req[field] = json!(full);
+            }
+        }
+        if method == "element" {
+            return Ok(req["id"].take());
+        }
+        req["cmd"] = json!(match method {
+            "getByRole" => "find",
+            "waitFor" => "wait",
+            "click" => "act",
+            "fill" => "text",
+            "setValue" => "set-value",
+            s => s,
+        });
+        let cmd = serde_json::from_value(req).map_err(|_| bad)?;
+        let mut out = self.dispatch(cmd, write).await?;
+        if locator {
+            let items = out["items"].as_array().ok_or(BAD)?;
+            if out["truncated"] == true || out["skipped"] != 0 || items.len() > 1 {
+                return Err("ambiguous_target");
+            }
+            if items.is_empty() {
+                return Err("element_not_found");
+            }
+            return Ok(out["items"][0]["id"].take());
+        }
+        Ok(out)
+    }
+
+    pub async fn javascript(
+        &self,
+        source: String,
+        mut pid: Option<u32>,
+        write: bool,
+    ) -> Result<Value> {
+        if source.is_empty() || source.len() > 32768 || pid == Some(0) {
+            return Err("invalid_script");
+        }
+        let mut child = tokio::process::Command::new("/proc/self/exe")
+            .arg("__js_worker")
+            .env_clear()
+            .current_dir("/")
+            .kill_on_drop(true)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|_| "js_sandbox")?;
+        let mut input = child.stdin.take().ok_or(BAD)?;
+        let mut output = BufReader::new(child.stdout.take().ok_or(BAD)?);
+        tokio::time::timeout(Duration::from_secs(15), async {
+            let mut reply = json!(source);
+            for count in 0..=32 {
+                let payload = format!("{reply}\n");
+                if payload.len() > 1024 * 1024 {
+                    return Err("js_result_limit");
+                }
+                input.write_all(payload.as_bytes()).await.map_err(|_| BAD)?;
+                let mut line = String::new();
+                (&mut output)
+                    .take(LIMIT as u64 + 1)
+                    .read_line(&mut line)
+                    .await
+                    .map_err(|_| BAD)?;
+                if line.is_empty() {
+                    return Err("js_worker_stopped");
+                }
+                if line.len() > LIMIT {
+                    return Err("js_result_limit");
+                }
+                let msg: Value = serde_json::from_str(&line).map_err(|_| BAD)?;
+                if let Some(result) = msg.get("result") {
+                    return Ok(json!({"result":result,"calls":count}));
+                }
+                if let Some(reason) = msg.get("failure") {
+                    return Err(match reason.as_str() {
+                        Some("js_sandbox") => "js_sandbox",
+                        Some("js_async_unsupported") => "js_async_unsupported",
+                        Some("js_result") => "js_result",
+                        _ => "js_exception",
+                    });
+                }
+                if count == 32 {
+                    return Err("js_call_limit");
+                }
+                crate::input::check_unlocked().await?;
+                let scope = match pid {
+                    Some(p) => p,
+                    None => {
+                        let p = crate::agent::active().await?["pid"]
+                            .as_u64()
+                            .and_then(|v| u32::try_from(v).ok())
+                            .ok_or("pid_unavailable")?;
+                        pid = Some(p);
+                        p
+                    }
+                };
+                reply = self.js_call(msg, scope, write).await?;
+            }
+            Err(BAD)
+        })
+        .await
+        .map_err(|_| {
+            if write {
+                "outcome_unknown"
+            } else {
+                "js_timeout"
+            }
+        })?
+    }
+}
+
+#[test]
+fn typed_bridge_and_limits() {
+    use rustix::process::Resource;
+    let seen = std::cell::RefCell::new(Vec::new());
+    resource_limits(|resource, limit| {
+        assert_eq!(limit.current, limit.maximum);
+        seen.borrow_mut().push((resource, limit.maximum));
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(
+        seen.into_inner(),
+        [
+            (Resource::Core, Some(0)),
+            (Resource::Cpu, Some(3)),
+            (Resource::As, Some(268435456))
+        ]
+    );
+    assert_eq!(
+        resource_limits(|_, _| Err(rustix::io::Errno::PERM)),
+        Err("js_sandbox")
+    );
+    assert!(!filter().unwrap().is_empty());
+    let mut sent = Vec::new();
+    assert_eq!(transact(json!(3), &b"5\n"[..], &mut sent), Ok(json!(5)));
+    assert_eq!(sent, b"3\n");
+    assert_eq!(response(finish(&b"\"2+3\"\n"[..])), json!({"result":5}));
+    assert_eq!(response(finish(&b"bad"[..])), json!({"failure":BAD}));
+    assert_eq!(
+        response(finish(&b"\"1n\""[..])),
+        json!({"failure":"js_result"})
+    );
+    fn fake(message: Value) -> Result<Value> {
+        match message["method"].as_str().unwrap() {
+            "getByRole" | "element" => Ok(json!("example")),
+            "read" => Ok(json!({"text":"test"})),
+            _ => Err(BAD),
+        }
+    }
+    assert_eq!(
+        evaluate(
+            "desktop.getByRole('entry',{name:'Search'}).read().text",
+            fake
+        ),
+        Ok(json!("test"))
+    );
+    assert!(evaluate("desktop.ui()", fake).is_err());
+    assert!(evaluate("desktop.find(1,2,3)", fake).is_err());
+    assert!(evaluate("Promise.resolve(1)", fake).is_err());
+    assert!(evaluate("while(true){}", fake).is_err());
+    assert_eq!(exchange(json!("X".repeat(LIMIT))), Err(BAD));
+}
