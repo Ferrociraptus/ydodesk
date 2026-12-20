@@ -2,6 +2,16 @@
 
 [Русский](../ru/SESSIONS.md) · [Guide](GUIDE.md)
 
+## Choose the execution mode
+
+First confirm the application and document. When a task branches on UI state in one process, start with `ydodesk --skill=js`. Replace the PID and observed name. This read-only script returns a boolean.
+
+```sh
+ydodesk js --pid 123 'const q=desktop.getByRole("entry",{name:"Search"}); q.waitFor({state:"focused"}).matched'
+```
+
+A script runs locally. Reacquire locators after a UI rebuild. Use a single command for a single action, `observe` for several readings, and `transaction` for a checked sequence crossing windows. JS has no raw input or window management. Read `ydodesk schema values`, `schema gesture` or `schema strokes` for exact JSON keys and selected examples. The batch and MCP equivalent is `{"cmd":"schema","operation":"values"}`. Schema discovery works offline. Commands exclusive to local startup are outside the JSON schema.
+
 ## Choose the application
 
 Use `ydodesk --skill=quick` for the shortest offline introduction. `--skill` lists topics. Load `recipes` for common operations, `planning` for choosing an approach or `performance` for reducing output.
@@ -35,6 +45,22 @@ Start `ydodesk batch --interactive --compact`. Add `--control` for authorized wr
 - `expect` checks 1–16 conditions concurrently. Each specifies one ID and one text, numeric value or state. All must match in one polling round within 1–4000 ms.
 - `transaction` validates 1–32 ordered steps. Use `"as":"q"` and reference `"$q"` in later IDs, including checks. Nested transactions, scripts and JS are unsupported. Success returns the last result and `executed`. Errors or negative `matched` or `accepted` stop execution. The failing step starts at 1. Completed calls include returned mismatches. There is no rollback. Check the effect in the application before retrying, especially after unverified input.
 
+## Compact maps and grouped observations
+
+```jsonl
+{"cmd":"ui","active":true,"regions":true,"token_budget":240}
+{"cmd":"ui","active":true,"within":"@2","roles":["entry","button"],"interfaces":["Component"],"fields":["role","name"],"limit":8}
+{"cmd":"observe","checks":[{"text":"@3"},{"value":"@5"},{"focused":"@3"}]}
+```
+
+Use observed IDs from this process. Region rows contain a stable reference, role and direct child count. Folded tables have a null count. Do not combine regions with fields or bounds. Use either role or roles. Multiple roles match any, interfaces require all (for example `--interfaces Text,EditableText`). Both lists allow 32 entries. `--token-budget` accepts 32–65536 and estimates three JSON bytes per token with space reserved for metadata. Narrow on partial. A diff uses the same query and budget. A truncated removal list leaves the baseline intact.
+
+`observe` accepts 1–32 single-key checks. It returns ordered readings with up to 256 characters per text page. Independent accessibility reads use at most eight concurrent operations. This is not an atomic snapshot. For explicitly authorized pixels, supply `--source FILE` or `--screen` with an open ScreenCast stream and control permission. All points use one decoded image or frame in source pixel coordinates. Do not request pixels in metadata-only work.
+
+```sh
+ydodesk observe '[{"pixel":[1,1]},{"pixel":[2,2]}]' --source test.png
+```
+
 ## Checked edits, focus and timing
 
 Start `ydodesk batch --interactive --control --compact --stats` for authorized changes. These are independent examples. Replace references after observing the actual controls and active windows.
@@ -48,9 +74,17 @@ Start `ydodesk batch --interactive --control --compact --stats` for authorized c
 
 - `fill ID VALUE` replaces up to 4096 characters and verifies exact readback. Add `--checks` with 1–15 independent AT-SPI checks and `--timeout-ms` in 1–4000 (default 1500). Inspect applied state after `fill_unverified`. An echo does not prove a setting was committed.
 - `target --window ID --recover` allows the next write after focus loss only when the same active ID and PID return within a 350 ms check. No operation is replayed. Confirm earlier effects. For a known same-process dialog with its own ID, push it with `target --transition dialog --window ID` after opening. Return with `target --transition parent` once the original window is active. Up to eight levels. Confirm the relationship yourself. Embedded dialogs keep the current binding.
-- With `--compact`, a script error identifies the failing step and completed count where available. Interactive batch can continue after selector, validation and condition errors. Check `continuing` on every error. Unknown write outcomes stop the batch. Never resend a whole sequence after partial progress.
+- With `--compact`, a script error identifies the failing step and completed count where available. Interactive batch can continue after selector, validation and condition errors. Check `continuing` on every error. After an uncertain write interactive mode permits inspection and cleanup while blocking further writes. Never resend a whole sequence after partial progress.
 - `--operation-ms 3000` lowers each dispatch deadline (1–90000 ms), including individual script steps. Existing shorter limits still apply. Physical gestures check the deadline at input guards to allow release. A blocked provider or a single long wait may run longer. Lock acquisition, transport queues and script setup are outside this budget.
-- `--stats` emits JSON to stderr for each batch line, regular direct command or MCP desktop request. It reports cumulative calls, budgeted operations, errors and estimated tokens (total bytes divided by three, rounded up), plus this request's elapsed milliseconds and byte counts. CLI input counts argument bytes, batch counts lines without terminators. MCP counts only structured output and reports null input size. Help, skill output and special startup modes are excluded. Use a tokenizer for exact comparisons.
+- `--stats` emits JSON to stderr for each batch line, regular direct command or MCP desktop request. It reports cumulative calls, budgeted operations, errors and estimated tokens (total bytes divided by three, rounded up), plus this request's elapsed milliseconds and byte counts. CLI input counts argument bytes, batch counts lines without terminators. MCP counts compact command JSON and structured output. Separate input and output estimates, cumulative request time in microseconds, UI query count and diff count are also reported. Concurrent request durations overlap. Help, skill output and special startup modes are excluded. Use a tokenizer for exact comparisons.
+
+### Review an uncertain outcome
+
+On `outcome_unknown` or `fill_unverified` stop sending changes. The device session is invalidated. In interactive batch or MCP, references and independent stream grants can survive. For a path group, completed counts finished paths, interrupted identifies the one-based interrupted path and last_verified gives the last confirmed endpoint or null. Script step counts are separate. A pointer receipt cannot verify document contents.
+
+Read the target and inspect actual effects. Never retry automatically. Only after independent review send a standalone `{"cmd":"recover","window":"@w1","pid":123,"reviewed":true}` with the observed window and PID. The server verifies unlock and exact active identity, resets the binding and clears the write block. Review is the caller's assertion. A mismatch keeps writes blocked. Reauthorize devices as needed. Plain batch still exits on error.
+
+Script and transaction accept `as` to name results, `$name` for unique IDs and `$name.window` for the window from an active UI query. Use either `if` or `if_not` with a prior result name. The negative branch requires an empty complete list or an explicit negative match or acceptance. A partial empty tree cannot prove absence. Use `wait` with `changed` or `window_active` for a specific transition. For `fill`, accepted means the AT-SPI edit returned successfully, matched checks exact readback, and effect_verified requires a successful extra condition on a different ID. Choose a meaningful condition. A pre-existing match alone cannot prove causality. JS locator fill is a text edit and requires an explicit effect check.
 
 ## Keep one session
 
@@ -93,7 +127,7 @@ These waits default to 1500 ms and allow up to 10000. Appearance checks current 
 {"cmd":"script","steps":[{"cmd":"find","pid":1234,"role":"button","name":"Save","exact":true,"as":"save"},{"cmd":"act","id":"$save","action":"Press","if":"$save"}]}
 ```
 
-`script` also accepts a JSON array as a single CLI argument. Each of 1–32 steps is a command with optional `as` and `if`. An empty result list or false matched flag skips a conditional step. Reference the ID of an earlier result with `$name` in id, within, window, changed, closed or window_active. A list must have one unambiguous entry. The response counts executed steps and returns the last result. Scripts run exclusively and stop at the first error. Completed steps remain in effect. Never retry a whole script blindly.
+`script` also accepts a JSON array as a single CLI argument. Each of 1–32 steps accepts an optional `as` and either `if` or `if_not`. An empty result list or false matched flag skips a conditional step. Reference the ID of an earlier result with `$name` in id, within, window, changed, closed or window_active. A list must have one unambiguous entry. The response counts executed steps and returns the last result. Scripts run exclusively and stop at the first error. Completed steps remain in effect. Never retry a whole script blindly.
 
 ## JavaScript and AT-SPI
 

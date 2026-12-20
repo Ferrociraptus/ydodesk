@@ -10,6 +10,10 @@
 | Applications and windows | [src/accessibility.rs](src/accessibility.rs) — `app_roots`, `list` | PID from the accessibility bus. A top-level accessible object need not be a compositor window |
 | Agent guidance | [quick](skills/quick.md), [planning](skills/planning.md), [performance](skills/performance.md), [recipes](skills/recipes.md) | Universal desktop operations. Examples validated in `tests/desktop.rs` |
 | Session workflow | [src/agent.rs](src/agent.rs), [src/watch.rs](src/watch.rs), [topics](skills) | `ui`, `script`, `guard`, `watch`. Session references, snapshot-diff, exclusive scripts and transactions. `accessibility::expect` checks a group in one polling round. `main::pack` compacts homogeneous rows at the output boundary |
+| Interactive write recovery | [src/recovery.rs](src/recovery.rs), [dispatch](src/backend/dispatch.rs), [paths](src/paths.rs) | Per-request path progress. The session write gate survives ordinary target rebinding and requires independent review. |
+| Grouped observations | [src/observe.rs](src/observe.rs), [AT-SPI](src/accessibility.rs) | Bounded ordered reads with one optional frame. UI regions and projections share the tree walker. |
+| Command discovery | [src/schema.rs](src/schema.rs), [main](src/main.rs) | Offline projection of the JSON command schema with deserialization tests for examples. |
+| Private EIS peer | [tests/desktop/eis.rs](tests/desktop/eis.rs) | Simulated KWin D-Bus service and independent cursor fixture. The virtual KCalc test uses real KWin. |
 | Verified edits and focus | [src/accessibility.rs](src/accessibility.rs), [src/agent.rs](src/agent.rs) | Fill verifies readback and optional checks. BoundWindow stores same-process parent IDs and the opt-in recovery policy. |
 | Operation deadlines and accounting | [src/meter.rs](src/meter.rs), [dispatch](src/backend/dispatch.rs) | Per-dispatch Tokio deadline with cooperative gesture checks. Optional aggregate stderr statistics at the transport boundary. |
 | Desktop applications | [src/apps.rs](src/apps.rs) | XDG catalog, GIO activation and unique compositor wait or focus |

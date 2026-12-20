@@ -4,6 +4,8 @@
 
 ## First session
 
+For several actions in one application, start with `ydodesk --skill=js`. See [execution modes](SESSIONS.md) and [benchmark methodology](BENCHMARK.md).
+
 Run these commands from the repository root in your graphical session with Rust installed.
 
 ```sh

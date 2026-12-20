@@ -8,7 +8,7 @@ For example, the [isolated KCalc test](tests/kcalc.rs) discovers the visible but
 
 ## Session automation
 
-Start with `ydodesk --skill=quick`. Load **planning** to select an operation, **recipes** for examples or **performance** to reduce calls and response size. All skills are application-independent.
+Start with `ydodesk --skill=quick`. **For repeated decisions inside one application, use `ydodesk --skill=js` and send one script.** Query `ydodesk schema values` for JSON syntax. Use `ui --active --regions` for orientation, `observe` for independent readings, and `transaction` for steps spanning windows. Load **planning** to select an operation, **recipes** for examples or **performance** to reduce calls and response size. All skills are application-independent.
 
 ```sh
 ydodesk ui --active --interactive-only --fields role,name,hint --limit 12

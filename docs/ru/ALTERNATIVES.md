@@ -4,6 +4,8 @@
 
 По примеру [локаторов Playwright](https://playwright.dev/docs/locators) реализован строгий поиск по роли и имени. ydodesk сразу определяет ID AT-SPI. После перестроения интерфейса повторите поиск. [Boa](https://docs.rs/boa_engine/0.22.0/boa_engine/) выполняет синхронные выражения в отдельном процессе с фильтром системных вызовов [seccompiler](https://docs.rs/seccompiler/0.5.0/seccompiler/). [RemoteDesktop v2](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.RemoteDesktop.html) позволяет порталу восстановить доступ к ранее разрешённому набору устройств.
 
+[Основной навык Playwright CLI](https://github.com/microsoft/playwright-cli/blob/main/skills/playwright-cli/SKILL.md) и [руководство по запуску кода](https://github.com/microsoft/playwright-cli/blob/main/skills/playwright-cli/references/running-code.md) послужили образцом для короткого начала работы и отдельных сценариев. В ydodesk агент сразу видит пример JS. Песочница работает синхронно в пределах одного PID, действия с окнами остаются в transaction.
+
 [English](../en/ALTERNATIVES.md) · [Руководство](GUIDE.md) · [Управление окнами](WINDOWS.md) · [Ввод и поиск по изображению](AUTOMATION.md)
 
 **Пока у диалога нет ID, используйте `find --timeout-ms`.** Когда диалог появится, проверьте его состояние через `wait ID`. Если нужно одно значение в большой таблице, `cell` позволяет обойтись без перебора дерева доступности.
