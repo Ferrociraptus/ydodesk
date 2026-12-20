@@ -1,9 +1,29 @@
-On managed wlroots sessions, check `status` first. The owner must configure the sole locker at session startup. Never launch `swaylock-service` or change lock provider settings to resolve an unknown or locked state. Stock xdg-desktop-portal-wlr provides capture only. If the owner explicitly configured `YDODESK_INPUT=wayland`, check `outputs.wayland_input` for virtual devices. Direct input has no portal prompt. Never switch backends to recover from a denial.
+# Authorized input
 
-In controlled batch or MCP sessions, request only the necessary devices with `{"cmd":"input-session","devices":"keyboard"}` (or `pointer` or `both`). Wait for the user to grant access and recheck focus after the dialog. Never approve a portal request on the user's behalf. End the grant with `{"cmd":"input-session","devices":"close"}` in the same process. `status` only reports advertised support.
+Check `status` and `capabilities`. In one controlled process request keyboard, pointer or both as needed. Let the user authorize the portal. Recheck the intended active window after consent, then bind its observed ID. Example JSON Lines for pointer control:
 
-Use client-map and --space client for active window AT-SPI coordinates. For global input use `pointer` to verify coordinates where supported. Portal absolute motion requires pointer readback. Direct Wayland `move X Y --absolute` and `drag X Y --absolute` use global logical pixel centers with zero duration. Add the signed `logical_position` from `outputs` to a point within `logical_size`. Use the local point directly for a screenshot region. Never divide by the integer `scale` to infer logical bounds. `verified:false` means the cursor cannot be read back. Verify the application effect through AT-SPI. Without `--absolute` they take relative offsets. Use `click left --count 2` for a double click, `scroll 2 --horizontal` for horizontal steps and `type VALUE` for short non-secret focused input. Pair down and up in one gesture, e.g. `{"cmd":"gesture","sequence":[{"down":"shift"},{"key":"right"},{"up":"shift"}]}`. Verify the result through AT-SPI.
+```jsonl
+{"cmd":"input-session","devices":"pointer"}
+{"cmd":"ui","active":true}
+{"cmd":"target","window":"@w1"}
+{"cmd":"client-map"}
+{"cmd":"move","dx":"50%","dy":"50%","space":"client"}
+{"cmd":"target","clear":true}
+{"cmd":"input-session","devices":"close"}
+```
 
-Pin target --pid PID or --window ID after consent. This checks the active window during global input. Verify the document and pointer hit separately. Keep gestures inside a verified surface. Use target --clear only when intentionally ending the binding. Use script with up to 32 command objects. Example:
-{"cmd":"script","steps":[{"cmd":"find","pid":123,"name":"Save","exact":true,"as":"button"},{"cmd":"act","id":"$button","action":"Press","if":"$button"}]}
-Only bind a unique complete result. Check state after errors. Earlier actions are not rolled back.
+Replace @w1 and confirm the document before moving. Check `pointer` where available. A binding cannot constrain the cursor to a surface. Verify the effect in the application, especially with verified=false.
+
+- move and drag default to relative offsets. For absolute logical positions use `--space client`, `--space output:NAME` or `--space desktop`. Read signed logical_position and logical_size from `outputs`. Portal absolute motion needs cursor readback.
+- For explicitly configured YDODESK_INPUT=wayland check wayland_input in outputs. Native input has no consent prompt or global cursor query. Use zero duration for native absolute moves. Never change backend or start a lock supervisor to overcome denial.
+- `click left --count 2` uses the current pointer. Positive scroll goes down or right. Use `key ctrl+s` only for an authorized save. Pair presses and releases in one gesture.
+
+## Ordered operations
+
+Use script for 1–32 non-nested commands under --control. Bind a complete unique find result with as. Substitute $name only in id, within, window, changed, closed or window_active. An if guard skips empty items or matched=false. It does not establish uniqueness. Only executed and the last result are returned. No rollback.
+
+```jsonl
+{"cmd":"script","steps":[{"cmd":"find","pid":123,"role":"entry","name":"Search","exact":true,"as":"field"},{"cmd":"read","id":"$field","limit":80,"if":"$field"}]}
+```
+
+Use observed selectors for a non-sensitive field. To inspect a result before making a decision, end the script there.

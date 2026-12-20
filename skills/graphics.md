@@ -1,5 +1,13 @@
-Draw in the requested program. Do not import a substitute. Start with a new document unless the user selected an existing one. Check the active document, choose its tool, identify the canvas and confirm logical bounds. Request input devices and pin the active window after consent.
+# Draw with the application's tools
 
-Use client-map to check the active window and local size. Pass AT-SPI window_rect points directly with --space client for move, drag and mouse. Mapping refreshes per command. Do not apply offsets twice or assume the canvas fills the client. If unavailable, use independently verified coordinates only. Verify pointer hit where available. For strokes use mouse path, bezier, arc or ellipse. Angles start on the right, clockwise in degrees. Use --button left for a held stroke. Example batch command:
-{"cmd":"mouse","kind":"arc","space":"client","center":"500,480","radius":"155,125","from":20,"to":160,"button":"left","duration_ms":650}
-Use a controlled script for multiple strokes. Check document changes, verify an authorized local preview if available, then close input-session. Never save over an existing document without authorization.
+Honor the requested method. Never substitute an imported image or generated document. Confirm the document, brush, color, zoom and canvas bounds. Start a new document when requested. After dismissing a dialog, wait for the intended compositor window to regain focus. A missing dialog in AT-SPI is insufficient.
+
+After input consent pin the active window. Run `client-map` after layout changes. Check window and size. Pass local AT-SPI window_rect points directly with `--space client`. Each command refreshes scale and offset. Applying either again moves the stroke. The client includes toolbars. A zero canvas origin alone gives no reliable canvas bounds.
+
+Choose path for a polyline, bezier for four control points, arc for clockwise angles from the right, ellipse for a closed oval. Omit button to move without drawing. This example holds the left button. Adapt all points to verified bounds.
+
+```jsonl
+{"cmd":"mouse","kind":"arc","space":"client","center":"400,300","radius":"100,80","from":20,"to":160,"segments":30,"duration_ms":650,"button":"left"}
+```
+
+Group strokes with script only while the layout stays fixed. If client-map fails, inspect the active window and use independently verified geometry only. Never infer decoration height from a previous session. Verify actual content with an authorized preview when available. Describe any verification limits. Never overwrite an existing document without authorization. Release input.

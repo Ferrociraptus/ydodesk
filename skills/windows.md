@@ -1,5 +1,16 @@
-Use app list, app search QUERY, app launch DESKTOP_ID, app wait --pid PID, app focus WINDOW_ID. Launch is a request. Verify the actual window before input. Use the window field of ui --active as a session reference.
+# Identify the window
 
-For compositor control use `ydodesk toplevels` and `ydodesk workspaces`. Check the backend, current target ID and its actions. Use `ydodesk window ID focus`, `ydodesk window ID move --workspace 2` or `ydodesk workspace 2` as authorized. In JSON use `{"cmd":"window","id":"ID","action":"move","workspace":2}`. Keep these IDs separate from AT-SPI IDs and PIDs. Never guess a target or close an unsaved document without authorization. Refresh after changes. On `outcome_unknown` inspect before proceeding. Never repeat a write via another backend.
+Use `apps` for registered AT-SPI processes and `windows --pid PID` for their accessible top levels. Use `toplevels` for compositor IDs and supported actions. Keep the two ID types separate.
 
-Use `ydodesk window-search --active` or `ydodesk window-search --pid PID` for frame geometry and available properties. With permission, use `window-geometry ID --width 50%`, `window-state ID --add above` or `window ID raise` and check `verified`. Missing properties mean unavailable. Keep native KDE scripts outside MCP.
+1. For an installed application, use `app search QUERY` then `app launch DESKTOP_ID`. Launch can reuse a process. Use `app wait --pid PID --timeout-ms 30000` for a known PID or `app wait APP_ID` for an exact compositor app_id. Supply one selector. A desktop file ID can differ from app_id.
+2. Resolve multiple matches with `window-search --pid PID`. Request titles only when needed. Check `geometry` for the frame and `client_geometry` for its content. Missing fields mean unavailable.
+3. Use `app focus WINDOW_ID` then `wait --window-active WINDOW_ID`. Focus may change after a portal or modal dialog. Recheck the document. A target binding guards global input, not a document tab.
+
+For authorized changes check `workspaces` and the window's actions. Use `window ID move --workspace 2` to move it or `workspace 2` to switch. Check verified and refresh the inventory. Never repeat an uncertain change through another provider.
+
+```jsonl
+{"cmd":"ui","active":true}
+{"cmd":"window","id":"@w1","action":"raise"}
+```
+
+Replace @w1 with the current session's ui window reference or a full compositor ID. For media use `players --actions` then `media PLAYER ACTION` with an advertised action.
