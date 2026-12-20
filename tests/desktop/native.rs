@@ -124,6 +124,41 @@ handle!(pointer::ZwlrVirtualPointerV1, s, r, _init, {
 mod capture;
 
 struct Saver(Arc<AtomicBool>);
+
+struct ScreenShotPeer;
+type Options = std::collections::HashMap<String, zbus::zvariant::OwnedValue>;
+
+#[zbus::interface(name = "org.kde.KWin.ScreenShot2")]
+impl ScreenShotPeer {
+    fn capture_area(
+        &self,
+        x: i32,
+        y: i32,
+        width: u32,
+        height: u32,
+        options: Options,
+        fd: zbus::zvariant::OwnedFd,
+    ) -> Options {
+        assert_eq!((x, y), (-100, 20));
+        assert!(!bool::try_from(&options["native-resolution"]).unwrap());
+        assert!(matches!((width, height), (1, 1) | (1920, 1080)));
+        let writer = std::os::fd::OwnedFd::from(fd);
+        std::thread::spawn(move || {
+            let mut socket = std::os::unix::net::UnixStream::from(writer);
+            socket.set_nonblocking(false).unwrap();
+            let row = [40, 50, 60, 255].repeat(width as usize);
+            for _ in 0..height {
+                socket.write_all(&row).unwrap();
+            }
+        });
+        Options::from([
+            ("width".into(), width.into()),
+            ("height".into(), height.into()),
+            ("stride".into(), (width * 4).into()),
+            ("format".into(), 16u32.into()),
+        ])
+    }
+}
 #[zbus::interface(name = "org.freedesktop.ScreenSaver")]
 impl Saver {
     fn get_active(&self) -> bool {
@@ -196,6 +231,26 @@ async fn direct_input_is_opt_in_and_uses_logical_coordinates() {
             fixture.0,
         )
     };
+    conn.request_name("org.kde.KWin.ScreenShot2").await.unwrap();
+    conn.object_server()
+        .at("/org/kde/KWin/ScreenShot2", ScreenShotPeer)
+        .await
+        .unwrap();
+    for args in [
+        vec!["pixel", "0", "0", "--screen"],
+        vec!["observe", r#"[{"pixel":[1,1]}]"#, "--screen"],
+    ] {
+        let child = binary()
+            .env("DBUS_SESSION_BUS_ADDRESS", &bus.address)
+            .env("WAYLAND_DISPLAY", &path)
+            .env("YDODESK_CAPTURE", "kwin")
+            .args(args)
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let (reply, _) = pump(child);
+        assert!(reply.contains("#28323C"), "{reply}");
+    }
     let batch = &["batch", "--control"];
     let (result, events) = pump(run(
         "wayland",
