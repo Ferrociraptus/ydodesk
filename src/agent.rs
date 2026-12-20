@@ -27,6 +27,21 @@ pub fn skill(topic: &str) -> Result<&'static str> {
 #[derive(Clone, Debug, clap::Args, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Ui {
+    /// Return [ref,role,direct child count] for functional containers.
+    #[arg(long)]
+    #[serde(default)]
+    pub regions: bool,
+    /// Match any listed role before applying the limit.
+    #[arg(long, value_delimiter = ',')]
+    #[serde(default)]
+    pub roles: Vec<String>,
+    /// Require every listed AT-SPI interface, e.g. Text,EditableText.
+    #[arg(long, value_delimiter = ',')]
+    #[serde(default)]
+    pub interfaces: Vec<String>,
+    /// Estimate three JSON bytes per token (32–65536). Partial maps are incomplete.
+    #[arg(long)]
+    token_budget: Option<usize>,
     /// Keep actionable roles and focusable or editable elements, before the row limit.
     #[arg(long)]
     #[serde(default)]
@@ -93,6 +108,7 @@ enum Field {
 #[derive(Clone, PartialEq, serde::Serialize)]
 #[serde(untagged)]
 enum CompactRow {
+    Region(String, &'static str, Option<i32>),
     Full(
         String,
         String,
@@ -115,7 +131,7 @@ enum CompactRow {
 impl CompactRow {
     fn id(&self) -> &str {
         match self {
-            Self::Full(id, ..) | Self::Selected { id, .. } => id,
+            Self::Region(id, ..) | Self::Full(id, ..) | Self::Selected { id, .. } => id,
         }
     }
 }
@@ -151,6 +167,8 @@ pub struct UiSnapshot {
     pid: u32,
     window: Option<String>,
     partial: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    regions: Option<Vec<CompactRow>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     items: Option<Vec<CompactRow>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -470,6 +488,17 @@ impl DesktopBackend {
         Ok(query)
     }
     pub async fn ui(&self, mut q: Ui) -> Result<UiSnapshot> {
+        if q.token_budget.is_some_and(|n| !(32..=65536).contains(&n))
+            || q.roles.len() > 32
+            || q.interfaces.len() > 32
+        {
+            return Err("invalid_limit");
+        }
+        if (q.role.is_some() && !q.roles.is_empty())
+            || (q.regions && (!q.fields.is_empty() || q.bounds))
+        {
+            return Err("invalid_target");
+        }
         input::check_unlocked().await?;
         if q.pid.is_some() && q.active {
             return Err("invalid_target");
@@ -498,7 +527,7 @@ impl DesktopBackend {
         }
         let wid = window.as_ref().map(|w| cache.alias(&w.id)).transpose()?;
         let key = format!(
-            "{pid}:{wid:?}:{:?}:{}:{}:{:?}:{}:{:?}:{}:{}:{}:{}:{:?}",
+            "{pid}:{wid:?}:{:?}:{}:{}:{:?}:{}:{:?}:{}:{}:{}:{}:{:?}:{:?}:{:?}:{}:{:?}",
             q.within,
             q.bounds,
             q.all,
@@ -509,7 +538,11 @@ impl DesktopBackend {
             q.editable,
             q.active_dialog,
             q.interactive_only,
-            q.fields
+            q.fields,
+            q.roles,
+            q.interfaces,
+            q.regions,
+            q.token_budget
         );
         let full = q.fields.is_empty();
         let has = |field| full || q.fields.contains(&field);
@@ -521,15 +554,16 @@ impl DesktopBackend {
             all: false,
             within: q.within.clone(),
             exact: false,
-            compact: ![
-                Field::Actions,
-                Field::Hint,
-                Field::Editable,
-                Field::Readable,
-                Field::States,
-            ]
-            .into_iter()
-            .any(has),
+            compact: q.regions
+                || ![
+                    Field::Actions,
+                    Field::Hint,
+                    Field::Editable,
+                    Field::Readable,
+                    Field::States,
+                ]
+                .into_iter()
+                .any(has),
             bounds: q.bounds || q.fields.contains(&Field::Bounds),
             timeout_ms: None,
             limit: Some(q.limit.unwrap_or(64)),
@@ -538,7 +572,9 @@ impl DesktopBackend {
             accessibility::walk(self.access().await?, &cmd, &mut None, true, Some(&q)).await?;
         let mut rows = BTreeMap::new();
         let mut items = Vec::new();
-        let partial = tree.partial();
+        let mut partial = tree.partial();
+        // Reserve space for the envelope, including an empty diff/removal list.
+        let mut remaining = q.token_budget.map(|n| n * 3 - 88);
         for row in tree.items {
             let id = cache.alias(&row.id)?;
             let parent = has(Field::Parent)
@@ -569,7 +605,9 @@ impl DesktopBackend {
                     Vec::new()
                 },
             };
-            let item = if full {
+            let item = if q.regions {
+                CompactRow::Region(id.clone(), row.role, row.children.flatten())
+            } else if full {
                 CompactRow::Full(
                     id.clone(),
                     parent.unwrap_or_default(),
@@ -586,6 +624,17 @@ impl DesktopBackend {
                     details,
                 }
             };
+            if let Some(bytes) = &mut remaining {
+                let cost = serde_json::to_vec(&item)
+                    .map_err(|_| "invalid_reply")?
+                    .len()
+                    + 1;
+                if cost > *bytes {
+                    partial = true;
+                    break;
+                }
+                *bytes -= cost;
+            }
             rows.insert(id, item.clone());
             items.push(item);
         }
@@ -593,6 +642,7 @@ impl DesktopBackend {
             pid,
             window: wid,
             partial,
+            regions: None,
             items: None,
             changed: None,
             removed: None,
@@ -610,13 +660,21 @@ impl DesktopBackend {
                     .collect(),
             );
             if !partial {
-                result.removed = Some(
-                    old.keys()
-                        .filter(|k| !rows.contains_key(*k))
-                        .cloned()
-                        .collect(),
-                );
+                let removed: Vec<_> = old
+                    .keys()
+                    .filter(|k| !rows.contains_key(*k))
+                    .cloned()
+                    .collect();
+                if remaining
+                    .is_some_and(|n| removed.iter().map(|id| id.len() + 3).sum::<usize>() > n)
+                {
+                    result.partial = true;
+                    return Ok(result);
+                }
+                result.removed = Some(removed);
             }
+        } else if q.regions {
+            result.regions = Some(items);
         } else {
             result.items = Some(items);
         }

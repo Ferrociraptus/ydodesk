@@ -395,7 +395,18 @@ pub(crate) async fn walk(
     tree: bool,
     ui: Option<&crate::agent::Ui>,
 ) -> Result<Tree> {
-    let brief = ui.is_some_and(|q| q.brief);
+    let regions = ui.is_some_and(|q| q.regions);
+    let brief = regions || ui.is_some_and(|q| q.brief);
+    let required = ui
+        .into_iter()
+        .flat_map(|q| &q.interfaces)
+        .map(|name| {
+            atspi::InterfaceSet::all()
+                .iter()
+                .find(|i| format!("{i:?}").eq_ignore_ascii_case(name))
+                .ok_or("invalid_interface")
+        })
+        .collect::<Result<Vec<_>>>()?;
     let Find {
         pid,
         name,
@@ -452,21 +463,76 @@ pub(crate) async fn walk(
             .collect();
         let mut nodes = stream::iter(batch)
             .map(|o| {
-                timeout(
-                    Duration::from_millis(450),
-                    inspect_tree(bus, o, true, brief),
-                )
+                let required = &required;
+                async move {
+                    let (node, children) = timeout(
+                        Duration::from_millis(450),
+                        inspect_tree(bus, o, true, brief),
+                    )
+                    .await
+                    .ok()?
+                    .ok()?;
+                    let matches = if required.is_empty() {
+                        Some(true)
+                    } else {
+                        timeout(Duration::from_millis(450), async {
+                            let proxy = node.object.as_accessible_proxy(bus).await.ok()?;
+                            let set = proxy.get_interfaces().await.ok()?;
+                            Some(required.iter().all(|i| set.contains(*i)))
+                        })
+                        .await
+                        .ok()
+                        .flatten()
+                    };
+                    Some((node, children, matches))
+                }
             })
             .buffered(FANOUT);
         while let Some(result) = nodes.next().await {
-            let Ok(Ok((node, children))) = result else {
+            let Some((node, children, interfaces)) = result else {
                 skipped += 1;
                 continue;
             };
-            let include = (!*exact || Some(&node.name) == name.as_ref())
+            if interfaces.is_none() {
+                skipped += 1;
+            }
+            let child_count = if brief && node.role == Role::Table {
+                None
+            } else {
+                Some(children.len() as i32)
+            };
+            let include = interfaces == Some(true)
+                && (!*exact || Some(&node.name) == name.as_ref())
+                && (!regions
+                    || matches!(
+                        node.role.name(),
+                        "frame"
+                            | "window"
+                            | "dialog"
+                            | "menu bar"
+                            | "tool bar"
+                            | "panel"
+                            | "page tab list"
+                            | "document frame"
+                            | "document web"
+                            | "document text"
+                            | "status bar"
+                            | "table"
+                            | "tree"
+                            | "list"
+                            | "scroll pane"
+                            | "split pane"
+                            | "form"
+                            | "section"
+                            | "canvas"
+                    ))
                 && node.matches(name, role, state)
                 && ui.is_none_or(|q| {
-                    (!q.focused || node.states.contains(State::Focused))
+                    (q.roles.is_empty()
+                        || q.roles
+                            .iter()
+                            .any(|r| node.role.name().eq_ignore_ascii_case(r)))
+                        && (!q.focused || node.states.contains(State::Focused))
                         && (!q.editable || node.states.contains(State::Editable))
                         && (!q.interactive_only
                             || node
@@ -493,6 +559,7 @@ pub(crate) async fn walk(
                             ))
                 })
                 && (!tree
+                    || regions
                     || !node.name.is_empty()
                     || !matches!(node.role, Role::Filler | Role::Panel | Role::Unknown));
             let parent = parents.get(&node.object).cloned().unwrap_or_default();
@@ -522,7 +589,7 @@ pub(crate) async fn walk(
                     truncated = true;
                     break;
                 }
-                items.push((node, parent));
+                items.push((node, parent, child_count));
             }
         }
         if truncated && items.len() == limit {
@@ -530,8 +597,11 @@ pub(crate) async fn walk(
         }
     }
     let items = stream::iter(items)
-        .map(|(node, parent)| async move {
+        .map(|(node, parent, child_count)| async move {
             let mut row = describe(bus, &node, pid, false, *compact, *bounds).await?;
+            if regions {
+                row.children = Some(child_count);
+            }
             if brief && node.role == Role::Table {
                 row.folded = Some(true);
             }

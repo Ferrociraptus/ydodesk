@@ -286,6 +286,26 @@ async fn sandboxed_desktop_javascript() {
         "{read}"
     );
     assert_eq!(read["calls"], 4);
+    let quick = include_str!("../../SKILL.md")
+        .split("ydodesk js '")
+        .nth(1)
+        .unwrap()
+        .split("'\n")
+        .next()
+        .unwrap();
+    let found = js(quick);
+    assert_eq!(found["calls"], 1, "{found}");
+    assert!(found["result"]["items"].is_array());
+    let snippet = include_str!("../../skills/js.md")
+        .split("```js\n")
+        .nth(1)
+        .unwrap()
+        .split("```")
+        .next()
+        .unwrap();
+    let answer = bus.run(&["js", "--pid", &pid, "--write", snippet]);
+    assert_eq!(answer["result"], true, "{answer}");
+    assert_eq!(answer["calls"], 3);
     assert_eq!(
         js("desktop.getByRole('entry').fill('blocked')")["error"],
         "read_only"
@@ -545,6 +565,38 @@ async fn compact_session_and_script() {
     let pid = std::process::id();
     let p = pid.to_string();
     let ui = serde_json::json!({"cmd":"ui","pid":pid,"all":true,"bounds":true,"limit":200});
+    let map = bus.run(&["ui", "--pid", &p, "--all", "--regions"]);
+    assert!(
+        map["regions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r[1] == "window" && r[2].as_i64().unwrap() > 0),
+        "{map}"
+    );
+    let query = serde_json::json!({"cmd":"ui","pid":pid,"all":true,"roles":["entry","button"],"interfaces":["EditableText","Text"],"fields":["name","role"],"limit":1});
+    let result = bus.pipe(
+        &["batch"],
+        &format!("{query}\n{{\"cmd\":\"snapshot-diff\"}}\n{{\"cmd\":\"inspect\",\"id\":\"@1\"}}"),
+    );
+    assert_eq!(result[0]["items"][0]["role"], "entry", "{result:?}");
+    assert_eq!(result[1]["changed"], serde_json::json!([]));
+    assert_eq!(result[2]["name"], "Message");
+    let budget = bus.run(&["ui", "--pid", &p, "--all", "--token-budget", "50"]);
+    assert_eq!(budget["partial"], true);
+    assert!(budget.to_string().len() <= 150);
+    assert_eq!(
+        bus.run(&["ui", "--pid", &p, "--interfaces", "bogus"])["error"],
+        "invalid_interface"
+    );
+    assert_eq!(
+        bus.run(&["ui", "--pid", &p, "--token-budget", "0"])["error"],
+        "invalid_limit"
+    );
+    assert_eq!(
+        bus.run(&["ui", "--pid", &p, "--regions", "--fields", "name"])["error"],
+        "invalid_target"
+    );
     let conditional = serde_json::json!([{"cmd":"find","pid":pid,"name":"Absent item","as":"row"},{"cmd":"status","if":"row"},{"cmd":"status","if_not":"row"}]);
     assert_eq!(
         bus.run(&["script", &conditional.to_string()])["error"],
