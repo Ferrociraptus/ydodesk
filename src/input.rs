@@ -26,6 +26,7 @@ struct SessionDetails {
     locked: Option<bool>,
     atspi_enabled: Option<bool>,
     portal_versions: PortalVersions,
+    input_backend: Option<&'static str>,
     local_x11: bool,
     portal_device_mask: Option<u32>,
     wayland_display: bool,
@@ -300,6 +301,7 @@ pub async fn status() -> SessionStatus {
                 screenshot,
                 screencast,
             },
+            input_backend: backend().ok(),
             local_x11: crate::x11::local(),
             portal_device_mask: devices,
             wayland_display: std::env::var_os("WAYLAND_DISPLAY").is_some(),
@@ -317,10 +319,16 @@ pub struct Session {
 
 enum Transport {
     X11(Box<x11::X11InputDevices>),
-    Portal(Portal),
+    Guarded(Endpoint),
     Wayland(native::Devices),
 }
 
+mod kwin;
+#[derive(Clone)]
+enum Endpoint {
+    Portal(Portal),
+    KWin(std::sync::Arc<kwin::Devices>),
+}
 #[derive(Clone)]
 struct Portal {
     portal: Proxy<'static>,
@@ -363,7 +371,8 @@ pub async fn configure(slot: &mut Option<Session>, devices: Devices) -> Result<S
         backend: match &session.transport {
             Transport::Wayland(_) => Some("wayland"),
             Transport::X11(_) => Some("x11"),
-            Transport::Portal(_) => None,
+            Transport::Guarded(Endpoint::Portal(_)) => None,
+            Transport::Guarded(Endpoint::KWin(_)) => Some("kwin"),
         },
     };
     *slot = Some(session);
@@ -457,10 +466,76 @@ pub async fn screenshot() -> Result<String> {
         .into_owned())
 }
 
+const CONFIG: &str = "invalid_input_config";
+
+fn preference() -> Result<std::path::PathBuf> {
+    let dir = std::env::var_os("XDG_CONFIG_HOME")
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config")))
+        .filter(|p| p.is_absolute())
+        .ok_or(CONFIG)?;
+    Ok(dir.join("ydodesk/input-backend"))
+}
+
+pub fn save_backend(name: &str) -> Result<()> {
+    use std::io::Write;
+    let path = preference()?;
+    let parent = path.parent().ok_or(CONFIG)?;
+    std::fs::create_dir_all(parent).map_err(|_| CONFIG)?;
+    let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|_| CONFIG)?;
+    writeln!(temp, "{name}").map_err(|_| CONFIG)?;
+    temp.persist(path).map_err(|_| CONFIG)?;
+    Ok(())
+}
+
+fn backend() -> Result<&'static str> {
+    use std::os::unix::fs::MetadataExt;
+    match std::env::var("YDODESK_INPUT").as_deref() {
+        Ok("kwin") => return Ok("kwin"),
+        Ok("portal") => return Ok("portal"),
+        Ok("wayland") => return Ok("wayland"),
+        Ok("x11") => return Ok("x11"),
+        Err(std::env::VarError::NotPresent) => (),
+        _ => return Err("invalid_input_backend"),
+    }
+    let Ok(path) = preference() else {
+        return Ok("portal");
+    };
+    let meta = match path.symlink_metadata() {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok("portal"),
+        Err(_) => return Err(CONFIG),
+    };
+    if !meta.is_file()
+        || meta.uid() != rustix::process::getuid().as_raw()
+        || meta.mode() & 0o022 != 0
+        || meta.len() > 32
+    {
+        return Err(CONFIG);
+    }
+    match std::fs::read_to_string(path).map_err(|_| CONFIG)?.trim() {
+        "kwin" => Ok("kwin"),
+        "portal" => Ok("portal"),
+        _ => Err(CONFIG),
+    }
+}
+
 impl Session {
     async fn start(device: u32, remember: bool) -> Result<Self> {
-        match std::env::var("YDODESK_INPUT").as_deref() {
-            Ok("x11") if !remember => {
+        match backend()? {
+            "kwin" if !remember => {
+                return Ok(Self {
+                    saved: false,
+                    restoring: false,
+                    device,
+                    granted: device,
+                    transport: Transport::Guarded(Endpoint::KWin(std::sync::Arc::new(
+                        kwin::Devices::open(device).await?,
+                    ))),
+                });
+            }
+            "x11" if !remember => {
                 let devices = tokio::task::spawn_blocking(x11::X11InputDevices::open)
                     .await
                     .map_err(|_| crate::x11::BAD)??;
@@ -472,7 +547,7 @@ impl Session {
                     transport: Transport::X11(Box::new(devices)),
                 });
             }
-            Ok("wayland") => {
+            "wayland" => {
                 if remember {
                     return Err("unsupported_portal");
                 }
@@ -484,8 +559,8 @@ impl Session {
                     transport: Transport::Wayland(native::Devices::open(device).await?),
                 });
             }
-            Ok("portal") | Err(std::env::VarError::NotPresent) => (),
-            _ => return Err("invalid_input_backend"),
+            "portal" => (),
+            _ => return Err("unsupported_portal"),
         }
         let bus = Connection::session().await.map_err(|_| "no_session_bus")?;
         let portal = Proxy::new(&bus, SERVICE, PATH, REMOTE)
@@ -550,20 +625,21 @@ impl Session {
         Ok(Self {
             saved,
             restoring: token.is_some(),
-            transport: Transport::Portal(Portal { portal, handle }),
+            transport: Transport::Guarded(Endpoint::Portal(Portal { portal, handle })),
             device,
             granted,
         })
     }
 }
 
-impl Portal {
+impl Endpoint {
     async fn edge(&self, method: &str, code: i32, down: bool) -> Result<()> {
-        self.portal
-            .call(
-                method,
-                &(&self.handle, Options::new(), code, u32::from(down)),
-            )
+        let p = match self {
+            Self::KWin(k) => return k.edge(method, code, down),
+            Self::Portal(p) => p,
+        };
+        p.portal
+            .call(method, &(&p.handle, Options::new(), code, u32::from(down)))
             .await
             .map_err(|_| "outcome_unknown")
     }
@@ -571,7 +647,7 @@ impl Portal {
     async fn emit(
         &self,
         event: Event,
-        origin: (i32, i32),
+        origin: Option<(i32, i32)>,
         held: &mut Vec<(&'static str, i32)>,
     ) -> Result<()> {
         match event {
@@ -586,6 +662,8 @@ impl Portal {
                 }
             }
             Event::Move(x, y, ms) => {
+                let absolute = origin.is_some();
+                let origin = origin.unwrap_or_default();
                 let (dx, dy) = (
                     f64::from(x) - f64::from(origin.0),
                     f64::from(y) - f64::from(origin.1),
@@ -608,25 +686,36 @@ impl Portal {
                     let t = i as f64 / steps as f64;
                     let fraction = t * t * (3.0 - 2.0 * t);
                     let d = fraction - last;
-                    self.portal
-                        .call::<_, _, ()>(
-                            "NotifyPointerMotion",
-                            &(&self.handle, Options::new(), dx * d, dy * d),
-                        )
-                        .await
-                        .map_err(|_| "outcome_unknown")?;
+                    match self {
+                        Self::Portal(p) => p
+                            .portal
+                            .call::<_, _, ()>(
+                                "NotifyPointerMotion",
+                                &(&p.handle, Options::new(), dx * d, dy * d),
+                            )
+                            .await
+                            .map_err(|_| "outcome_unknown")?,
+                        Self::KWin(k) if absolute => k.motion(
+                            f64::from(origin.0) + dx * fraction,
+                            f64::from(origin.1) + dy * fraction,
+                            true,
+                        )?,
+                        Self::KWin(k) => k.motion(dx * d, dy * d, false)?,
+                    }
                     last = fraction;
                 }
             }
-            Event::Scroll(axis, steps) => {
-                self.portal
+            Event::Scroll(axis, steps) => match self {
+                Self::Portal(p) => p
+                    .portal
                     .call::<_, _, ()>(
                         "NotifyPointerAxisDiscrete",
-                        &(&self.handle, Options::new(), axis, steps),
+                        &(&p.handle, Options::new(), axis, steps),
                     )
                     .await
-                    .map_err(|_| "outcome_unknown")?;
-            }
+                    .map_err(|_| "outcome_unknown")?,
+                Self::KWin(k) => k.scroll(axis, steps)?,
+            },
         }
         Ok(())
     }
@@ -691,7 +780,7 @@ fn keysym(name: &str) -> Result<i32> {
 
 // A cancelled MCP call can drop the future while a button is held.
 // Keep the portal connection alive for a best-effort release on cancellation.
-struct Pressed<'a>(&'a Portal, Vec<(&'static str, i32)>);
+struct Pressed<'a>(&'a Endpoint, Vec<(&'static str, i32)>);
 impl Drop for Pressed<'_> {
     fn drop(&mut self) {
         if !self.1.is_empty() {
@@ -726,12 +815,18 @@ pub async fn send(slot: &mut Option<Session>, cmd: InputRequest) -> Result<Input
             *slot = Some(session);
             return Ok(reply);
         }
-        Transport::Portal(portal) => portal,
+        Transport::Guarded(portal) => portal,
+    };
+    let backend = if let Endpoint::KWin(k) = portal {
+        k.validate(&plan.events)?;
+        Some("kwin")
+    } else {
+        None
     };
     let origin = if plan.target.is_some() {
-        cursor().await?
+        Some(cursor().await?)
     } else {
-        (0, 0)
+        None
     };
     let mut held = Pressed(portal, Vec::new());
     let mut recheck = false;
@@ -772,7 +867,7 @@ pub async fn send(slot: &mut Option<Session>, cmd: InputRequest) -> Result<Input
                 return Ok(InputReceipt {
                     sent: true,
                     verified: Some(true),
-                    backend: None,
+                    backend,
                     end: None,
                 });
             }
@@ -783,7 +878,7 @@ pub async fn send(slot: &mut Option<Session>, cmd: InputRequest) -> Result<Input
     Ok(InputReceipt {
         sent: true,
         verified: None,
-        backend: None,
+        backend,
         end: None,
     })
 }

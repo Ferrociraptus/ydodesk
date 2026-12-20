@@ -16,6 +16,7 @@ pub fn binary() -> Command {
     .env_remove("SWAYSOCK")
     .env_remove("YDODESK_WM")
     .env_remove("YDODESK_LOCKER")
+    .env("XDG_CONFIG_HOME", "/nonexistent/ydodesk-test")
     .env_remove("YDODESK_INPUT")
     .env_remove("YDODESK_CAPTURE")
     .env_remove("XDG_RUNTIME_DIR")

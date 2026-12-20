@@ -37,6 +37,9 @@ type Result<T, E = &'static str> = std::result::Result<T, E>;
     arg_required_else_help = true
 )]
 struct Cli {
+    /// Save a local input preference (kwin or portal). YDODESK_INPUT overrides it.
+    #[arg(long, exclusive=true,value_parser=["kwin","portal"])]
+    set_input_backend: Option<String>,
     /// Print the agent instructions and exit.
     #[arg(long, exclusive = true, num_args=0..=1, require_equals=true, default_missing_value="core")]
     skill: Option<String>,
@@ -237,7 +240,7 @@ enum Command {
         #[arg(value_enum)]
         devices: input::Devices,
     },
-    /// Send a shortcut via the portal or explicit YDODESK_INPUT=wayland, e.g. ctrl+shift+s.
+    /// Send a shortcut via the selected input backend (portal, kwin, wayland, x11), e.g. ctrl+shift+s.
     Key { chord: String },
     /// Send up to 256 Unicode characters as keysyms to the focused surface.
     Type { value: String },
@@ -411,6 +414,11 @@ fn script_diagnostic(raw: &str, line: usize) -> Value {
 
 async fn run() -> Result<(), Value> {
     let args = Cli::parse();
+    if let Some(name) = args.set_input_backend {
+        input::save_backend(&name)?;
+        println!("{}", json!({"input_backend":name}));
+        return Ok(());
+    }
     if let Some(topic) = args.skill {
         print!("{}", agent::skill(&topic)?);
         return Ok(());

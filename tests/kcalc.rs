@@ -28,6 +28,19 @@ fn wait_for(what: &str, mut ready: impl FnMut() -> bool) {
 #[test]
 #[ignore = "requires KCalc, KWin, busctl, dbus-daemon and AT-SPI helpers"]
 fn two_plus_three() {
+    lab(false);
+}
+
+#[test]
+fn kwin_eis() {
+    if std::env::var_os("YDODESK_TEST_KWIN").is_some()
+        || std::env::var_os("LLVM_PROFILE_FILE").is_some()
+    {
+        lab(true);
+    }
+}
+
+fn lab(eis: bool) {
     let runtime = tempfile::Builder::new()
         .permissions(Permissions::from_mode(0o700))
         .tempdir()
@@ -110,6 +123,9 @@ fn two_plus_three() {
     });
     let desktop = |program: &str| {
         let mut cmd = private(program);
+        if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
+            cmd.env("LLVM_PROFILE_FILE", profile);
+        }
         cmd.env("WAYLAND_DISPLAY", socket)
             .env("QT_QPA_PLATFORM", "wayland");
         cmd
@@ -217,6 +233,47 @@ fn two_plus_three() {
     assert_eq!(fields.len(), 1);
     let id = fields[0]["id"].as_str().unwrap();
     assert_eq!(run(&["read", id])["text"], "");
+    if eis {
+        run(&["--set-input-backend", "kwin"]);
+        assert_eq!(
+            private("busctl")
+                .args([
+                    "--user",
+                    "call",
+                    "org.freedesktop.DBus",
+                    "/org/freedesktop/DBus",
+                    "org.freedesktop.DBus",
+                    "NameHasOwner",
+                    "s",
+                    "org.freedesktop.portal.Desktop"
+                ])
+                .output()
+                .unwrap()
+                .stdout,
+            b"b false\n"
+        );
+        assert_eq!(run(&["input-session", "both"])["backend"], "kwin");
+        assert_eq!(
+            run(&["move", "5", "5", "--absolute", "--duration-ms", "40"])["verified"],
+            true
+        );
+        run(&["move", "1", "1"]);
+        run(&["scroll", "1"]);
+        run(&["click", "left"]);
+        run(&["window", wid, "focus"]);
+        run(&[
+            "gesture",
+            r#"[{"key":"2"},{"key":"plus"},{"key":"3"},{"key":"enter"}]"#,
+        ]);
+        assert_eq!(run(&["wait", id, "--text", "5"])["matched"], true);
+        assert_eq!(run(&["read", id])["text"], "5");
+        run(&["--set-input-backend", "portal"]);
+        assert_eq!(
+            std::fs::read_to_string(runtime.path().join(".config/ydodesk/input-backend")).unwrap(),
+            "portal\n"
+        );
+        return;
+    }
     let buttons = run(&[
         "find", &pid, "--role", "button", "--state", "showing", "--limit", "50",
     ]);
