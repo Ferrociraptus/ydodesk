@@ -638,7 +638,7 @@ async fn cell(access: &AccessibilityConnection, id: &str, row: i32, column: i32)
     Ok(json!({"rows":rows,"columns":columns,"row":row,"column":column,"item":item}))
 }
 
-pub async fn client_size(access: &AccessibilityConnection, pid: u32) -> Result<[i32; 2]> {
+pub async fn client_size(access: &AccessibilityConnection, pid: u32) -> Result<([i32; 2], Object)> {
     let bad = "layout_unavailable";
     let bus = access.connection();
     let mut size = None;
@@ -668,10 +668,47 @@ pub async fn client_size(access: &AccessibilityConnection, pid: u32) -> Result<[
             window_bounds(&window.proxies().await.map_err(|_| bad)?, &mut out).await;
             let [_, _, w, h]: [i32; 4] =
                 serde_json::from_value(out["window_rect"].take()).map_err(|_| bad)?;
-            size = Some([w, h]);
+            size = Some(([w, h], child.clone()));
         }
     }
     size.ok_or(bad)
+}
+
+pub async fn element_rect(
+    access: &AccessibilityConnection,
+    id: &str,
+    root: &Object,
+) -> Result<[i32; 4]> {
+    let node = resolve(access, id).await?;
+    let bad = "layout_unavailable";
+    if !node.states.contains(State::Showing) {
+        return Err("element_not_showing");
+    }
+    let bus = access.connection();
+    let proxy = node
+        .object
+        .as_accessible_proxy(bus)
+        .await
+        .map_err(|_| bad)?;
+    let mut out = json!({});
+    window_bounds(&proxy.proxies().await.map_err(|_| bad)?, &mut out).await;
+    let mut current = node.object.clone();
+    for _ in 0..64 {
+        if current == *root {
+            return serde_json::from_value(out["window_rect"].take()).map_err(|_| bad);
+        }
+        if current.name() != root.name() {
+            break;
+        }
+        current = current
+            .as_accessible_proxy(bus)
+            .await
+            .map_err(|_| bad)?
+            .parent()
+            .await
+            .map_err(|_| bad)?;
+    }
+    Err("wrong_window")
 }
 
 pub async fn screen_rect(access: &AccessibilityConnection, id: &str) -> Result<[i32; 4]> {

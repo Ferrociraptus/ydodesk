@@ -3,6 +3,7 @@ mod agent;
 mod apps;
 mod capture;
 mod display;
+mod element;
 mod environment;
 mod input;
 mod paths;
@@ -281,6 +282,13 @@ enum Command {
     },
     /// Save a screenshot. Set YDODESK_CAPTURE=wayland for native wlroots capture.
     Screenshot {
+        /// Capture a visible AT-SPI element by full ID or session reference.
+        #[arg(long)]
+        element: Option<String>,
+        /// Permit the portal to retain a full single-monitor screenshot for cropping.
+        #[arg(long)]
+        #[serde(default)]
+        allow_full_screen: bool,
         /// Exact output name from outputs. Required for multiple native displays.
         #[arg(long)]
         output: Option<String>,
@@ -441,7 +449,18 @@ impl Desktop {
                     InputSession { devices } => {
                         input::configure(writer.as_deref_mut().ok_or("read_only")?, devices).await
                     }
-                    Screenshot { output, region } => capture::save(output, region).await,
+                    Screenshot {
+                        output,
+                        region,
+                        element,
+                        allow_full_screen,
+                    } => match element {
+                        Some(id) if output.is_none() && region.is_none() => {
+                            self.element_shot(&id, allow_full_screen).await
+                        }
+                        None if !allow_full_screen => capture::save(output, region).await,
+                        _ => Err("invalid_capture_options"),
+                    },
                     Template { name, path } => self.templates.store(name, path).await,
                     Locate(query) => {
                         self.templates

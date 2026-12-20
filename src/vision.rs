@@ -58,7 +58,7 @@ pub struct Locate {
 #[derive(Default)]
 pub struct Templates(Mutex<HashMap<String, Arc<RgbImage>>>);
 
-fn decode(path: &str, side: u32) -> Result<RgbImage> {
+pub(crate) fn decode(path: &str, side: u32) -> Result<RgbImage> {
     const MAX: u64 = 32 * 1024 * 1024;
     let bytes = if let Some(raw) = path
         .strip_prefix("data:image/png;base64,")

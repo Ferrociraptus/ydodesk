@@ -205,6 +205,8 @@ fn calibrate(raw: &str, points: &mut [[i32; 2]]) -> Result<()> {
 
 #[derive(serde::Serialize)]
 pub struct ClientMap {
+    #[serde(skip)]
+    pub(crate) root: atspi::ObjectRefOwned,
     window: String,
     size: [i32; 2],
     offset: [i32; 2],
@@ -212,6 +214,23 @@ pub struct ClientMap {
 }
 
 impl ClientMap {
+    pub fn region(&self, [x, y, w, h]: [i32; 4]) -> Result<[i32; 4]> {
+        let mut edges = [0; 4];
+        for (i, (start, length)) in [(x, w), (y, h)].into_iter().enumerate() {
+            let end = start.checked_add(length).ok_or("outside_target")?;
+            if start < 0 || end > self.size[i] {
+                return Err("outside_target");
+            }
+            let left = (f64::from(start) * self.scale[i]).ceil() as i32;
+            let right = (f64::from(end) * self.scale[i]).floor() as i32;
+            if right <= left {
+                return Err("outside_target");
+            }
+            edges[i] = self.offset[i].checked_add(left).ok_or("outside_target")?;
+            edges[i + 2] = right - left;
+        }
+        Ok(edges)
+    }
     fn project(&self, x: Coord, y: Coord) -> Result<[i32; 2]> {
         let mut result = self.offset;
         for (i, c) in [x, y].iter().enumerate() {
@@ -237,7 +256,7 @@ impl Desktop {
             .and_then(|v| u32::try_from(v).ok())
             .ok_or(bad)?;
         let [x, y, w, h] = rect(&before["client_geometry"])?;
-        let [a, b] = accessibility::client_size(self.access().await?, pid).await?;
+        let ([a, b], root) = accessibility::client_size(self.access().await?, pid).await?;
         let scale = [f64::from(w) / f64::from(a), f64::from(h) / f64::from(b)];
         if w <= 0 || h <= 0 || (scale[0] - scale[1]).abs() * f64::from(a.min(b)) > 2.0 {
             return Err(bad);
@@ -250,6 +269,7 @@ impl Desktop {
             return Err("target_lost");
         }
         Ok(ClientMap {
+            root,
             window,
             size: [a, b],
             offset: [x, y],

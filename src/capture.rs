@@ -41,6 +41,10 @@ pub async fn save(output: Option<String>, region: Option<String>) -> Result<Valu
         return Ok(json!({"path":input::screenshot().await?}));
     }
     let pixels = image(output.as_deref(), region.as_deref()).await?;
+    persist(pixels).await
+}
+
+pub(crate) async fn persist(pixels: RgbImage) -> Result<Value> {
     let (width, height) = pixels.dimensions();
     let file = tokio::task::spawn_blocking(move || {
         let dir = std::env::var_os("XDG_RUNTIME_DIR").ok_or("runtime_dir_unavailable")?;

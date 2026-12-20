@@ -155,6 +155,7 @@ impl State {
             Wait { id, watch, .. } => id.as_mut().or(watch.reference()),
             Target { window, .. } => window.as_mut(),
             Find { within, .. } => within.as_mut(),
+            Screenshot { element, .. } => element.as_mut(),
             Ui(q) => q.within.as_mut(),
             WindowSearch(q) => q.id.as_mut(),
             App(q) if matches!(q.operation, crate::apps::Op::Wait | crate::apps::Op::Focus) => {
