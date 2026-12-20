@@ -125,6 +125,85 @@ async fn launch_then_bind_only_a_unique_new_active_window() {
     assert_eq!(run("other", "150")["error"], "launch_unverified");
 }
 
+struct FocusFixture {
+    active: bool,
+    pid: u32,
+    replace_on: &'static str,
+    requests: Arc<Mutex<Vec<String>>>,
+}
+
+#[zbus::interface(name = "org.ydodesk.Windows")]
+impl FocusFixture {
+    fn request(&mut self, data: &str) -> String {
+        let request: Value = serde_json::from_str(data).unwrap();
+        let op = request["op"].as_str().unwrap();
+        if op == "list" {
+            return json!({"items":[
+                {"id":"42","pid":self.pid,"active":self.active,"minimized":!self.active,
+                    "actions":["focus","minimize"]},
+                {"id":"43","pid":78,"active":!self.active,"actions":[]}
+            ]})
+            .to_string();
+        }
+        self.requests.lock().unwrap().push(op.into());
+        self.active = op == "focus";
+        if op == self.replace_on {
+            self.pid = 79;
+        }
+        "{}".into()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn refocus_requires_the_original_binding_before_and_after_activation() {
+    for replace_on in ["never", "minimize", "focus"] {
+        let bus = Bus::new();
+        let conn = bus.connect().await;
+        screen(&conn, false).await;
+        conn.request_name("org.gnome.Shell").await.unwrap();
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let fixture = FocusFixture {
+            active: true,
+            pid: 77,
+            replace_on,
+            requests: requests.clone(),
+        };
+        conn.object_server()
+            .at("/org/ydodesk/Windows", fixture)
+            .await
+            .unwrap();
+        let rows = bus.pipe(
+            &["batch", "--interactive", "--control"],
+            r#"{"cmd":"window-search","fields":["ref"]}
+{"cmd":"target","pid":77}
+{"cmd":"refocus"}
+{"cmd":"window","id":"@w1","action":"minimize"}
+{"cmd":"target","pid":77}
+{"cmd":"target","clear":true}
+{"cmd":"refocus"}
+{"cmd":"refocus"}
+{"cmd":"binding"}"#,
+        );
+        assert_eq!(rows[2]["bound"], true, "{rows:?}");
+        assert_eq!(rows[4]["error"], "target_lost", "{rows:?}");
+        assert_eq!(rows[5]["error"], "rebind_required", "{rows:?}");
+        let requests = requests.lock().unwrap();
+        if replace_on == "minimize" {
+            assert_eq!(rows[6]["error"], "target_lost", "{rows:?}");
+            assert_eq!(*requests, ["minimize"]);
+        } else {
+            assert_eq!(*requests, ["minimize", "focus"]);
+            if replace_on == "focus" {
+                assert_eq!(rows[6]["error"], "outcome_unknown", "{rows:?}");
+                assert_eq!(rows[7]["error"], "recovery_required", "{rows:?}");
+            } else {
+                assert_eq!(rows[6], rows[1]);
+                assert_eq!(rows[8]["active"], true);
+            }
+        }
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn shell_extension_is_optional_and_validates_replies() {
     let bus = Bus::new();
@@ -132,6 +211,11 @@ async fn shell_extension_is_optional_and_validates_replies() {
     screen(&conn, false).await;
     conn.request_name("org.gnome.Shell").await.unwrap();
     assert_eq!(bus.run(&["toplevels"])["error"], "gnome_extension_required");
+    assert_eq!(bus.run(&["refocus"])["error"], "batch_or_mcp_required");
+    assert_eq!(
+        bus.pipe(&["batch", "--control"], r#"{"cmd":"refocus"}"#)[0]["error"],
+        "invalid_target"
+    );
     let row = json!({"id":"42","pid":77,"class":"Sample","active":true,"workspace":1,"title":"private",
         "screen":{"x":100,"y":0,"width":200,"height":120},
         "geometry":{"x":10,"y":20,"width":100,"height":100},"properties":{"above":false,"below":false},

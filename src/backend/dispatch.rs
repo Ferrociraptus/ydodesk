@@ -112,6 +112,7 @@ impl DesktopBackend {
                     | Observe(_)
                     | Target { clear: false, .. }
                     | WaitTarget { .. }
+                    | Refocus {}
                     | Stream {
                         operation: input::stream::ScreenCastOperation::Close
                     }
@@ -189,6 +190,11 @@ impl DesktopBackend {
                     Pixel(q) => Ok(Reply::Pixel(self.sample(q).await?)),
                     Stream { operation } => Ok(Reply::Stream(self.screen_cast(operation).await?)),
                     ClientMap {} => Ok(Reply::ClientMap(self.client_map().await?)),
+                    Refocus {} => {
+                        let reply = self.agent.refocus().await?;
+                        self.paused.store(false, Ordering::Release);
+                        Ok(Reply::Target(reply))
+                    }
                     WaitTarget { timeout_ms } => {
                         let reply = self.agent.wait_target(timeout_ms.unwrap_or(3000)).await?;
                         self.paused.store(false, Ordering::Release);

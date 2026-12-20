@@ -396,6 +396,7 @@ fn check_mcp(target: Option<(&Bus, &str)>) {
     assert_eq!(next()["result"]["structuredContent"]["error"], "read_only");
     for command in [
         json!({"cmd":"target","pid":77}),
+        json!({"cmd":"refocus"}),
         json!({"cmd":"transaction","steps":[{"cmd":"key","chord":"b"}]}),
         json!({"cmd":"script","steps":[{"cmd":"key","chord":"b"}]}),
         json!({"cmd":"mouse","kind":"ellipse","center":"10,10","radius":"2"}),

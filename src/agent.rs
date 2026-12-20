@@ -401,6 +401,20 @@ impl State {
             })
             .receipt())
     }
+    pub async fn refocus(&self) -> Result<TargetBinding> {
+        let target = self.target.lock().await.clone().ok_or("invalid_target")?;
+        let pid = target
+            .pid
+            .filter(|&pid| pid != 0)
+            .ok_or("pid_unavailable")?;
+        input::check_unlocked().await?;
+        wm::DesktopBackendDispatcher::detect()
+            .await?
+            .refocus(&target.id, pid)
+            .await?;
+        Ok(target.receipt())
+    }
+
     pub async fn wait_target(&self, ms: u64) -> Result<TargetBinding> {
         use tokio::time::{Duration, sleep, timeout};
         if !(1..=10000).contains(&ms) {

@@ -151,6 +151,21 @@ impl DesktopBackendDispatcher {
         action: Action,
         workspace: Option<u32>,
     ) -> Result<VerifiedWindowChange> {
+        self.checked_change(id, action, workspace, None).await
+    }
+
+    pub(crate) async fn refocus(&self, id: &str, pid: u32) -> Result<VerifiedWindowChange> {
+        self.checked_change(id, Action::Focus, None, Some(pid))
+            .await
+    }
+
+    async fn checked_change(
+        &self,
+        id: &str,
+        action: Action,
+        workspace: Option<u32>,
+        pinned_pid: Option<u32>,
+    ) -> Result<VerifiedWindowChange> {
         use Action::*;
         let raw = id.strip_prefix(&self.prefix()).ok_or("stale_id")?;
         if (action == Move) != workspace.is_some() || workspace == Some(0) {
@@ -158,6 +173,21 @@ impl DesktopBackendDispatcher {
         }
         let before = self.inventory(false).await?;
         let row = lookup(&before, id)?.ok_or("stale_id")?;
+        if let Some(pid) = pinned_pid {
+            if before.truncated || row.pid != Some(pid) {
+                return Err("target_lost");
+            }
+            if multiple_active_windows(&before) {
+                return Err("ambiguous_window");
+            }
+            if row.active == Some(true) {
+                return Ok(VerifiedWindowChange {
+                    backend: self.name(),
+                    verified: true,
+                    applied: None,
+                });
+            }
+        }
         if !row.actions.contains(&action) {
             return Err("unsupported_action");
         }
@@ -173,6 +203,13 @@ impl DesktopBackendDispatcher {
             }
             let after = self.inventory(false).await.map_err(|_| "outcome_unknown")?;
             let found = lookup(&after, id).map_err(|_| "outcome_unknown")?;
+            if let Some(pid) = pinned_pid
+                && (after.truncated
+                    || found.and_then(|w| w.pid) != Some(pid)
+                    || multiple_active_windows(&after))
+            {
+                return Err("outcome_unknown");
+            }
             let verified = match (action, found) {
                 (Close, None) => !after.truncated && !self.0.event_wait(),
                 (Focus, Some(r)) => r.active == Some(true),
@@ -243,6 +280,14 @@ impl DesktopBackendDispatcher {
         }
         Err("outcome_unknown")
     }
+}
+
+fn multiple_active_windows(list: &WindowInventory) -> bool {
+    list.items
+        .iter()
+        .filter(|window| window.active == Some(true))
+        .nth(1)
+        .is_some()
 }
 
 fn lookup<'a>(list: &'a WindowInventory, id: &str) -> Result<Option<&'a WindowSnapshot>> {
