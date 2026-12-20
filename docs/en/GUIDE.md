@@ -60,6 +60,10 @@ If the launcher cleans up child processes when a command exits, keep `ydodesk ba
 {"cmd":"window-search","active":true}
 ```
 
+**Reduce permission prompts.** Device groups and setuid cannot suppress portal consent. Prefer AT-SPI actions where supported. For global input keep one trusted `ydodesk serve --control` connection or `ydodesk batch --control` process. Send `{"cmd":"input-session","devices":"both"}` once if both devices are needed. Approve the request, recheck focus and reuse that session. Send `{"cmd":"input-session","devices":"close"}` when done. A batch error ends the process. A new session may prompt again.
+
+[RemoteDesktop v2](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.RemoteDesktop.html) defines optional permission restoration through `persist_mode` and `restore_token`. This build does not save or restore grants across launches. [Screenshot](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Screenshot.html) is a separate permission.
+
 **Separate account.** For an isolated desktop, create a regular user named `ydodesk` in the system account settings, sign in graphically as that user and install the binary there with `cargo install --path . --locked`. Run the agent and target applications in that same session. For an existing desktop use its signed-in account.
 
 **Ownership and permissions.** The supported backends require no blanket membership in `video`, `input`, `render`, `audio` or `tty`. Those groups can expose unrelated devices. Changing the owner with `chown` and setting the set-user-ID bit (`setuid`) on the binary changes the effective UID on eligible launches. It leaves supplementary groups unchanged and cannot supply another user's session or portal consent. Linux ignores setuid on interpreted scripts. Keep the executable user-owned with ordinary execute permission. See [execve(2)](https://man7.org/linux/man-pages/man2/execve.2.html) and the [XDG runtime directory rules](https://specifications.freedesktop.org/basedir/latest/).
