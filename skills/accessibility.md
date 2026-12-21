@@ -1,5 +1,7 @@
 # Find and verify controls
 
+For exact text transfer to an editable destination use `{"cmd":"transfer","from":"@1","to":"@2","expect":"known text"}`. For a table source add zero-based row and column. This replaces destination contents and checks them. It does not use the clipboard. Skip expect only if copying the current value is intended.
+
 When replacing text prefer fill with the current focused editor ID. If the editor changes its label while typing, a successful fill may return refreshed_id. Drop the old reference. After Save As rediscover the editor and use verify-file for the output. On fill_unverified inspect the effect before recovery. Never send the text twice.
 
 Start with the focused, showing editor. For element_not_showing re-query the active document, narrow to the content pane with within and check the label. Hidden editable objects may accept writes without affecting the document. Save once and check an authorized output path separately.

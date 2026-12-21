@@ -1,5 +1,7 @@
 # Identify the window
 
+Use window-search with diff=true for a baseline and repeat the same query to see only changes. Check delta.reset before merging. Removed references left the query, which may reflect filtering. Ignore truncated replies for merging.
+
 In a controlled session use `{"cmd":"switch","window":"@w1","pid":123}` with the PID of that exact row. Wait for bound=true. This replaces clearing, activating and rebinding. For a modal in the same process prefer target transition=dialog to retain the parent. Never switch to recover an uncertain write.
 
 After target_lost inspect binding and the active window. For the original target use wait-target to wait passively or send {"cmd":"refocus"} with --control to restore it. This requires the same window ID and PID. Verify the document and earlier effects before new input. A pending uncertain write still requires review.

@@ -1,5 +1,7 @@
 # Authorized input
 
+For one focused surface use `{"cmd":"keys","chords":"ctrl+a Home"}`. Add id and text together to verify exact AT-SPI text after the last chord. Use gesture for waits or held modifiers. Never assume a new dialog is covered by the old binding.
+
 Use `ydodesk batch --interactive --control` for one request at a time. Wait for each reply. A validation error with continuing=true keeps the process alive. Correct the request and verify prior effects. Plain batch stops on error. In interactive mode target_lost pauses changes. Inspect the active window and document. Use wait-target --timeout-ms 3000 for the same binding. Use target only to explicitly bind a confirmed destination. Never replay a partial gesture. Keep a single input-session with both devices when authorized.
 
 Check status.input_backend. With the owner's explicit KWin preference, input-session uses private KWin EIS directly. Skip portal grants for this mode. Keys follow US physical positions on the active layout. Prefer AT-SPI text for Unicode. On wlroots with advertised virtual_keyboard use type --delay-ms 5 for paced Unicode. Never change a saved preference on behalf of an agent without owner authorization.

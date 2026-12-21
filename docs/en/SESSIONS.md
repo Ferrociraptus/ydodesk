@@ -2,6 +2,23 @@
 
 [Русский](../ru/SESSIONS.md) · [Guide](GUIDE.md)
 
+## Smaller requests and verified actions
+
+Use one `ydodesk batch --interactive --compact --control` session for authorized actions. These examples are independent. Substitute live references and verify the intended destination before sending changes.
+
+```jsonl
+{"cmd":"window-search","diff":true}
+{"cmd":"window-search","diff":true}
+{"cmd":"keys","chords":"ctrl+a BackSpace","id":"@3","text":""}
+{"cmd":"transfer","from":"@1","row":0,"column":1,"to":"@3","expect":"ready"}
+{"cmd":"screenshot","region":"20,40,640,320","max_edge":320}
+```
+
+- The first complete diff reply sets `delta.reset=true`. Keep that inventory. Identical queries then return new and changed projected rows plus `delta.removed` keys. Removal means leaving the result set. A changed filter, field list or backend resets the baseline. Truncated results omit delta and preserve the previous complete baseline. Custom fields require ref or id. A standalone CLI invocation starts fresh.
+- `keys` sends up to 128 space-separated chords to one focused surface. Pass id and text together to check exact AT-SPI text within 1.5 seconds. Check matched before continuing. On an uncertain outcome inspect the result without retrying. Use transaction to group known steps and stop at the first error. No rollback.
+- `transfer` replaces an editable field with complete nonempty AT-SPI text up to 4096 characters and verifies it. Omit row and column for a text source. Cell coordinates start at zero. Optional expect checks the source before writing. No clipboard access. For a non-editable destination read and validate the value, then type into a bound application and verify separately.
+- Native screenshot accepts max_edge from 32 to 4096. Only the reduced PNG is saved when scaling down. The reply then includes original_size in pixels before resizing. A preview is for inspection. Use original logical coordinates for input. Element and portal captures do not support resizing.
+
 ## Small replies and independent checks
 
 For a first look use `ydodesk ui --compact --brief`. A top-level compact UI request without explicit fields or a token budget now projects id, role and name, plus window_rect when bounds are requested. Expect objects or packed rows with a columns header. The default 320-token estimate uses three bytes per token before packing. It limits the reply, not the traversal. Check partial and partial_reasons. Narrow the scope with within, roles or names. For the earlier detailed tuples set an explicit budget such as `--token-budget 4096`. Explicit fields, regions, JS calls and script steps keep their own projections.
