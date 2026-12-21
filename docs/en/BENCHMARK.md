@@ -2,6 +2,30 @@
 
 [Русский](../ru/BENCHMARK.md) · [Session guide](SESSIONS.md)
 
+## Trial E after CLI optimization
+
+A fresh agent with no prior history started with `ydodesk --skill` on build `f0d74e3`. It completed all 12 tasks on a separate copy of the KWin setup below. The reference is the earlier kwin-mcp 0.12.0 run. Both allowed screenshots. The agent chose its methods. Task boundaries are approximate because some exchanges spanned tasks.
+
+| Task | kwin-mcp | CLI E | Text E | Images E ≈ | Seconds E |
+|---|---:|---:|---:|---:|---:|
+| 1. KCalc | 3 | 6 | 478 | 0 | 39 |
+| 2. KCalc + KWrite | 3 | 4 | 426 | 0 | 11 |
+| 3. 2 + 3 | 5 | 8 | 376 | 0 | 18 |
+| 4. KWrite | 9 | 21 | 978 | 0 | 41 |
+| 5. Dolphin | 16 | 16 | 739 | 0 | 28 |
+| 6. Chrome | 13 | 10 | 558 | 0 | 40 |
+| 7. Calc | 17 | 15 | 826 | 0 | 22 |
+| 8. VLC | 9 | 12 | 442 | 0 | 13 |
+| 9. Krita | 48 | 39 | 3197 | 4494 | 111 |
+| 10. D1 → KCalc | 21 | 8 | 367 | 0 | 12 |
+| 11. Cancel / Esc | 8 | 11 | 609 | 0 | 35 |
+| 12. 85 → 86 | 11 | 11 | 421 | 0 | 18 |
+| **Total** | **163** | **161** | **9417** | **4494** | **388** |
+
+- The 161 commands include 15 schema requests, 29 keys commands and two window-search requests with diff. No nested scripts or transactions were used. A chord sequence counts as one command. The kwin-mcp count excludes 16 discovery calls. Counting batch startup and two skill reads gives 164 CLI requests vs 179 including connection and discovery for kwin-mcp. Task exchanges were 39 vs 48. Shutdown took another 4 s.
+- JSONL requests cost 4,179 tokens and replies 5,238. Five viewed images added an estimated 4,494 using the method below (1300×871, 1000×800, 1340×898 and two at 540×540). Task traffic was 13,911 vs 14,520. Invocations and skills added 1,041 vs 5,488 for kwin-mcp discovery. Total payload was 14,952 vs 20,008 (−25.3%). A two-command lead in one run does not establish a repeatable advantage.
+- Independent checks confirmed the KWrite content, Dolphin copy SHA-256 and six colored arcs in the 900×900 KRA. The agent read 17, 25, 42 and 84 through observe. For the calculator display it used type and verified 85 with keys. Transfer to editable fields was tested separately on an AT-SPI fixture. After target_lost the display still read 85 and after refocus it reached 86.
+
 ## Where CLI commands go
 
 The old CLI run B sent 247 commands in 42 exchanges. The kwin-mcp run sent 163 task calls in 48 exchanges, plus 16 discovery calls outside that count. B’s 18 inline schema requests count as commands. A batch line, a tool call and a round trip each measure different work.
