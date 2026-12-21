@@ -18,6 +18,14 @@ Ask an agent to **check a spreadsheet total, fill a form or arrange two windows 
 | Make a series of decisions in one app | [Bounded JavaScript](docs/en/SESSIONS.md) | Return only the values the agent needs |
 | Work with a custom canvas | [Guarded keyboard and pointer input](docs/en/AUTOMATION.md) | Document state or an authorized [pixel check](docs/en/BACKENDS.md) |
 
+## Why choose ydodesk?
+
+If you need to know whether a spreadsheet total is correct, ask for the cell value. A screenshot workflow sends the agent an image to interpret. A keyboard macro can enter the formula but needs a separate check. With ydodesk, the agent can read the result, compare it locally and return a single yes or no. This works best when the app exposes accessible controls.
+
+**25.4% fewer estimated tokens per task** in one [12-task desktop benchmark](docs/en/BENCHMARK.md). After adding selective window fields, grouped reads and updated agent instructions, average JSON traffic fell from **1,287 to 960 tokens** per task. Verified completions rose from 9 to 10.
+
+The benchmark compared two ydodesk builds in isolated KDE sessions. It measured tool traffic only. Savings against other tools or screenshot-based agents remain unmeasured.
+
 ## Getting started
 
 ### 1. Install ydodesk
