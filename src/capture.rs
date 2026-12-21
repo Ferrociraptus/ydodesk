@@ -4,6 +4,8 @@ use crate::{Result, input};
 use image::RgbImage;
 #[derive(serde::Serialize, Default)]
 pub struct Screenshot {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub original_size: Option<[u32; 2]>,
     pub path: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub backend: Option<&'static str>,
@@ -49,9 +51,16 @@ pub fn native() -> Result<bool> {
     }
 }
 
-pub async fn save(output: Option<String>, region: Option<String>) -> Result<Screenshot> {
+pub async fn save(
+    output: Option<String>,
+    region: Option<String>,
+    max_edge: Option<u32>,
+) -> Result<Screenshot> {
+    if max_edge.is_some_and(|n| !(32..=4096).contains(&n)) {
+        return Err("invalid_limit");
+    }
     if !native()? {
-        if output.is_some() || region.is_some() {
+        if output.is_some() || region.is_some() || max_edge.is_some() {
             return Err("native_capture_required");
         }
         return Ok(Screenshot {
@@ -60,7 +69,19 @@ pub async fn save(output: Option<String>, region: Option<String>) -> Result<Scre
         });
     }
     let pixels = image(output.as_deref(), region.as_deref()).await?;
-    persist(pixels).await
+    let (w, h) = pixels.dimensions();
+    let Some(edge) = max_edge.filter(|n| *n < w.max(h)) else {
+        return persist(pixels).await;
+    };
+    let small = tokio::task::spawn_blocking(move || {
+        let scale = |n: u32| ((n as u64 * edge as u64) / w.max(h) as u64).max(1) as u32;
+        image::imageops::thumbnail(&pixels, scale(w), scale(h))
+    })
+    .await
+    .map_err(|_| "capture_failed")?;
+    let mut shot = persist(small).await?;
+    shot.original_size = Some([w, h]);
+    Ok(shot)
 }
 
 pub(crate) async fn persist(pixels: RgbImage) -> Result<Screenshot> {

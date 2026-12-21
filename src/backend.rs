@@ -153,6 +153,7 @@ pub(crate) trait ScreenCaptureBackend {
         &self,
         output: Option<String>,
         region: Option<String>,
+        max_edge: Option<u32>,
     ) -> Result<capture::Screenshot>;
     async fn capture_element(&self, id: &str, allow_full: bool) -> Result<capture::Screenshot>;
     async fn sample(&self, q: pixel::PixelSampleRequest) -> Result<pixel::PixelSample>;
@@ -171,8 +172,9 @@ impl ScreenCaptureBackend for DesktopBackend {
         &self,
         output: Option<String>,
         region: Option<String>,
+        max_edge: Option<u32>,
     ) -> Result<capture::Screenshot> {
-        capture::save(output, region).await
+        capture::save(output, region, max_edge).await
     }
     async fn capture_element(&self, id: &str, allow_full: bool) -> Result<capture::Screenshot> {
         self.element_shot(id, allow_full).await

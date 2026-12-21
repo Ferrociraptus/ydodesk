@@ -333,6 +333,10 @@ fn lab(eis: bool) {
         assert_eq!(run(&["read", id])["text"], "");
         run(&["type", "84"]);
         assert_eq!(run(&["wait", id, "--text", "84"])["matched"], true);
+        assert_eq!(
+            run(&["keys", "plus 1 enter", "--id", id, "--text", "85"])["matched"],
+            true
+        );
         run(&["key", "esc"]);
         assert_eq!(run(&["wait", id, "--text", ""])["matched"], true);
         assert_eq!(

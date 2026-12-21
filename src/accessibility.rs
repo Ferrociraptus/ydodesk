@@ -780,6 +780,50 @@ pub struct FillReceipt {
     refreshed_id: Option<String>,
 }
 
+#[derive(Debug, clap::Args, serde::Deserialize, rmcp::schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+#[serde(deny_unknown_fields)]
+pub struct Transfer {
+    from: String,
+    to: String,
+    #[arg(long, requires = "column")]
+    row: Option<i32>,
+    #[arg(long, requires = "row")]
+    column: Option<i32>,
+    /// Abort before editing if source text differs.
+    #[arg(long)]
+    expect: Option<String>,
+}
+
+impl Transfer {
+    pub async fn apply(self, backend: &DesktopBackend) -> Result<FillReceipt> {
+        crate::input::check_unlocked().await?;
+        let source = backend.agent.resolve(&self.from).await?;
+        let id = backend.agent.resolve(&self.to).await?;
+        let source = match (self.row, self.column) {
+            (None, None) => source,
+            (Some(r), Some(c)) => backend.cell(&source, r, c).await?.item.id,
+            _ => return Err("invalid_cell"),
+        };
+        let page = backend
+            .read(&source, 0, 4096)
+            .await?
+            .text
+            .ok_or("not_readable")?;
+        if page.truncated || page.text.is_empty() || self.expect.is_some_and(|s| s != page.text) {
+            return Err("source_mismatch");
+        }
+        Fill {
+            id,
+            value: page.text,
+            checks: None,
+            timeout_ms: None,
+        }
+        .apply(backend)
+        .await
+    }
+}
+
 impl Fill {
     pub fn validate(&self) -> Result<()> {
         if self.value.chars().count() > 4096 {

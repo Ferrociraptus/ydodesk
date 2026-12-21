@@ -73,6 +73,7 @@ impl DesktopBackend {
         let physical = matches!(
             cmd,
             Key { .. }
+                | Keys { .. }
                 | Observe(crate::observe::Observe { screen: true, .. })
                 | Stream { .. }
                 | Pixel(_)
@@ -152,6 +153,7 @@ impl DesktopBackend {
             matches!(
                 cmd,
                 Key { .. }
+                    | Keys { .. }
                     | Move(_)
                     | Drag { .. }
                     | Gesture { .. }
@@ -255,17 +257,20 @@ impl DesktopBackend {
                         Ok(Reply::Session(self.configure(slot?, devices).await?))
                     }
                     Screenshot {
+                        max_edge,
                         output,
                         region,
                         element,
                         allow_full_screen,
                     } => match element {
-                        Some(id) if output.is_none() && region.is_none() => Ok(Reply::Screenshot(
-                            self.capture_element(&id, allow_full_screen).await?,
-                        )),
-                        None if !allow_full_screen => {
-                            Ok(Reply::Screenshot(self.screenshot(output, region).await?))
+                        Some(id) if output.is_none() && region.is_none() && max_edge.is_none() => {
+                            Ok(Reply::Screenshot(
+                                self.capture_element(&id, allow_full_screen).await?,
+                            ))
                         }
+                        None if !allow_full_screen => Ok(Reply::Screenshot(
+                            self.screenshot(output, region, max_edge).await?,
+                        )),
                         _ => Err("invalid_capture_options"),
                     },
                     Template { name, path } => {
@@ -363,6 +368,36 @@ impl DesktopBackend {
                         }
                         Ok(Reply::Input(reply))
                     }
+                    Keys { chords, id, text } => {
+                        let check = match (id, text) {
+                            (None, None) => None,
+                            (Some(id), Some(text)) if text.chars().count() <= 4096 => {
+                                let id = self.agent.resolve(&id).await?;
+                                input::check_unlocked().await?;
+                                self.read(&id, 0, 1).await?.text.ok_or("not_readable")?;
+                                Some((id, text))
+                            }
+                            _ => return Err("invalid_condition"),
+                        };
+                        let steps = chords
+                            .split_whitespace()
+                            .take(129)
+                            .map(|s| input::Step::Key(s.into()))
+                            .collect();
+                        let request = input::InputRequest::Gesture {
+                            sequence: input::Sequence(steps),
+                        };
+                        let receipt = input::send(slot?, request).await?;
+                        if let Some((id, text)) = check {
+                            let verified = self
+                                .wait_for(&id, accessibility::Condition::Text(text), 1500)
+                                .await
+                                .map_err(|_| "outcome_unknown")?;
+                            return Ok(Reply::Match(verified));
+                        }
+                        Ok(Reply::Input(receipt))
+                    }
+                    Transfer(q) => Ok(Reply::Fill(q.apply(self).await?)),
                     Gesture { sequence } => Ok(Reply::Input(
                         input::send(slot?, input::InputRequest::Gesture { sequence }).await?,
                     )),

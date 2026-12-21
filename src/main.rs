@@ -339,6 +339,16 @@ enum Command {
     },
     /// Send a shortcut via the selected input backend (portal, kwin, wayland, x11), e.g. ctrl+shift+s.
     Key { chord: String },
+    /// Send space-separated chords as one gesture. Optionally verify exact AT-SPI text.
+    Keys {
+        chords: String,
+        #[arg(long, requires = "text")]
+        id: Option<String>,
+        #[arg(long, requires = "id")]
+        text: Option<String>,
+    },
+    /// Copy complete AT-SPI text or a table cell into an editable element and verify it.
+    Transfer(accessibility::Transfer),
     /// Send up to 256 Unicode characters as keysyms to the focused surface.
     Type {
         value: String,
@@ -385,6 +395,9 @@ enum Command {
     },
     /// Save a screenshot. Select YDODESK_CAPTURE=wayland or x11 for native capture.
     Screenshot {
+        /// Limit the longest edge of a native screenshot to 32–4096 pixels.
+        #[arg(long)]
+        max_edge: Option<u32>,
         /// Capture a visible AT-SPI element by full ID or session reference.
         #[arg(long)]
         element: Option<String>,

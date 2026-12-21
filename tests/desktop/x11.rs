@@ -176,6 +176,8 @@ async fn native_x11_on_private_display() {
     assert_eq!(run(&["pointer"])["y"], 51);
     assert_eq!(run(&["move", "1", "2"])["sent"], true);
     assert_eq!(run(&["key", "ctrl+a"])["sent"], true);
+    assert_eq!(run(&["keys", "ctrl+a Home"])["sent"], true);
+    assert_eq!(run(&["keys", "a unknown_key"])["error"], "invalid_key");
     assert_eq!(run(&["click", "left", "--count", "2"])["sent"], true);
     assert_eq!(run(&["scroll", "2"])["sent"], true);
     for button in ["right", "middle"] {
@@ -197,6 +199,16 @@ async fn native_x11_on_private_display() {
     assert_eq!(
         run(&["screenshot", "--region", "1,2,3,4"])["backend"],
         "x11"
+    );
+    let thumb = run(&["screenshot", "--region", "0,0,320,160", "--max-edge", "96"]);
+    assert_eq!(thumb["original_size"], serde_json::json!([320, 160]));
+    assert_eq!(
+        image::image_dimensions(thumb["path"].as_str().unwrap()).unwrap(),
+        (96, 48)
+    );
+    assert_eq!(
+        run(&["screenshot", "--max-edge", "0"])["error"],
+        "invalid_limit"
     );
     assert_eq!(
         run(&["screenshot", "--output", "bad"])["error"],

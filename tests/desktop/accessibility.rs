@@ -161,6 +161,43 @@ async fn direct_table_lookup_checks_owner_and_password() {
     let found = bus.run(&["cell", id, "9999", "0"]);
     assert_eq!(found["item"]["name"], "Message", "{found}");
     assert_eq!(found["rows"], 10000);
+    server.remove::<Widget, _>("/button").await.unwrap();
+    server
+        .at("/button", Widget(Role::Entry, "Target", vec![]))
+        .await
+        .unwrap();
+    let dest = Arc::new(Mutex::new("old".to_owned()));
+    server
+        .at("/button", UpdatingEditor(dest.clone()))
+        .await
+        .unwrap();
+    server
+        .at("/button", TextField(dest.clone(), 0, None))
+        .await
+        .unwrap();
+    let target = bus.run(&["find", &pid, "--name", "Target"]);
+    let to = target["items"][0]["id"].as_str().unwrap();
+    let from = found["item"]["id"].as_str().unwrap();
+    assert_eq!(
+        bus.run(&["transfer", from, to, "--expect", "wrong"])["error"],
+        "source_mismatch"
+    );
+    assert_eq!(dest.lock().unwrap().as_str(), "old");
+    let transfer = serde_json::json!({"cmd":"transfer","from":id,"row":9999,"column":0,"to":to});
+    assert_eq!(
+        bus.pipe(&["batch"], &transfer.to_string())[0]["error"],
+        "read_only"
+    );
+    assert_eq!(
+        bus.pipe(&["batch", "--control"], &transfer.to_string())[0]["matched"],
+        true
+    );
+    assert_eq!(dest.lock().unwrap().as_str(), "42");
+    assert_eq!(bus.run(&["transfer", from, to])["matched"], true);
+    assert_eq!(
+        bus.run(&["transfer", id, to, "--row", "9999", "--column", "1"])["error"],
+        "cell_unavailable"
+    );
     let check = serde_json::json!({"cell":{"id":id,"row":9999,"column":0}});
     let checks = serde_json::json!([check, check]);
     let direct = bus.run(&["observe", &checks.to_string()]);
