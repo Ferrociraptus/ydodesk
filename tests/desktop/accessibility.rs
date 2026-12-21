@@ -823,6 +823,16 @@ async fn folded_palette_and_icon_hints() {
             .any(|r| r[4]["folded"] == true)
     );
     assert!(full.to_string().len() > 5 * brief.to_string().len());
+    let compact = ui(&["--compact"]);
+    assert_eq!(compact["partial"], true);
+    assert!(
+        compact["partial_reasons"]
+            .to_string()
+            .contains("token_budget")
+    );
+    assert!(compact.to_string().len() <= 960);
+    let hint = ui(&["--compact", "--role", "button", "--fields", "hint"]);
+    assert_eq!(hint["items"][0]["hint"], "Save a copy");
     let buttons = ui(&["--brief", "--role", "button"]);
     let row = &buttons["items"][0];
     assert_eq!(row[3], "");
@@ -843,6 +853,24 @@ async fn compact_session_and_script() {
     let pid = std::process::id();
     let p = pid.to_string();
     let ui = serde_json::json!({"cmd":"ui","pid":pid,"all":true,"bounds":true,"limit":200});
+    let small = bus.run(&["ui", "--pid", &p, "--compact", "--all"]);
+    assert!(!small.to_string().contains("actions"), "{small}");
+    let detailed = bus.run(&[
+        "ui",
+        "--pid",
+        &p,
+        "--compact",
+        "--all",
+        "--token-budget",
+        "4096",
+    ]);
+    assert!(detailed.to_string().contains("actions"), "{detailed}");
+    let batch = bus.pipe(
+        &["batch", "--compact"],
+        &format!("{ui}\n{{\"cmd\":\"snapshot-diff\"}}"),
+    );
+    assert!(batch[0].to_string().contains("window_rect"));
+    assert_eq!(batch[1]["changed"], serde_json::json!([]));
     let map = bus.run(&["ui", "--pid", &p, "--all", "--regions"]);
     assert!(
         map["regions"]

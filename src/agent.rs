@@ -93,6 +93,19 @@ pub struct Ui {
     all: bool,
 }
 
+impl Ui {
+    pub(crate) fn compact_defaults(&mut self) {
+        if self.regions || !self.fields.is_empty() || self.token_budget.is_some() {
+            return;
+        }
+        self.fields = vec![Field::Role, Field::Name];
+        if self.bounds {
+            self.fields.push(Field::Bounds);
+        }
+        self.token_budget = Some(320);
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, clap::ValueEnum, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 enum Field {

@@ -461,6 +461,23 @@ fn check_mcp(target: Option<(&Bus, &str)>) {
     assert_eq!(list["result"]["tools"][0]["name"], "desktop");
     assert!(list["result"]["tools"][0]["inputSchema"]["properties"]["command"].is_object());
     assert!(list["result"]["tools"][0]["inputSchema"]["properties"]["compact"].is_object());
+    let command = &list["result"]["tools"][0]["inputSchema"]["properties"]["command"];
+    let names = command["properties"]["cmd"]["enum"].as_array().unwrap();
+    assert!(names.contains(&json!("ui")) && names.contains(&json!("schema")));
+    assert!(!names.contains(&json!("serve")));
+    assert!(list.to_string().len() < 3500);
+    writeln!(
+        stdin,
+        "{}",
+        json!({"jsonrpc":"2.0","id":92,"method":"tools/call","params":{
+            "name":"desktop","arguments":{"command":{"cmd":"schema","operation":"ui","full":true}}}})
+    )
+    .unwrap();
+    let full = next();
+    let spec = &full["result"]["structuredContent"];
+    assert_eq!(spec["properties"]["cmd"]["const"], "ui");
+    assert_eq!(spec["additionalProperties"], false);
+    assert!(spec["properties"]["fields"].is_object());
     writeln!(
         stdin,
         "{}",

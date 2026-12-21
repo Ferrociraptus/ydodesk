@@ -1,18 +1,38 @@
 //! Project the transport schema rather than maintaining a second argument list.
 use crate::{Command, Result};
+use rmcp::schemars::{Schema, SchemaGenerator, json_schema};
 use serde_json::{Value, json};
 use std::sync::OnceLock;
 
-fn operation(name: &str) -> Result<&'static Value> {
+fn operations() -> &'static [Value] {
     static ALL: OnceLock<Value> = OnceLock::new();
     let schema = ALL.get_or_init(|| {
         let settings = rmcp::schemars::generate::SchemaSettings::default()
             .with(|s| s.inline_subschemas = true);
         json!(settings.into_generator().into_root_schema_for::<Command>())
     });
-    schema["oneOf"]
-        .as_array()
-        .and_then(|ops| ops.iter().find(|o| o["properties"]["cmd"]["const"] == name))
+    schema["oneOf"].as_array().expect("tagged Command schema")
+}
+
+// Keep discovery small. The same tagged enum still validates every request
+// and supplies the detailed per-operation schema, including nested types.
+pub fn command_index(_: &mut SchemaGenerator) -> Schema {
+    let names: Vec<_> = operations()
+        .iter()
+        .map(|op| &op["properties"]["cmd"]["const"])
+        .collect();
+    json_schema!({
+        "type":"object",
+        "required":["cmd"],
+        "properties":{"cmd":{"type":"string","enum":names}},
+        "additionalProperties":true
+    })
+}
+
+pub fn operation(name: &str) -> Result<&'static Value> {
+    operations()
+        .iter()
+        .find(|o| o["properties"]["cmd"]["const"] == name)
         .ok_or("unknown_operation")
 }
 
