@@ -24,19 +24,16 @@ If you need to know whether a spreadsheet total is correct, ask for the cell val
 
 ### ydodesk vs. kwin-mcp
 
-**The latest CLI agent completed all 12 tasks in 39 exchanges, using 25.3% fewer estimated payload tokens than the earlier kwin-mcp run.** Both could take screenshots. The CLI agent checked spreadsheet formulas through accessibility, inspected its drawing in Krita and confirmed that input was blocked after focus moved.
+**How much does a 12-task desktop session cost?** We gave fresh agents the same tasks on isolated KWin desktops and let them decide when to take screenshots. The table shows means per run that reached all 12 tasks. Pass counts are totals.
 
-| Fresh agent | Passed | Task commands | Batch or client exchanges | Images / tokens ≈ | Total tokens ≈ | Seconds |
-|---|---:|---:|---:|---:|---:|---:|
-| kwin-mcp 0.12.0 | 11/12 | 163 | 48 | 4 / 4,196 | 20,008 | 531 |
-| ydodesk CLI A (`--stats`) | 11/12 | 369 | 111+ | 0 / 0 | 66,432 | ≥909 |
-| ydodesk CLI B | **12/12** | 247 | 42 | 5 / 3,120 | **15,087** | **433** |
-| ydodesk CLI C | **12/12** | 190 | 53 | 7 / 3,343 | 18,315 | 481 |
-| ydodesk CLI E | **12/12** | **161** | **39** | 5 / 4,494 | **14,952** | **388** |
+| Tool | Passed | Task commands | All calls | Exchanges | Images | Tokens ≈ | Without CLI stats ≈ | Seconds |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| ydodesk CLI + skill | 36/36 | 201.7 | 205.7 | 50.3 | 5.3 | 32,749 | 16,766 | 642.2 |
+| kwin-mcp 0.12.0 | 33/36 | 168.7 | 184.3 | 47.3 | 16.3 | 22,370 | 22,370 | 689.7 |
 
-Most savings came from startup and discovery (1,041 vs 5,488 tokens). Task traffic alone was 13,911 vs 14,520 tokens. The two-command lead is small. A sequence of chords counts as one `keys` command. The latest run used no nested scripts. Trial D stopped on session lock after nine verified tasks. See the [per-task comparison](docs/en/BENCHMARK.md#trial-e-after-cli-optimization) for the full accounting.
+**What changed the result?** Optional `--stats` prints a diagnostic record for every command. This added 15,983 tokens per ydodesk run on average. Keep it for profiling. Excluding those lines, ydodesk used 25.1% fewer payload tokens. Including them, it used 46.4% more. The comparison includes viewed images and startup, and excludes model reasoning.
 
-These are individual runs on isolated KWin desktops using a development build of ydodesk. The counts cover tool traffic and estimated image tokens, not model reasoning. See [all 12 tasks, limitations and the previous MCP comparison](docs/en/BENCHMARK.md).
+The focus test required the tool to reject a key after another window took focus. The kwin-mcp agents checked the window themselves and withheld the key. Transport stalls also affected timings. [See the individual runs and interruptions](docs/en/BENCHMARK.md#repeated-desktop-trials). Across the first four scored sessions per tool, including interruptions, ydodesk verified 42/48 tasks and kwin-mcp 41/48.
 
 ## Getting started
 

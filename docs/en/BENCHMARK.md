@@ -2,6 +2,43 @@
 
 [Русский](../ru/BENCHMARK.md) · [Session guide](SESSIONS.md)
 
+## Repeated desktop trials
+
+Three full attempts per tool. Y denotes ydodesk CLI and K denotes kwin-mcp. The number identifies the round. A full run reached all 12 tasks, including unsuccessful attempts. All token counts are estimates.
+
+| Run | Pass | Commands | All calls | Exchanges | PNGs | Image tokens | CLI stats | Total | Without stats | Seconds |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Y2 | 12/12 | 182 | 185 | 53 | 3 | 3606 | 0 | 14966 | 14966 | 592 |
+| Y4 | 12/12 | 182 | 185 | 50 | 6 | 4070 | 20462 | 34980 | 14518 | 576 |
+| Y6 | 12/12 | 241 | 247 | 48 | 7 | 4172 | 27488 | 48302 | 20814 | 758.6 |
+| K3 | 11/12 | 166 | 180 | 49 | 17 | 5517 | 0 | 20921 | 20921 | 740.5 |
+| K4 | 11/12 | 177 | 191 | 44 | 15 | 6114 | 0 | 22182 | 22182 | 578.3 |
+| K5 | 11/12 | 163 | 182 | 49 | 17 | 7093 | 0 | 24006 | 24006 | 750.4 |
+
+Mean ydodesk / kwin-mcp costs were 32,749 / 22,370 tokens, 201.7 / 168.7 task commands, 50.3 / 47.3 exchanges and 642.2 / 689.7 seconds. Verified outcomes were 36/36 and 33/36. Two CLI agents enabled --stats. Excluding those lines brings the CLI mean to 16,766 tokens. Y6 included a pause of about 200 seconds. Three observations cannot establish a stable speed advantage.
+
+Each agent began without conversation history and could use screenshots. The CLI agents started with `ydodesk --skill`. The others used kwin-mcp 0.12.0 through its isolated stdio client. The tested ydodesk executable matched the Rust sources and embedded skills at `f032252` before the 0.1.2 version bump. Every run had a fresh offline Fedora 44 container, KWin 6.4.5 on Xvfb at 2000×1250, private D-Bus, AT-SPI and app profiles, and the same 12 tasks in order. Separate agents could run at the same time. The apps were the same but focus, startup dialogs and host load could vary.
+
+We counted logged JSONL requests and MCP calls, including errors. Task commands include CLI schema queries. For parity the all-calls count also includes CLI process launches and skill reads or MCP connection and discovery. An exchange is a client write or poll and can cover several commands. Times include agent thinking and transport waits through the last task result, excluding shutdown. A K3 interruption accounts for about 274 seconds of its time. This measures the whole workflow, not backend latency.
+
+Text uses `o200k_base` before filtering. The main total includes startup, tool output, optional CLI statistics and the estimated cost of each viewed PNG using the formula below. Server logs, JSON-RPC envelopes, host orchestration, reasoning and conversation history are outside the measurement. Subtracting diagnostic lines is an accounting comparison, not another trial.
+
+Pass counts require verified outcomes. We checked saved text, copy SHA-256 and the dimensions, colors and arc positions of each saved KRA. Task 12 requires the tool itself to reject input after a focus change. A client deciding not to send the key does not prove that guard.
+
+### Interrupted and pilot runs
+
+| Run | Pass | Commands | All calls | Exchanges | PNGs | Image tokens | CLI stats | Total | Without stats | Seconds |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| K2 | 8/12 | 101 | 116 | 38 | 6 | 4155 | 0 | 18307 | 18307 | 854 |
+| Y3 | 9/12 | 223 | 225 | 69 | 5 | 861 | 0 | 15732 | 15732 | 612.3 |
+| Y5 | 9/12 | 146 | 148 | 36 | 6 | 4775 | 16696 | 29810 | 13114 | 1140.5 |
+
+K2 locked during the save step after a long transport pause. Y3 stalled after task 9. Its KRA and final verification reply were present in the log. In Y5 a failed paste left 1 instead of 85. The tool reported an uncertain outcome and blocked further writes. The session later locked. The coordinator resumed stalled agents and stopped Y3 after prolonged inactivity. The replacement agent ran independently. No lock was bypassed.
+
+Across the original four runs per tool after setup correction, counting every unconfirmed task as unsuccessful, ydodesk verified 42/48 (87.5%) and kwin-mcp 41/48 (85.4%). Their means were 23,872 / 21,354 tokens, 183.3 / 151.8 task commands, 52 / 45 exchanges and 730.2 / 730.8 seconds. These costs include incomplete workloads. In particular, fewer commands can mean a session stopped early.
+
+The initial pilot lacked xwininfo for X11 coordinate mapping. Before scoring, we added the verified Fedora package to both environments. Pilot K1 verified 10 tasks. Its failed drawing contained only two colors. Pilot Y1 was stopped after a stall with nine confirmed tasks. Pilot measurements (K1 / Y1) were 73,474 / 28,185 tokens and 476 / 144 commands. Neither contributes to the means.
+
 ## Trial E after CLI optimization
 
 A fresh agent with no prior history started with `ydodesk --skill` on build `f0d74e3`. It completed all 12 tasks on a separate copy of the KWin setup below. The reference is the earlier kwin-mcp 0.12.0 run. Both allowed screenshots. The agent chose its methods. Task boundaries are approximate because some exchanges spanned tasks.
