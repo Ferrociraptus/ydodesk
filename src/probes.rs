@@ -30,12 +30,78 @@ pub struct Projection {
     backend: &'static str,
     truncated: bool,
     items: Vec<Row>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    delta: Option<Delta>,
 }
 
+#[derive(Serialize)]
+struct Delta {
+    reset: bool,
+    removed: Vec<String>,
+}
+
+pub(crate) struct Baseline {
+    query: wm::Search,
+    backend: &'static str,
+    rows: Vec<Row>,
+}
+
+#[derive(Clone)]
 struct Row {
     fields: std::sync::Arc<[Column]>,
     row: wm::WindowSnapshot,
     reference: Option<String>,
+}
+
+impl Row {
+    fn unchanged(&self, old: &Self) -> bool {
+        let (a, b) = (&self.row, &old.row);
+        a.id == b.id
+            && self.fields.iter().all(|field| match field {
+                Column::Id => true,
+                Column::Ref => self.reference == old.reference,
+                Column::Pid => a.pid == b.pid,
+                Column::Active => a.active == b.active,
+                Column::Geometry => a.geometry == b.geometry,
+                Column::ClientGeometry => a.client_geometry == b.client_geometry,
+                Column::AppId => a.app_id == b.app_id,
+                Column::Title => a.title == b.title,
+                Column::Class => a.class == b.class,
+                Column::Workspace => a.workspace == b.workspace,
+                Column::Actions => a.actions == b.actions,
+            })
+    }
+}
+
+impl Projection {
+    fn difference(&mut self, query: wm::Search, cache: &mut Option<Baseline>) {
+        // A partial inventory cannot invalidate earlier references or become a baseline.
+        if self.truncated {
+            return;
+        }
+        let previous = cache.replace(Baseline {
+            query: query.clone(),
+            backend: self.backend,
+            rows: self.items.clone(),
+        });
+        let old = previous.filter(|b| b.query == query && b.backend == self.backend);
+        let mut delta = Delta {
+            reset: old.is_none(),
+            removed: Vec::new(),
+        };
+        if let Some(old) = old {
+            for row in &old.rows {
+                if !self.items.iter().any(|r| r.row.id == row.row.id) {
+                    delta
+                        .removed
+                        .push(row.reference.clone().unwrap_or_else(|| row.row.id.clone()));
+                }
+            }
+            self.items
+                .retain(|row| !old.rows.iter().any(|r| row.unchanged(r)));
+        }
+        self.delta = Some(delta);
+    }
 }
 
 impl Serialize for Row {
@@ -113,6 +179,17 @@ impl DesktopBackend {
     }
 
     pub async fn project_windows(&self, mut q: wm::Search) -> Result<DesktopResponse> {
+        let mut baseline = if q.diff {
+            if q.fields.is_empty() {
+                q.fields = vec![Column::Ref, Column::Pid, Column::Active, Column::AppId];
+            }
+            if !q.fields.contains(&Column::Ref) && !q.fields.contains(&Column::Id) {
+                return Err("missing_identity");
+            }
+            Some((q.clone(), self.agent.windows.lock().await))
+        } else {
+            None
+        };
         let fields: std::sync::Arc<[Column]> = std::mem::take(&mut q.fields).into();
         if fields.is_empty() {
             return self.search_windows(q).await.map(DesktopResponse::Windows);
@@ -141,10 +218,15 @@ impl DesktopBackend {
                 reference,
             });
         }
-        Ok(DesktopResponse::Projection(Projection {
+        let mut result = Projection {
             backend: list.backend,
             truncated: list.truncated,
             items,
-        }))
+            delta: None,
+        };
+        if let Some((query, ref mut cache)) = baseline {
+            result.difference(query, cache);
+        }
+        Ok(DesktopResponse::Projection(result))
     }
 }

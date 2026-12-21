@@ -3,10 +3,14 @@ use regex::RegexBuilder;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-#[derive(Debug, clap::Args, serde::Deserialize, rmcp::schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, clap::Args, serde::Deserialize, rmcp::schemars::JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
 #[serde(deny_unknown_fields)]
 pub struct Search {
+    /// Return changed projected rows since the previous identical diff query in this session.
+    #[arg(long)]
+    #[serde(default)]
+    pub(crate) diff: bool,
     /// Project output columns. Use ref for short session IDs and --titles for title.
     #[arg(long, value_delimiter = ',')]
     #[serde(default)]

@@ -246,6 +246,7 @@ impl Cache {
 #[derive(Default)]
 pub struct State {
     cache: Mutex<Cache>,
+    pub(crate) windows: Mutex<Option<crate::probes::Baseline>>,
     pub serial: RwLock<()>,
     pub target: Mutex<Option<BoundWindow>>,
 }

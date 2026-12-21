@@ -293,6 +293,32 @@ async fn desktop_regression_window_and_script_scope() {
     assert_eq!(rows[3]["retry_safe"], false);
     assert_eq!(rows[5]["active"], true);
     assert_eq!(*requests.lock().unwrap(), ["focus"]);
+    let delta = bus.pipe(
+        &["batch", "--control"],
+        r#"{"cmd":"window-search","diff":true,"active":true}
+{"cmd":"window-search","diff":true,"active":true}
+{"cmd":"window","id":"@w1","action":"minimize"}
+{"cmd":"window-search","diff":true,"active":true}
+{"cmd":"window-search","diff":true,"limit":1}
+{"cmd":"window-search","diff":true,"active":true}"#,
+    );
+    assert_eq!(delta[0]["delta"]["reset"], true, "{delta:?}");
+    assert_eq!(delta[1]["items"], json!([]));
+    assert_eq!(delta[3]["delta"]["removed"], json!(["@w1"]));
+    assert_eq!(delta[3]["items"][0]["pid"], 78);
+    assert_eq!(delta[4]["truncated"], true);
+    assert!(delta[4].get("delta").is_none());
+    assert_eq!(delta[5]["delta"]["reset"], false);
+    let wide = json!({"cmd":"window-search","titles":true,"diff":true,
+        "fields":["id","pid","active","geometry","client_geometry","app_id","title","class","workspace","actions"]});
+    let rows = bus.pipe(&["batch"], &format!("{wide}\n{wide}"));
+    assert_eq!(rows[0]["items"].as_array().unwrap().len(), 2);
+    assert_eq!(rows[1]["items"], json!([]));
+    assert_eq!(
+        bus.run(&["window-search", "--diff", "--fields", "active"])["error"],
+        "missing_identity"
+    );
+    assert_eq!(*requests.lock().unwrap(), ["focus", "minimize"]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
