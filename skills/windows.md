@@ -4,7 +4,7 @@ In a controlled session use `{"cmd":"switch","window":"@w1","pid":123}` with the
 
 After target_lost inspect binding and the active window. For the original target use wait-target to wait passively or send {"cmd":"refocus"} with --control to restore it. This requires the same window ID and PID. Verify the document and earlier effects before new input. A pending uncertain write still requires review.
 
-Start with a compact list. Resolve ref once in the same process, reuse it as window or id. In a separate CLI invocation request id instead. With --compact use columns to decode rows.
+Start with a compact list once. For a changed window use id, for a new foreground dialog use active=true. Request titles and geometry only on the relevant rows. Resolve ref once in the same process, reuse it as window or id. In a separate CLI invocation request id instead. With --compact use columns to decode rows.
 
 ```jsonl
 {"cmd":"window-search","fields":["ref","pid","active","app_id"]}
