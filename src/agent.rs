@@ -418,6 +418,24 @@ impl State {
             })
             .receipt())
     }
+    pub async fn switch(&self, window: String, pid: u32) -> Result<TargetBinding> {
+        if pid == 0 {
+            return Err("invalid_target");
+        }
+        input::check_unlocked().await?;
+        wm::DesktopBackendDispatcher::detect()
+            .await?
+            .refocus(&window, pid)
+            .await?;
+        // Keep the old guard until the active window has passed a final identity check.
+        self.reviewed(window, pid)
+            .await
+            .map_err(|error| match error {
+                "recovery_mismatch" | "no_active_window" => "target_lost",
+                other => other,
+            })
+    }
+
     pub async fn refocus(&self) -> Result<TargetBinding> {
         let target = self.target.lock().await.clone().ok_or("invalid_target")?;
         let pid = target
@@ -512,7 +530,7 @@ impl State {
             | SetValue { id, .. }
             | Window { id, .. } => Some(id),
             Wait { id, watch, .. } => id.as_mut().or(watch.reference()),
-            Recover { window, .. } => Some(window),
+            Recover { window, .. } | Switch { window, .. } => Some(window),
             Target { window, .. } => window.as_mut(),
             Find(q) => q.within.as_mut(),
             Screenshot { element, .. } => element.as_mut(),

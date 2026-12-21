@@ -155,6 +155,58 @@ impl FocusFixture {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn switch_checks_identity_and_commits_only_verified_focus() {
+    for (replace_on, pid, expected) in [
+        ("never", 77, None),
+        ("never", 0, Some("invalid_target")),
+        ("never", 99, Some("target_lost")),
+        ("focus", 77, Some("outcome_unknown")),
+    ] {
+        let bus = Bus::new();
+        let conn = bus.connect().await;
+        screen(&conn, false).await;
+        conn.request_name("org.gnome.Shell").await.unwrap();
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let fixture = FocusFixture {
+            active: false,
+            pid: 77,
+            replace_on,
+            requests: requests.clone(),
+        };
+        conn.object_server()
+            .at("/org/ydodesk/Windows", fixture)
+            .await
+            .unwrap();
+        let switch = json!({"cmd":"switch","window":"@w1","pid":pid});
+        assert_eq!(
+            bus.run(&["switch", "@w1", "77"])["error"],
+            "batch_or_mcp_required"
+        );
+        assert_eq!(
+            bus.pipe(&["batch"], &switch.to_string())[0]["error"],
+            "read_only"
+        );
+        let rows = bus.pipe(
+            &["batch", "--interactive", "--control"],
+            &format!(
+                r#"{{"cmd":"window-search","fields":["ref"]}}
+{{"cmd":"target","pid":78}}
+{switch}
+{{"cmd":"binding"}}"#
+            ),
+        );
+        assert_eq!(rows[2]["error"].as_str(), expected, "{rows:?}");
+        assert_eq!(requests.lock().unwrap().len(), usize::from(pid == 77));
+        if expected.is_none() {
+            assert_eq!(rows[2]["bound"], true);
+            assert_eq!(rows[3]["pid"], 77);
+        } else if let Some(binding) = rows.get(3) {
+            assert_eq!(binding["pid"], 78);
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn refocus_requires_the_original_binding_before_and_after_activation() {
     for replace_on in ["never", "minimize", "focus"] {
         let bus = Bus::new();

@@ -193,6 +193,9 @@ impl DesktopBackend {
                     Pixel(q) => Ok(Reply::Pixel(self.sample(q).await?)),
                     Stream { operation } => Ok(Reply::Stream(self.screen_cast(operation).await?)),
                     ClientMap {} => Ok(Reply::ClientMap(self.client_map().await?)),
+                    Switch { window, pid } => {
+                        Ok(Reply::Target(self.agent.switch(window, pid).await?))
+                    }
                     Refocus {} => {
                         let reply = self.agent.refocus().await?;
                         self.paused.store(false, Ordering::Release);

@@ -133,6 +133,8 @@ enum Command {
     },
     /// Activate only the bound window with its original PID. Never replay input.
     Refocus {},
+    /// Activate an exact window and bind input after checking its PID (session only).
+    Switch { window: String, pid: u32 },
     /// Pin global input to the currently active window until cleared.
     Target {
         #[arg(long)]
@@ -700,7 +702,9 @@ async fn run() -> Result<(), Value> {
             let _error = std::process::Command::new("kdotool").args(args).exec();
             return Err("kdotool_unavailable".into());
         }
-        Command::Stream { .. } | Command::Refocus {} => return Err("batch_or_mcp_required".into()),
+        Command::Stream { .. } | Command::Refocus {} | Command::Switch { .. } => {
+            return Err("batch_or_mcp_required".into());
+        }
         Command::Serve { control } => {
             Server {
                 desktop: Arc::new(desktop),

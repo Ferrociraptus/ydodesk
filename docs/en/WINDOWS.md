@@ -2,6 +2,17 @@
 
 [Russian](../ru/WINDOWS.md) · [Guide](GUIDE.md) · [Portability](PORTABILITY.md)
 
+## Switch and pin input
+
+Start `ydodesk batch --interactive --control --compact`. Choose the exact row from the first reply. Replace both example values before sending the second line.
+
+```jsonl
+{"cmd":"window-search","fields":["ref","pid","active","app_id"]}
+{"cmd":"switch","window":"@w1","pid":123}
+```
+
+Wait for `bound:true` before input. The session checks identity before and after activation and replaces the previous binding only on success. A positive PID is required. This works in controlled batch and MCP sessions. A standalone invocation cannot retain a binding. After `target_lost` check `binding` and use `refocus` for the original target. Never repeat an uncertain change.
+
 ## Choose the right ID
 
 `windows` lists top-level AT-SPI objects. Use their IDs to explore accessible controls. `toplevels` lists compositor windows. Use these IDs with `window`, `window-geometry`, `window-state` and `window-search --id`. See [placement, search and properties](AUTOMATION.md). An application can have several windows. A PID or title alone may be ambiguous.
