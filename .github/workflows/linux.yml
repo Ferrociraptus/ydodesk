@@ -97,8 +97,8 @@ jobs:
             target/packages/SHA256SUMS
 
   release:
-    name: Publish verified packages for 0.1.1
-    if: github.event_name == 'push' && github.ref == 'refs/tags/0.1.1'
+    name: Publish verified packages for 0.1.2
+    if: github.event_name == 'push' && github.ref == 'refs/tags/0.1.2'
     needs: packages
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -122,19 +122,19 @@ jobs:
             --notes-file - "$deb" "$rpm" SHA256SUMS <<'NOTES'
           **Give your agent a way to read and operate Linux desktop apps without a screenshot for every step.**
 
-          ### Changes since 0.1.0
+          ### Changes since 0.1.1
 
-          - Keep interactive sessions open on a mismatched application PID. Inspect focus before continuing.
-          - Accept `activate` for window focus and `text` for the JSON fill value. Conflicting fields are rejected.
-          - Show launch binding and window focus examples in the command schema.
-          - Report `unsupported_keymap` for unmappable KWin input before sending any keys. Use AT-SPI fill for Unicode.
-          - Add integration coverage for focus loss, stale scope, Cyrillic text and KCalc input.
+          - Activate and bind an exact window with `switch`. Request only changed rows with `window-search --diff`.
+          - Send chord sequences with `keys` and verify the resulting text. Use `transfer` for checked AT-SPI edits without the clipboard.
+          - Limit the longest edge of native screenshot previews with `--max-edge`.
+          - Get smaller default compact UI replies and load detailed MCP schemas on demand.
+          - Follow the updated CLI skill and review the desktop benchmarks in the README.
 
           ### Install on x86-64 Linux
 
-          Download the unsigned DEB or RPM and compare its SHA-256 digest with `SHA256SUMS`. Run `sudo apt install ./ydodesk_0.1.1-1_amd64.deb` or `sudo dnf install ./ydodesk-0.1.1-1.x86_64.rpm`.
+          Download the unsigned DEB or RPM and compare its SHA-256 digest with `SHA256SUMS`. Run `sudo apt install ./ydodesk_0.1.2-1_amd64.deb` or `sudo dnf install ./ydodesk-0.1.2-1.x86_64.rpm`.
 
           In your graphical session, run `ydodesk status`. Add the optional agent skill with `npx skills add Ferrociraptus/ydodesk --skill ydodesk`.
 
-          [Getting started](https://github.com/Ferrociraptus/ydodesk/tree/0.1.1#getting-started) · [English](https://github.com/Ferrociraptus/ydodesk/blob/0.1.1/docs/en/README.md) · [Русский](https://github.com/Ferrociraptus/ydodesk/blob/0.1.1/docs/ru/README.md)
+          [Getting started](https://github.com/Ferrociraptus/ydodesk/tree/0.1.2#getting-started) · [English](https://github.com/Ferrociraptus/ydodesk/blob/0.1.2/docs/en/README.md) · [Русский](https://github.com/Ferrociraptus/ydodesk/blob/0.1.2/docs/ru/README.md)
           NOTES

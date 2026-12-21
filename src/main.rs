@@ -546,7 +546,7 @@ struct Server {
     control: bool,
 }
 
-#[rmcp::tool_handler(name = "ydodesk", version = "0.1.1")]
+#[rmcp::tool_handler(name = "ydodesk", version = "0.1.2")]
 impl rmcp::ServerHandler for Server {}
 
 #[tool_router]
