@@ -1,5 +1,7 @@
 # Coordinate spaces and pointer gestures
 
+Check the first change in the document before repeating it. A dialog can report the requested values while the active tool still uses the previous settings. When screen access is allowed, inspect a small region of the output or sample known interior points. If the result differs, inspect the active tool and confirmation action. Never claim visual success from endpoint coordinates alone.
+
 Use semantic controls first. For physical input, verify the intended active window and bind its ID. A target protects window focus. It cannot identify a tab, constrain the cursor or guarantee an application response.
 
 - Use outputs for logical geometry. Keep signed origins. Never mix physical pixels and Wayland logical coordinates.

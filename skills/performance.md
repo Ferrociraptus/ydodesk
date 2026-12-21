@@ -1,5 +1,7 @@
 # Reduce calls and tokens
 
+Start with `ui --compact --brief` for a 320-token estimate. Inspect partial_reasons. Filter by role or within before adding fields. Explicit fields or token_budget override this overview. Use `schema OP` for names and examples, `schema OP --full` only for nested constraints. Do not fetch a whole tool catalog to discover one argument.
+
 Prefer a direct request for a single action. Use js when a result determines the next step. For repeated logic register source once with name and pid, then vary args. Keep the write flag unchanged. Never reuse stale element references in args.
 
 Read stats.delta for each command or group. It includes cmd, operations, elapsed_us, errors, UI counters and estimated tokens. Top-level totals are cumulative. Keep only the final totals and expensive deltas in context. Project ui with names and fields before returning data. Prefer one js call returning the checked result over many batch lines.
