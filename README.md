@@ -22,9 +22,22 @@ Ask an agent to **check a spreadsheet total, fill a form or arrange two windows 
 
 If you need to know whether a spreadsheet total is correct, ask for the cell value. A screenshot workflow sends the agent an image to interpret. A keyboard macro can enter the formula but needs a separate check. With ydodesk, the agent can read the result, compare it locally and return a single yes or no. This works best when the app exposes accessible controls.
 
-**25.4% fewer estimated tokens per task** in one [12-task desktop benchmark](docs/en/BENCHMARK.md). After adding selective window fields, grouped reads and updated agent instructions, average JSON traffic fell from **1,287 to 960 tokens** per task. Verified completions rose from 9 to 10.
+### ydodesk vs. kwin-mcp
 
-The benchmark compared two ydodesk builds in isolated KDE sessions. It measured tool traffic only. Savings against other tools or screenshot-based agents remain unmeasured.
+Two fresh agents each tackled the same 12 tasks on separate KWin desktops. Both could take screenshots. **Each finished 11 tasks, with different strengths.** ydodesk rejected a keystroke after focus moved to another app. The kwin-mcp agent checked focus itself and withheld the key. In Krita, kwin-mcp produced all six requested colors. The ydodesk agent verified the RGB fields but saved a monochrome drawing.
+
+| One run per tool | kwin-mcp 0.12.0 | ydodesk 0.1.1 |
+|---|---:|---:|
+| MCP calls for the tasks | 163 | 217 |
+| Text tokens for those calls | 10,324 | 31,353 |
+| Screenshots viewed · estimated image tokens | 4 · 4,196 | 0 · 0 |
+| Discovery and connection tokens | 5,488 | 8,161 |
+| **Total measured payload tokens** | **20,008** | **39,514** |
+| Agent time | 8m 51s | 8m 18s |
+
+**kwin-mcp used fewer tokens in this trial.** In ydodesk, 21 UI queries alone cost 19,607 tokens. For a smaller response, scope the query to a panel and request only the fields you need. See the [per-task results and counting method](docs/en/BENCHMARK.md#ydodesk-vs-kwin-mcp) for image estimates, exclusions and the ten tasks both agents completed.
+
+The [earlier 25.4% reduction](docs/en/BENCHMARK.md#two-independent-kwin-trials) compares two builds of ydodesk.
 
 ## Getting started
 
