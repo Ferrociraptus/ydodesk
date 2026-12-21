@@ -2,6 +2,35 @@
 
 [Русский](../ru/BENCHMARK.md) · [Session guide](SESSIONS.md)
 
+## Where CLI commands go
+
+The old CLI run B sent 247 commands in 42 exchanges. The kwin-mcp run sent 163 task calls in 48 exchanges, plus 16 discovery calls outside that count. B’s 18 inline schema requests count as commands. A batch line, a tool call and a round trip each measure different work.
+
+The largest gaps were focus recovery (+24), Calc (+14) and KWrite (+9). B sent 33 target commands, 14 window actions and nine binding checks. In task 12 it tried to clear and focus after losing the target. Six requests returned `rebind_required`. Some extra work was essential. The kwin-mcp agent checked focus itself and did not demonstrate guarded rejection.
+
+C (`37e1df5`) added `switch` and skill guidance on `refocus`, grouped key input and bulk cell checks. Focus recovery took 12 commands instead of 35. But the agent requested every window’s title and geometry 14 times, costing 4,469 tokens vs B’s 1,274 for the same number of scoped and unscoped searches. It also corrected a black first stroke in Krita. D (`0c35429`) adds guidance on narrow window queries and explicit mouse buttons.
+
+Task commands and estimated tokens with images, excluding startup and skill reads
+
+| Task | kwin-mcp | CLI B | CLI C | B tokens | C tokens |
+|---|---:|---:|---:|---:|---:|
+| 1. KCalc | 3 | 8 | 6 | 560 | 873 |
+| 2. KCalc + KWrite | 3 | 4 | 3 | 360 | 443 |
+| 3. 2 + 3 | 5 | 9 | 12 | 374 | 633 |
+| 4. KWrite | 9 | 18 | 13 | 890 | 1142 |
+| 5. Dolphin | 16 | 21 | 12 | 791 | 652 |
+| 6. Chrome | 13 | 12 | 10 | 405 | 962 |
+| 7. Calc | 17 | 31 | 19 | 1588 | 1632 |
+| 8. VLC | 9 | 14 | 10 | 359 | 275 |
+| 9. Krita | 48 | 53 | 68 | 6389 | 8375 |
+| 10. D1 → KCalc | 21 | 28 | 16 | 1009 | 893 |
+| 11. Cancel / Esc | 8 | 14 | 9 | 709 | 803 |
+| 12. 85 → 86 | 11 | 35 | 12 | 1129 | 643 |
+
+Both new agents started with fresh context and CLI only. C passed 12/12 with 190 commands in 53 exchanges over 481 s. The 18,315 tokens comprised 13,983 for commands and replies, 989 for invocations and skills, and 3,343 for seven images. Compared with B, command count fell 23.1% and tokens rose 21.4%. Clipboard transfer failed in C. The agent read D1 and entered its value via type. Both new KRA files passed independent six-arc checks and both text files and copies matched.
+
+D completed only tasks 1–9 in 604 s. On those same nine tasks B / C / D used 170 / 153 / 164 commands and 12,240 / 15,976 / 12,440 tokens including startup and images. D encountered a first-run wizard in Calc. Task 10 timed out waiting for 85. After a pause the session reported locked, preventing tasks 11–12. Exclude this partial trial from full-run totals.
+
 ## ydodesk CLI with the skill vs kwin-mcp
 
 | Agent | Passed | Commands | Exchanges | Images / tokens ≈ | Total tokens ≈ | Seconds |

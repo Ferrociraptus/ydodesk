@@ -24,15 +24,16 @@ If you need to know whether a spreadsheet total is correct, ask for the cell val
 
 ### ydodesk vs. kwin-mcp
 
-**The CLI agent completed all 12 tasks using 24.6% fewer payload tokens than the kwin-mcp agent** in the final trial. Both could use screenshots. The CLI agent read spreadsheet values through accessibility, checked a drawing visually and confirmed that ydodesk rejected a keystroke after focus moved.
+**Two CLI agents completed all 12 tasks using 8.5% and 24.6% fewer payload tokens than the kwin-mcp agent.** All could use screenshots. The CLI agents verified spreadsheet results, checked a drawing visually and confirmed that ydodesk rejected a keystroke after focus moved.
 
 | Fresh agent | Passed | Task commands | Batch or client exchanges | Images / tokens ≈ | Total tokens ≈ | Seconds |
 |---|---:|---:|---:|---:|---:|---:|
 | kwin-mcp 0.12.0 | 11/12 | 163 | 48 | 4 / 4,196 | 20,008 | 531 |
 | ydodesk CLI A (`--stats`) | 11/12 | 369 | 111+ | 0 / 0 | 66,432 | ≥909 |
 | ydodesk CLI B | **12/12** | 247 | 42 | 5 / 3,120 | **15,087** | **433** |
+| ydodesk CLI C | **12/12** | 190 | 53 | 7 / 3,343 | 18,315 | 481 |
 
-The difference came from getting started. Reading the skill and starting the CLI cost 524 tokens against 5,488 for kwin-mcp discovery. The tasks themselves cost about the same (14,563 vs 14,520). The first CLI agent enabled per-command profiling, adding 42,137 diagnostic tokens. We clarified that cost in the skill before trial B.
+Trial B spent 524 tokens on startup and the skill against 5,488 for kwin-mcp discovery. Trial C used the new `switch` command and needed 57 fewer commands than B, but repeated requests for every window’s title and geometry increased its token cost. A further trial stopped on session lock after nine verified tasks. See the [breakdown by task](docs/en/BENCHMARK.md#where-cli-commands-go).
 
 These are individual runs on isolated KWin desktops using a development build of ydodesk. The counts cover tool traffic and estimated image tokens, not model reasoning. See [all 12 tasks, limitations and the previous MCP comparison](docs/en/BENCHMARK.md).
 
