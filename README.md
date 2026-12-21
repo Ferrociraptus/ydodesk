@@ -24,20 +24,17 @@ If you need to know whether a spreadsheet total is correct, ask for the cell val
 
 ### ydodesk vs. kwin-mcp
 
-Two fresh agents each tackled the same 12 tasks on separate KWin desktops. Both could take screenshots. **Each finished 11 tasks, with different strengths.** ydodesk rejected a keystroke after focus moved to another app. The kwin-mcp agent checked focus itself and withheld the key. In Krita, kwin-mcp produced all six requested colors. The ydodesk agent verified the RGB fields but saved a monochrome drawing.
+**The CLI agent completed all 12 tasks using 24.6% fewer payload tokens than the kwin-mcp agent** in the final trial. Both could use screenshots. The CLI agent read spreadsheet values through accessibility, checked a drawing visually and confirmed that ydodesk rejected a keystroke after focus moved.
 
-| One run per tool | kwin-mcp 0.12.0 | ydodesk 0.1.1 |
-|---|---:|---:|
-| MCP calls for the tasks | 163 | 217 |
-| Text tokens for those calls | 10,324 | 31,353 |
-| Screenshots viewed · estimated image tokens | 4 · 4,196 | 0 · 0 |
-| Discovery and connection tokens | 5,488 | 8,161 |
-| **Total measured payload tokens** | **20,008** | **39,514** |
-| Agent time | 8m 51s | 8m 18s |
+| Fresh agent | Passed | Task commands | Batch or client exchanges | Images / tokens ≈ | Total tokens ≈ | Seconds |
+|---|---:|---:|---:|---:|---:|---:|
+| kwin-mcp 0.12.0 | 11/12 | 163 | 48 | 4 / 4,196 | 20,008 | 531 |
+| ydodesk CLI A (`--stats`) | 11/12 | 369 | 111+ | 0 / 0 | 66,432 | ≥909 |
+| ydodesk CLI B | **12/12** | 247 | 42 | 5 / 3,120 | **15,087** | **433** |
 
-**kwin-mcp used fewer tokens in this trial.** In ydodesk, 21 UI queries alone cost 19,607 tokens. For a smaller response, scope the query to a panel and request only the fields you need. See the [per-task results and counting method](docs/en/BENCHMARK.md#ydodesk-vs-kwin-mcp) for image estimates, exclusions and the ten tasks both agents completed.
+The difference came from getting started. Reading the skill and starting the CLI cost 524 tokens against 5,488 for kwin-mcp discovery. The tasks themselves cost about the same (14,563 vs 14,520). The first CLI agent enabled per-command profiling, adding 42,137 diagnostic tokens. We clarified that cost in the skill before trial B.
 
-The [earlier 25.4% reduction](docs/en/BENCHMARK.md#two-independent-kwin-trials) compares two builds of ydodesk.
+These are individual runs on isolated KWin desktops using a development build of ydodesk. The counts cover tool traffic and estimated image tokens, not model reasoning. See [all 12 tasks, limitations and the previous MCP comparison](docs/en/BENCHMARK.md).
 
 ## Getting started
 

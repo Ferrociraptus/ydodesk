@@ -2,6 +2,41 @@
 
 [Русский](../ru/BENCHMARK.md) · [Session guide](SESSIONS.md)
 
+## ydodesk CLI with the skill vs kwin-mcp
+
+| Agent | Passed | Commands | Exchanges | Images / tokens ≈ | Total tokens ≈ | Seconds |
+|---|---:|---:|---:|---:|---:|---:|
+| kwin-mcp 0.12.0 | 11/12 | 163 | 48 | 4 / 4,196 | 20,008 | 531 |
+| ydodesk CLI A (`--stats`) | 11/12 | 369 | 111+ | 0 / 0 | 66,432 | ≥909 |
+| ydodesk CLI B | **12/12** | 247 | 42 | 5 / 3,120 | **15,087** | **433** |
+
+In trial B on build `b78de32`, invocation and skill text cost 524 tokens, JSONL requests 4,787, replies 6,656 and images 3,120. That is 24.6% below kwin-mcp overall. Excluding startup and discovery the totals were almost equal (14,563 vs 14,520). An exchange could include several commands. B’s 42 exchanges exclude the skill read, batch startup and shutdown.
+
+| Task B | Commands | Text | Images ≈ | Seconds |
+|---|---:|---:|---:|---:|
+| 1. KCalc | 8 | 560 | 0 | 37 |
+| 2. KCalc + KWrite | 4 | 360 | 0 | 7 |
+| 3. 2 + 3 = 5 | 9 | 374 | 0 | 18 |
+| 4. KWrite | 18 | 890 | 0 | 27 |
+| 5. Dolphin | 21 | 791 | 0 | 26 |
+| 6. Chrome | 12 | 405 | 0 | 10 |
+| 7. Calc | 31 | 1588 | 0 | 65 |
+| 8. VLC | 14 | 359 | 0 | 12 |
+| 9. Krita | 53 | 3269 | 3120 | 136 |
+| 10. D1 → KCalc | 28 | 1009 | 0 | 20 |
+| 11. Cancel / Esc | 14 | 709 | 0 | 22 |
+| 12. 85 → 86 | 35 | 1129 | 0 | 53 |
+
+B passed all checks. In both CLI runs the KWrite file passed verification, the Dolphin copy matched by SHA-256 and the agent keyed in the value read from D1 after paste failed. Both KRA files showed six colored arcs with curvature checked at x = 350, 450, 550. B confirmed 85 after `target_lost` and 86 after restoring focus. B viewed five images in Krita (1000×750, 1340×898, 245×140, 686×390 ×2).
+
+### How to read the CLI comparison
+
+Two new agents started with `ydodesk --skill` in separate copies of the offline desktop described below. They chose their own methods, including whether to view images. The earlier kwin-mcp prompt encouraged verification without a screenshot where possible in task 9, but allowed screenshots. That agent viewed four. This compares workflows, not the isolated effect of one code change.
+
+We counted the CLI invocation, skill text, every JSON line sent and every response before filtering with `o200k_base`. Viewed PNGs use the image estimate below. Agent reasoning, container commands and host wrappers are excluded. The comparison uses the previous kwin-mcp result including discovery. The MCP schema is **not charged to the CLI**. In a separate replay, ydodesk MCP discovery fell from 8,161 to 364 tokens (−95.5%) by listing command names and loading detailed schemas on demand.
+
+Agent A enabled `--stats`. Its stderr alone cost 42,137 tokens on top of 24,295 for commands, skills and replies. The agent submitted 369 lines and received 368 replies across two batches. One queued line went unanswered after a failed image read. The saved 900×900 Krita file had six nested colored arcs. After focus loss, input was rejected and 85 remained unchanged. The last logged reply was `invalid_target`. Recovery to 86 was never confirmed. Time includes waiting for a stalled exchange. We then clarified profiling overhead, spreadsheet queries and region capture in the skill before B.
+
 ## ydodesk vs kwin-mcp
 
 One fresh agent used kwin-mcp 0.12.0 first. A second fresh agent then used ydodesk 0.1.1. Both could choose any of their MCP tools, including screenshots. Each pair shows kwin-mcp first and ydodesk second. A plus means all criteria passed. Times are rounded to seconds. The table excludes connection and schema discovery.
